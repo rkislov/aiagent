@@ -47,6 +47,9 @@ class Hub(WorkTools,Workflows):
         if name == 'security_osint':
             from .security_osint import run_osint
             return {'osint': run_osint(payload['mode'], payload['data'])}
+        if name == 'shodan_check':
+            from .shodan_inventory import check_inventory
+            return {'shodan': check_inventory(self.config.connections.shodan)}
         if name=='image_generate':
             from .model_media import generate_image
             if self.root is None:raise ValueError('Нужно личное пространство')

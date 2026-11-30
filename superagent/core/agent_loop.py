@@ -198,6 +198,13 @@ class AgentRunner:
                     skill, _, code = skills[skill_name]
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
+                    shodan_config = None
+                    if skill_name == 'shodan_check':
+                        if web_enabled is False:
+                            raise PermissionError('Включите веб в диалоге для проверки Shodan')
+                        from superagent.integrations.shodan_inventory import check_inventory, inventory_preview
+                        shodan_config = self.builtins.config.connections.shodan.model_copy(deep=True)
+                        shodan_preview = inventory_preview(shodan_config)
                     if skill_name == 'security_osint' and payload['mode'] == 'advisories' and web_enabled is False:
                         raise PermissionError('Включите веб в диалоге для запроса публичных бюллетеней OSV')
                     from superagent.integrations.task_writes import WRITE_TOOLS
@@ -215,6 +222,7 @@ class AgentRunner:
                         approval = {"type": "confirmation", "id": uuid4().hex, "skill": skill_name, "input": payload,
                                     "permissions": skill.permissions.model_dump()}
                         if write_plan is not None: approval['preview'] = write_plan.preview
+                        if shodan_config is not None: approval['preview'] = shodan_preview
                         if skill_name == 'security_osint':
                             if payload['mode'] == 'advisories':
                                 from superagent.integrations.security_osint import OSV_QUERY_URL
@@ -236,7 +244,12 @@ class AgentRunner:
                     progress('skill', skill_name)
                     yield {"type": "skill_start", "skill": skill_name, "input": payload}
                     from superagent.integrations.catalog import BUILTINS
-                    output = write_plan.execute(confirmed=True) if write_plan is not None else media_hub.run(skill_name,payload) if media_hub is not None else self.builtins.run(skill_name, payload) if skill_name in BUILTINS and self.builtins else self.executor.run(skill, payload, code)
+                    if shodan_config is not None:
+                        if shodan_config != self.builtins.config.connections.shodan:
+                            raise ValueError('Подключение Shodan изменилось. Запустите проверку ещё раз.')
+                        output = {'shodan': check_inventory(shodan_config)}
+                    else:
+                        output = write_plan.execute(confirmed=True) if write_plan is not None else media_hub.run(skill_name,payload) if media_hub is not None else self.builtins.run(skill_name, payload) if skill_name in BUILTINS and self.builtins else self.executor.run(skill, payload, code)
                     if skill_name in agent.skill_models and write_plan is None:
                         ref = agent.skill_models[skill_name]
                         specialist = make_provider(ref, self.registry.config)

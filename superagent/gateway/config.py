@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
+from ipaddress import ip_address
 from pathlib import Path
 
 import yaml
 from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from .models import StrictModel
@@ -145,6 +146,32 @@ class BitrixConfig(WorkConnection):
         return self
 
 
+class ShodanConfig(StrictModel):
+    enabled: bool = False
+    api_key: SecretStr | None = None
+    inventory: dict[str, list[Annotated[int, Field(strict=True, ge=1, le=65535)]]] = Field(default_factory=dict, max_length=10)
+
+    @field_validator('inventory')
+    @classmethod
+    def public_addresses(cls, value):
+        inventory = {}
+        for raw, ports in value.items():
+            try:
+                address = ip_address(raw)
+            except ValueError:
+                raise ValueError('Указывайте отдельные публичные IP-адреса в инвентаре Shodan') from None
+            if not address.is_global or address.is_multicast or '%' in raw:
+                raise ValueError('Указывайте отдельные публичные IP-адреса в инвентаре Shodan')
+            address = str(address)
+            if address in inventory or len(ports) > 100:
+                raise ValueError('Укажите каждый IP один раз и до 100 ожидаемых портов')
+            inventory[address] = sorted(set(ports))
+        return inventory
+
+    def key(self):
+        return self.api_key.get_secret_value().strip() if self.api_key else ''
+
+
 class Connections(StrictModel):
     jira: AtlassianConfig = Field(default_factory=AtlassianConfig)
     confluence: AtlassianConfig = Field(default_factory=AtlassianConfig)
@@ -153,6 +180,7 @@ class Connections(StrictModel):
     one_c: OneCConfig = Field(default_factory=OneCConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
+    shodan: ShodanConfig = Field(default_factory=ShodanConfig)
     imap: IMAPConfig = Field(default_factory=IMAPConfig)
     caldav: CalDAVConfig = Field(default_factory=CalDAVConfig)
     rss: RSSConfig = Field(default_factory=RSSConfig)
