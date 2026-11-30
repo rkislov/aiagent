@@ -8,7 +8,8 @@ def test_security_auditor_template_saves_with_passive_tools(platform):
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         template = client.get('/api/agent-templates/security_auditor').json()
         assert set(template['skills']) == {
-            'security_web_headers', 'security_cookie_flags', 'security_zap_report', 'office_read', 'office_compare',
+            'security_web_headers', 'security_cookie_flags', 'security_zap_report', 'security_osint',
+            'office_read', 'office_compare',
         }
         template['model'] = 'demo:office'
         assert client.put('/api/agents/security_auditor', json=template).status_code == 200

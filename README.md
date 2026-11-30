@@ -108,6 +108,7 @@ def run(input: dict) -> dict:
 - `security_web_headers` проверяет HSTS, CSP, правила встраивания HTML, MIME-sniffing, Referrer-Policy и CORS с учётными данными по предоставленному ответу. [Рекомендации OWASP по заголовкам](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html)
 - `security_cookie_flags` проверяет переданные настройки Secure, HttpOnly и SameSite.
 - `security_zap_report` группирует находки из готового Traditional JSON по оценкам сканера и возвращает сводку и страницы результатов. Подтверждение находок требует проверки по коду и конфигурации. [Формат отчёта OWASP ZAP](https://www.zaproxy.org/docs/desktop/addons/report-generation/report-traditional-json/)
+- `security_osint` ищет бюллетени OSV по экосистеме, пакету и версии после подтверждения. Например, «Проверь публичные бюллетени для PyPI, Jinja2 3.1.4». При отключённом вебе доступна локальная сверка выгрузки Shodan. В `inventory` передайте собственные IP с ожидаемыми портами, например `{"192.0.2.10":["tcp/443"]}`. Из каждой строки выгрузки передайте только `ip_str`, `port` и `transport`. [API OSV](https://google.github.io/osv.dev/post-v1-query/) · [Формат данных Shodan](https://developer.shodan.io/api)
 
 ## Песочница и подтверждения
 

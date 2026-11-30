@@ -107,3 +107,17 @@ BUILTINS['security_zap_report'] = Skill(
     inputs={'report': 'dict', 'offset': 'int', 'limit': 'int'},
     outputs={'findings': 'list[dict]', 'counts': 'dict', 'total': 'int', 'next_offset': 'int', 'scope': 'str'},
 )
+BUILTINS['security_osint'] = Skill(
+    name='security_osint',
+    description=(
+        'Поиск публичных бюллетеней и локальная сверка наблюдений. '
+        'mode=advisories, data: {ecosystem, package, version}. Экосистемы: PyPI, npm, Maven, Go, RubyGems, crates.io, NuGet, Packagist. '
+        'mode=exposure, data: {inventory, observations}. inventory: объект IP → список строк tcp/443 или udp/53. '
+        'observations: массив строк из готовой выгрузки, в каждом объекте только ip_str, port и transport. '
+        'Используйте IP-адреса из предоставленного владельцем инвентаря.'
+    ),
+    inputs={'mode': 'str', 'data': 'dict'},
+    outputs={'osint': 'dict'},
+    permissions={'network': ['api.osv.dev:443']},
+)
+EXAMPLES['security_osint'] = {'mode': 'advisories', 'data': {'ecosystem': 'PyPI', 'package': 'jinja2', 'version': '3.1.4'}}
