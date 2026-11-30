@@ -2,7 +2,7 @@ import React from 'react';
 import Progress, {Elapsed} from './Progress';
 import {Globe,Search,BookOpen,Mail,Calendar,FileText,ImagePlus,Sparkles,ShieldCheck,Settings2} from 'lucide-react';
 
-const labels={web_search:'Поиск в интернете',web_read:'Чтение страницы',rss_read:'Чтение RSS',imap_read:'Чтение почты',caldav_read:'Чтение календаря',office_create:'Создание документа',office_read:'Чтение документа',office_edit:'Изменение документа',office_compare:'Сравнение документов',office_list:'Личные документы',image_generate:'Генерация изображения',knowledge_search:'Поиск в базе знаний',knowledge_index:'Добавление знаний',knowledge_list:'Подключённые базы знаний',knowledge_forget:'Обновление базы знаний',dialog_search:'Поиск по диалогам',schedule_save:'Настройка расписания'};
+const labels={shodan_check:'Проверка инвентаря в Shodan',web_search:'Поиск в интернете',web_read:'Чтение страницы',rss_read:'Чтение RSS',imap_read:'Чтение почты',caldav_read:'Чтение календаря',office_create:'Создание документа',office_read:'Чтение документа',office_edit:'Изменение документа',office_compare:'Сравнение документов',office_list:'Личные документы',image_generate:'Генерация изображения',knowledge_search:'Поиск в базе знаний',knowledge_index:'Добавление знаний',knowledge_list:'Подключённые базы знаний',knowledge_forget:'Обновление базы знаний',dialog_search:'Поиск по диалогам',schedule_save:'Настройка расписания'};
 export const skillLabel=skill=>labels[skill]||skill?.replaceAll('_',' ')||'Работа с моделью';
 export function SkillIcon({skill,active=false}){
  const web=skill==='web_search'||skill==='web_read';

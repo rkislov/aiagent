@@ -121,3 +121,10 @@ BUILTINS['security_osint'] = Skill(
     permissions={'network': ['api.osv.dev:443']},
 )
 EXAMPLES['security_osint'] = {'mode': 'advisories', 'data': {'ecosystem': 'PyPI', 'package': 'jinja2', 'version': '3.1.4'}}
+BUILTINS['shodan_check'] = Skill(
+    name='shodan_check',
+    description='Сверяет известные Shodan порты с ожидаемыми по личному инвентарю, сохранённому в настройках. Вызывайте с пустым объектом. Результат содержит дату наблюдения и расхождения по номерам портов.',
+    inputs={},
+    outputs={'shodan': 'dict'},
+    permissions={'network': ['api.shodan.io:443']},
+)
