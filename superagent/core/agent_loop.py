@@ -198,6 +198,8 @@ class AgentRunner:
                     skill, _, code = skills[skill_name]
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
+                    if skill_name == 'security_osint' and payload['mode'] == 'advisories' and web_enabled is False:
+                        raise PermissionError('Включите веб в диалоге для запроса публичных бюллетеней OSV')
                     from superagent.integrations.task_writes import WRITE_TOOLS
                     write_plan = self.builtins.prepare_write(skill_name,payload,model=agent.model) if skill_name in WRITE_TOOLS and self.builtins else None
                     media_hub=None
@@ -213,6 +215,13 @@ class AgentRunner:
                         approval = {"type": "confirmation", "id": uuid4().hex, "skill": skill_name, "input": payload,
                                     "permissions": skill.permissions.model_dump()}
                         if write_plan is not None: approval['preview'] = write_plan.preview
+                        if skill_name == 'security_osint':
+                            if payload['mode'] == 'advisories':
+                                from superagent.integrations.security_osint import OSV_QUERY_URL
+                                approval['preview'] = {'operation': skill_name, 'api_url': OSV_QUERY_URL, 'input': payload['data'],
+                                                       'notice': 'В OSV передаются только экосистема, имя и версия пакета.'}
+                            else:
+                                approval['permissions']['network'] = []
                         if media_hub is not None and skill_name in {'image_generate','knowledge_index','knowledge_search'}:
                             cfg=media_hub.config.image_generation if skill_name=='image_generate' else media_hub.config.embeddings
                             from superagent.core.providers.pool import resolve_provider

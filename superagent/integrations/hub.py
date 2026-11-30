@@ -44,6 +44,9 @@ class Hub(WorkTools,Workflows):
         from .security_audit import SECURITY_TOOLS, run_security
         if name in SECURITY_TOOLS:
             return run_security(name, payload)
+        if name == 'security_osint':
+            from .security_osint import run_osint
+            return {'osint': run_osint(payload['mode'], payload['data'])}
         if name=='image_generate':
             from .model_media import generate_image
             if self.root is None:raise ValueError('Нужно личное пространство')
