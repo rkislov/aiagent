@@ -7,6 +7,8 @@
   <DefaultLocale>ru-RU</DefaultLocale>
   <DisplayName DefaultValue="aiagent"/>
   <Description DefaultValue="Рецензирование документа личным агентом aiagent."/>
+  <IconUrl DefaultValue="{{ICON}}"/>
+  <HighResolutionIconUrl DefaultValue="{{ICON_HD}}"/>
   <SupportUrl DefaultValue="{{ROOT}}"/>
   <Hosts><Host Name="Document"/></Hosts>
   <DefaultSettings><SourceLocation DefaultValue="{{PANEL}}"/></DefaultSettings>

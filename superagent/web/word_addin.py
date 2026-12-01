@@ -42,7 +42,8 @@ def register_word_addin(app, static):
         if not source.startswith('https://'):
             raise HTTPException(400, 'Для надстройки Word требуется HTTPS')
         xml = (static / 'word-manifest.xml').read_text(encoding='utf-8')
-        for key, path in (('PANEL', WORD_PANEL), ('ROOT', '/')):
+        for key, path in (('PANEL', WORD_PANEL), ('ROOT', '/'),
+                          ('ICON', '/static/word-icon32.png'), ('ICON_HD', '/static/word-icon64.png')):
             xml = xml.replace(f'"{{{{{key}}}}}"', quoteattr(source + path))
         return Response(xml, media_type='application/xml', headers={
             'Content-Disposition': 'attachment; filename="aiagent-word.xml"',

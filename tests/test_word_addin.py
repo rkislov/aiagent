@@ -22,6 +22,9 @@ def test_word_manifest_uses_trusted_https_origin_and_narrows_frame_exception(pla
         xml = ElementTree.fromstring(manifest.content)
         assert xml.find('.//{*}Host').attrib['Name'] == 'Document'
         assert xml.find('.//{*}SourceLocation').attrib['DefaultValue'] == ORIGIN + '/word/panel'
+        icon = xml.find('.//{*}IconUrl').attrib['DefaultValue']
+        assert icon == ORIGIN + '/static/word-icon32.png'
+        assert client.get(icon).headers['content-type'] == 'image/png'
         assert 'attachment' in manifest.headers['content-disposition']
         panel = client.get('/word/panel')
         assert panel.is_success
