@@ -1,8 +1,10 @@
 """Reversible Word revisions in text runs of the original document."""
 
 import io
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from itertools import count, groupby
 from os.path import commonprefix
 
@@ -130,12 +132,7 @@ def enable_tracking(document):
     element.set(qn('w:val'), 'true')
 
 
-def redline(stream, edits):
-    bounded(edits)
-    if not isinstance(edits, list) or not 1 <= len(edits) <= 100:
-        raise ValueError('Укажите от 1 до 100 правок')
-    document = Document(stream)
-    paragraphs = list(targets(document))
+def revision_context(document):
     numbers = (
         int(value)
         for part in document.part.package.parts
@@ -143,8 +140,23 @@ def redline(stream, edits):
         for element in part.element.iter()
         if (value := element.get(qn('w:id'))) and value.isascii() and value.isdecimal() and len(value) <= 10
     )
-    ids = count(max(numbers, default=0) + 1)
-    stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+    return count(max(numbers, default=0) + 1), datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def save_redline(document):
+    enable_tracking(document)
+    output = io.BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def redline(stream, edits):
+    bounded(edits)
+    if not isinstance(edits, list) or not 1 <= len(edits) <= 100:
+        raise ValueError('Укажите от 1 до 100 правок')
+    document = Document(stream)
+    paragraphs = list(targets(document))
+    ids, stamp = revision_context(document)
     for edit in edits:
         fields(edit, {'old', 'new', 'path', 'comment'})
         old, new = text(edit.get('old', '')), text(edit.get('new', ''))
@@ -160,7 +172,139 @@ def redline(stream, edits):
                                new[prefix:len(new) - suffix], ids, stamp)
         if reason:
             add_comment(document, revisions, reason)
-    enable_tracking(document)
-    output = io.BytesIO()
-    document.save(output)
-    return output.getvalue()
+    return save_redline(document)
+
+
+PARAGRAPH = qn('w:p')
+PROPERTIES = qn('w:pPr')
+TABLE = qn('w:tbl')
+WORD_TOKENS = re.compile(r'\w+|[^\w\s]|\s+')
+INLINE_REVISIONS = {qn('w:' + tag) for tag in ('ins', 'del', 'moveFrom', 'moveTo')}
+
+
+def plain_run(element):
+    return element.tag == qn('w:r') and all(
+        child.tag in TEXT_RUN_CHILDREN or child.tag == qn('w:tab') or
+        (child.tag == qn('w:br') and not child.attrib) for child in element
+    )
+
+
+def plain_text(paragraph):
+    if any(node.tag != PROPERTIES and not plain_run(node) for node in paragraph):
+        raise ValueError('Изменённый абзац содержит поле, ссылку, рисунок или специальную разметку. Используйте точечные правки DOCX.')
+    return paragraph.text
+
+
+def mark_paragraph(paragraph, tag, ids, stamp):
+    properties = paragraph.get_or_add_pPr()
+    if properties.find(qn('w:sectPr')) is not None:
+        raise ValueError('Изменена граница раздела Word. Используйте точечные правки DOCX.')
+    run_properties = properties.find(qn('w:rPr'))
+    if run_properties is None:
+        run_properties = OxmlElement('w:rPr')
+        properties.insert_element_before(run_properties, 'w:sectPr', 'w:pPrChange')
+    run_properties.append(revision(tag, ids, stamp))
+
+
+def word_changes(old, new):
+    before, after = WORD_TOKENS.findall(old), WORD_TOKENS.findall(new)
+    offsets = [0]
+    for token in before:
+        offsets.append(offsets[-1] + len(token))
+    for kind, a, b, c, d in SequenceMatcher(None, before, after).get_opcodes():
+        if kind != 'equal':
+            yield offsets[a], offsets[b], ''.join(after[c:d])
+
+
+def compare_paragraphs(container, left, right, boundary, ids, stamp):
+    before, after = [p.text for p in left], [p.text for p in right]
+    for kind, a, b, c, d in SequenceMatcher(None, before, after).get_opcodes():
+        if kind == 'equal':
+            continue
+        paired = min(b - a, d - c)
+        for original, revised in zip(left[a:a + paired], right[c:c + paired]):
+            old, new = plain_text(original), plain_text(revised)
+            if old == new:
+                continue
+            if not old:
+                original.append(OxmlElement('w:r'))
+            for start, end, new_text in reversed(list(word_changes(old, new))):
+                # The earlier, still unchanged prefix retains its original offsets.
+                runs = [r for r in original if plain_run(r) and (r.text or not old)]
+                apply_edit(runs, start, end, new_text, ids, stamp)
+        for paragraph in left[a + paired:b]:
+            plain_text(paragraph)
+            mark_paragraph(paragraph, 'w:del', ids, stamp)
+            runs = [r for r in paragraph if plain_run(r) and r.text]
+            if runs:
+                deletion = revision('w:del', ids, stamp)
+                runs[0].addprevious(deletion)
+                for run in runs:
+                    deletion.append(fragment(run, run.text, deleted=True))
+                    paragraph.remove(run)
+        for revised in right[c + paired:d]:
+            value = plain_text(revised)
+            inserted = OxmlElement('w:p')
+            mark_paragraph(inserted, 'w:ins', ids, stamp)
+            if value:
+                insertion = revision('w:ins', ids, stamp)
+                insertion.append(fragment(OxmlElement('w:r'), value))
+                inserted.append(insertion)
+            anchor = left[b] if b < len(left) else boundary
+            if anchor is not None:
+                anchor.addprevious(inserted)
+            else:
+                container.append(inserted)
+
+
+def compare_blocks(original, revised, ids, stamp):
+    def split(block):
+        paragraphs, boundaries = [[]], []
+        for element in block:
+            if element.tag == PARAGRAPH:
+                paragraphs[-1].append(element)
+            elif element.tag == TABLE:
+                boundaries.append(element)
+                paragraphs.append([])
+            elif element.tag not in {qn('w:tcPr'), qn('w:sectPr')}:
+                raise ValueError('В документе есть блоки, которые не поддерживает сравнение Word.')
+        return paragraphs, boundaries
+
+    left, tables = split(original)
+    right, revised_tables = split(revised)
+    structure_error = 'Изменилась структура таблиц. Используйте точечные правки исходного DOCX.'
+    if len(tables) != len(revised_tables):
+        raise ValueError(structure_error)
+    for old_table, new_table in zip(tables, revised_tables):
+        rows = old_table.findall(qn('w:tr'))
+        new_rows = new_table.findall(qn('w:tr'))
+        if len(rows) != len(new_rows):
+            raise ValueError(structure_error)
+        for old_row, new_row in zip(rows, new_rows):
+            cells = old_row.findall(qn('w:tc'))
+            new_cells = new_row.findall(qn('w:tc'))
+            if len(cells) != len(new_cells):
+                raise ValueError(structure_error)
+            for old_cell, new_cell in zip(cells, new_cells):
+                for tag, default in [('w:gridSpan', '1'), ('w:vMerge', 'continue')]:
+                    path = f'{qn("w:tcPr")}/{qn(tag)}'
+                    spans = [cell.find(path) for cell in (old_cell, new_cell)]
+                    if len({node.get(qn('w:val'), default) if node is not None else None for node in spans}) != 1:
+                        raise ValueError(structure_error)
+                compare_blocks(old_cell, new_cell, ids, stamp)
+    for index, (old, new) in enumerate(zip(left, right)):
+        boundary = tables[index] if index < len(tables) else original.find(qn('w:sectPr'))
+        compare_paragraphs(original, old, new, boundary, ids, stamp)
+
+
+def compare_redline(original, revised):
+    document, edited = Document(original), Document(revised)
+    for body in (document.element.body, edited.element.body):
+        if any(node.tag in INLINE_REVISIONS for node in body.iter()):
+            raise ValueError('В документе уже есть исправления. Для сравнения нужны две версии без ожидающих правок.')
+        paragraphs = list(body.iter(PARAGRAPH))
+        lengths = [len(paragraph.text) for paragraph in paragraphs]
+        if len(lengths) > 5000 or sum(lengths) > 500000 or max(lengths, default=0) > 20000:
+            raise ValueError('Версия DOCX превышает предел сравнения: 5000 абзацев, всего 500000 символов, до 20000 в абзаце.')
+    compare_blocks(document.element.body, edited.element.body, *revision_context(document))
+    return save_redline(document)

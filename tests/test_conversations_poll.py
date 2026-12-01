@@ -4,8 +4,9 @@ import time
 from fastapi.testclient import TestClient
 from superagent.web.app import create_app
 from superagent.core.conversations import import_agent_history
+from superagent.integrations.office import OFFICE_TOOLS
 from superagent.integrations.schedule_tools import SCHEDULE_TOOLS
-CHAT_UTILITIES=SCHEDULE_TOOLS|{'dialog_search','office_list','office_read','office_create','office_edit','office_compare','image_generate'}
+CHAT_UTILITIES=SCHEDULE_TOOLS|OFFICE_TOOLS|{'dialog_search','image_generate'}
 
 
 class Recorder:

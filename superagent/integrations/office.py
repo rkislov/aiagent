@@ -6,7 +6,7 @@ import re
 
 from .office_files import OfficeFiles
 
-OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline'}
+OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline','office_compare_redline'}
 
 
 def bounded(value):
@@ -267,6 +267,14 @@ def run_office(root,name,payload):
         extension=payload['format']
         return {'file':store.save(payload['name'],create_bytes(extension,payload['content']))} if payload['name'].lower().endswith('.'+extension) else _bad_extension()
     with store.open(payload['file_id']) as (row, stream):
+        if name=='office_compare_redline':
+            if row['extension'] != 'docx' or not payload['name'].lower().endswith('.docx'):
+                raise ValueError('Укажите два входных DOCX и имя выходного файла с расширением .docx')
+            from .word_redline import compare_redline
+            with store.open(payload['other_id']) as (other, revised):
+                if other['extension'] != 'docx':
+                    raise ValueError('Сравнение с исправлениями Word требует два DOCX')
+                return {'file':store.save(payload['name'], compare_redline(stream, revised), row['id'])}
         if name=='office_redline':
             if row['extension'] != 'docx' or not payload['name'].lower().endswith('.docx'):
                 raise ValueError('Рецензирование Word требует исходный и выходной DOCX')

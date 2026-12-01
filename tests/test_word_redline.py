@@ -1,4 +1,5 @@
 import io
+import json
 from zipfile import ZipFile
 
 import pytest
@@ -15,6 +16,12 @@ def effective_text(paragraph, *, accept):
     discarded = qn('w:del' if accept else 'w:ins')
     return ''.join(node.text or '' for node in paragraph.iter(qn('w:t'), qn('w:delText'))
                    if all(parent.tag != discarded for parent in node.iterancestors()))
+
+
+def save_docx(files, name, document):
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return files.save(name, buffer.getvalue())
 
 
 def test_native_word_revisions_and_comments_preserve_document(platform):
@@ -74,5 +81,96 @@ def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(pla
     assert len(files.list()) == 1
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         template = client.get('/api/agent-templates/lawyer_rf').json()
-        assert 'office_redline' in template['skills'] and 'office_redline' in template['confirmation_required']
-        assert client.post('/api/connections/office_redline/test', json={}).status_code == 400
+        for skill in ('office_redline', 'office_compare_redline'):
+            assert skill in template['skills'] and skill in template['confirmation_required']
+            assert client.post(f'/api/connections/{skill}/test', json={}).status_code == 400
+
+
+def test_compare_docx_returns_word_revisions_and_keeps_source_layout(platform):
+    original, edited = Document(), Document()
+    p = original.add_paragraph('Оплата ', style='List Number')
+    p.add_run('десять').bold = True
+    p.add_run(' дней после отгрузки. Срок фиксирован.')
+    original.add_paragraph('Удалить условие.')
+    original.add_paragraph('Поставка партиями.')
+    original.add_table(rows=1, cols=1).cell(0, 0).text = 'Цена 100 руб.'
+    edited.add_paragraph('Оплата пять дней после приёмки. Срок фиксирован.')
+    edited.add_paragraph('Поставка партиями.')
+    edited.add_paragraph('Добавить условие.')
+    edited.add_table(rows=1, cols=1).cell(0, 0).text = 'Цена 80 руб.'
+    original.sections[0].header.paragraphs[0].text = 'Договор поставки'
+
+    files = OfficeFiles(platform.root)
+    source = save_docx(files, 'Исходник.docx', original)
+    other = save_docx(files, 'Редакция.docx', edited)
+    result = run_office(platform.root, 'office_compare_redline', {
+        'file_id': source['id'], 'other_id': other['id'], 'name': 'Исправления.docx',
+    })['file']
+    assert result['source'] == source['id']
+    result_doc = Document(io.BytesIO(files.read(result['id'])[1]))
+    paragraphs = result_doc.paragraphs
+    assert paragraphs[0].style.name == 'List Number'
+    assert len(paragraphs[0]._p.xpath('./w:ins')) == 2
+    assert paragraphs[0]._p.xpath('./w:ins/w:r/w:rPr/w:b')
+    assert paragraphs[1]._p.xpath('./w:pPr/w:rPr/w:del')
+    assert paragraphs[3]._p.xpath('./w:pPr/w:rPr/w:ins')
+    assert result_doc.sections[0].header.paragraphs[0].text == 'Договор поставки'
+    for accept, expected in ((True, edited), (False, original)):
+        discarded = 'del' if accept else 'ins'
+        assert [effective_text(p._p, accept=accept) for p in paragraphs
+                if not p._p.xpath(f'./w:pPr/w:rPr/w:{discarded}')] == [p.text for p in expected.paragraphs]
+        cell = result_doc.tables[0].cell(0, 0).paragraphs[0]
+        assert effective_text(cell._p, accept=accept) == expected.tables[0].cell(0, 0).text
+    assert result_doc.settings.element.xpath('./w:trackRevisions')
+
+
+def test_compare_docx_rejects_table_structure_changes_without_writing(platform):
+    original, edited = Document(), Document()
+    original.add_table(rows=1, cols=1)
+    files = OfficeFiles(platform.root)
+    source = save_docx(files, 'Исходник.docx', original)
+    other = save_docx(files, 'Редакция.docx', edited)
+    with pytest.raises(ValueError, match='структура таблиц'):
+        run_office(platform.root, 'office_compare_redline', {
+            'file_id': source['id'], 'other_id': other['id'], 'name': 'Исправления.docx',
+        })
+    assert len(files.list()) == 2
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_plain_chat_compares_docx_only_after_confirmation(platform, approved):
+    files = OfficeFiles(platform.root)
+    original, edited = Document(), Document()
+    original.add_paragraph('Срок: 5 дней.')
+    edited.add_paragraph('Срок: 8 дней.')
+    source = save_docx(files, 'Исходник.docx', original)
+    other = save_docx(files, 'Редакция.docx', edited)
+    payload = {'file_id': source['id'], 'other_id': other['id'], 'name': 'Исправления.docx'}
+
+    class Provider:
+        def chat(self, messages, tools):
+            assert {tool['function']['name'] for tool in tools} >= {'office_compare_redline', 'office_redline'}
+            if messages[-1]['role'] == 'tool':
+                result = json.loads(messages[-1]['content'])
+                if approved:
+                    return {'role': 'assistant', 'content': result['file']['url']}
+                return {'role': 'assistant', 'content': 'Сохранение отклонено'}
+            return {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'compare', 'type': 'function', 'function': {
+                    'name': 'office_compare_redline', 'arguments': json.dumps(payload),
+                },
+            }]}
+
+    def confirm(approval):
+        assert approval['skill'] == 'office_compare_redline'
+        assert len(files.list()) == 2
+        confirmations.append(approval)
+        return approved
+
+    confirmations = []
+    events = list(platform.runner.run_conversation('Сравни с исправлениями Word', 'demo:office',
+                                                   provider=Provider(), confirm=confirm))
+    assert len(confirmations) == 1
+    assert len(files.list()) == (3 if approved else 2)
+    result = next(event['content'] for event in events if event['type'] == 'done')
+    assert result.startswith('/api/files/') if approved else result == 'Сохранение отклонено'
