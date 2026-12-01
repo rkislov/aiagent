@@ -13,6 +13,8 @@ from pydantic import Field, model_validator
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.pool import effective_providers
 from superagent.gateway.models import StrictModel
+from superagent.integrations.office_files import OfficeFiles
+from superagent.web.word_addin import WordReview, require_word
 
 
 class ClientRun(StrictModel):
@@ -67,6 +69,36 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
 
     app.add_api_route('/api/v1/agents', list_agents, methods=['GET'])
     app.add_api_route('/api/v1/models', list_models, methods=['GET'])
+
+    @app.get('/api/v1/word/agents')
+    def word_agents(request: Request):
+        require_word(request)
+        agents = list_agents()['agents']
+        published = {entry['id']: entry['original_name'] for entry in service.registry.shared_store.list()} if service.registry.shared_store else {}
+        return {'agents': [{**agent, 'name': published.get(agent['id'], agent['id'])} for agent in agents]}
+
+    @app.post('/api/v1/word/runs', status_code=202)
+    async def start_word_review(draft: WordReview, request: Request):
+        require_word(request)
+        if not draft.message.strip():
+            raise HTTPException(400, 'Опишите, что нужно изменить')
+        if OfficeFiles(service.root).info(draft.file_id)['extension'] != 'docx':
+            raise HTTPException(400, 'Для рецензирования нужен DOCX')
+        model = 'demo:office'
+        if draft.agent.startswith('shared_'):
+            available = [row['id'] for row in list_models()['models']]
+            if not available:
+                raise HTTPException(400, 'Для общего агента нужна настроенная модель')
+            preferred = service.registry.build(draft.agent).model
+            model = preferred if preferred in available and not preferred.startswith('demo:') else next(
+                (name for name in available if not name.startswith('demo:')), available[0])
+        request.state.word_file = draft.file_id
+        response = await start_chat(chat_type(
+            agent=draft.agent, model=model, conversation=True, connections=[], files=[draft.file_id],
+            message=draft.message.strip(), transport='poll', web_enabled=False, knowledge_collections=[],
+            session_id=f"client_{request.state.user['token_id']}_{uuid4().hex}",
+        ), request)
+        return json.loads(response.body)
 
     @app.post('/api/v1/runs', status_code=202)
     async def start_run(draft: ClientRun, request: Request):

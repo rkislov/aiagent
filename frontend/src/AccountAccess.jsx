@@ -23,6 +23,7 @@ export default function AccountAccess({kind, close}) {
   const [code, setCode] = useState('');
   const [days, setDays] = useState(30);
   const [canRun, setCanRun] = useState(false);
+  const [word, setWord] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [issued, setIssued] = useState('');
@@ -52,8 +53,9 @@ export default function AccountAccess({kind, close}) {
         const credential = await startRegistration({optionsJSON});
         await request('passkeys/verify', 'POST', {credential});
       } else {
-        const created = await request(path, 'POST', {...proof, can_run: canRun, days});
+        const created = await request(path, 'POST', {...proof, can_run: canRun, word, days});
         setIssued(created.token);
+        setWord(false);
       }
       setAdding(false);
       setLabel('');
@@ -98,6 +100,7 @@ export default function AccountAccess({kind, close}) {
       <label>MCP Streamable HTTP<input readOnly value={location.origin + '/mcp'}/></label>
       <label>API<input readOnly value={location.origin + '/api/v1'}/></label>
       <p className="muted">Передавайте токен в заголовке <code>Authorization: Bearer</code>.</p>
+      <a className="button secondary" href="/word/manifest.xml" download>Скачать надстройку Word</a>
     </section>}
     {issued && <section className="panel">
       <h2>Новый токен</h2>
@@ -122,7 +125,7 @@ export default function AccountAccess({kind, close}) {
       {rows.map(row => <div key={row.id} className="account-access-row">
         <div><strong>{row.label}</strong><p className="muted">{passkeys
           ? (row.last_used ? 'Последний вход ' + date(row.last_used) : 'Добавлен ' + date(row.created))
-          : (row.can_run ? 'Просмотр и запуск' : 'Просмотр') + ' · до ' + date(row.expires)}</p></div>
+          : (row.word ? 'Надстройка Word' : row.can_run ? 'Просмотр и запуск' : 'Просмотр') + ' · до ' + date(row.expires)}</p></div>
         <button className="button secondary" disabled={busy} onClick={() => remove(row)}>{passkeys ? 'Удалить' : 'Отозвать'}</button>
       </div>)}
       {adding && <form className="account-access-form" onSubmit={submit}>
@@ -132,8 +135,10 @@ export default function AccountAccess({kind, close}) {
         {!passkeys && <>
           <label>Срок действия, дней<input type="number" min={1} max={365} required value={days}
             onChange={event => setDays(Number(event.target.value))}/></label>
-          <label className="checkbox-label"><input type="checkbox" checked={canRun}
+          <label className="checkbox-label"><input type="checkbox" checked={canRun||word} disabled={word}
             onChange={event => setCanRun(event.target.checked)}/>Разрешить запуск агентов и моделей</label>
+          <label className="checkbox-label"><input type="checkbox" checked={word}
+            onChange={event => setWord(event.target.checked)}/>Надстройка Word с доступом к личным DOCX и подтверждениями в Word</label>
         </>}
         <label>Пароль<input required type="password" autoComplete="current-password" value={password}
           onChange={event => setPassword(event.target.value)}/></label>
@@ -142,7 +147,7 @@ export default function AccountAccess({kind, close}) {
         <div className="button-row">
           <button className="button primary" disabled={busy}>{passkeys ? 'Подтвердить на устройстве' : 'Создать токен'}</button>
           <button type="button" className="button secondary" disabled={busy}
-            onClick={() => {setAdding(false); setPassword(''); setCode('');}}>Отмена</button>
+            onClick={() => {setAdding(false); setPassword(''); setCode(''); setWord(false);}}>Отмена</button>
         </div>
       </form>}
     </section>

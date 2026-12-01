@@ -28,6 +28,7 @@ from superagent.gateway.registry import parse_skill
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
+from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
 
 OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
@@ -92,6 +93,7 @@ class Pending:
     approved: bool = False
     cancelled: threading.Event | None = None
     owner: str | None = None
+    word_run: str | None = None
 
 
 def create_app(platform: Platform | None = None, root: Path | None = None, *, authentication: bool = True):
@@ -161,7 +163,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return JSONResponse({"detail": "Cross-origin requests are forbidden"}, status_code=403)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             media_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
-            office_upload = request.method == 'POST' and request.url.path == '/api/files'
+            office_upload = request.method == 'POST' and path in ('/api/files', WORD_FILES_PATH)
             if office_upload and media_type == OFFICE_BODY_TYPE:
                 maximum = MAX_FILE
             elif media_type.startswith('application/json'):
@@ -197,9 +199,12 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens')):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+        if path == WORD_PANEL:
+            response.headers["Content-Security-Policy"] = WORD_CSP
+        else:
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ValueError)
@@ -327,22 +332,25 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def list_files():
         return OfficeFiles(service.root).list()
 
+    async def upload_office_binary(request, name):
+        async with office_upload_slots:
+            with TemporaryFile() as upload:
+                received = 0
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > MAX_FILE:
+                        raise HTTPException(413, OFFICE_BODY_ERROR)
+                    if chunk:
+                        await run_in_threadpool(upload.write, chunk)
+                store = await run_in_threadpool(OfficeFiles, service.root)
+                return await run_in_threadpool(store.save_stream, name, upload)
+
     @app.post('/api/files')
     async def upload_file(request: Request):
         media_type = request.headers['content-type'].split(';', 1)[0].strip().lower()
         if media_type == OFFICE_BODY_TYPE:
             name = unquote(request.headers.get('x-office-filename', ''), errors='strict')
-            async with office_upload_slots:
-                with TemporaryFile() as upload:
-                    received = 0
-                    async for chunk in request.stream():
-                        received += len(chunk)
-                        if received > MAX_FILE:
-                            raise HTTPException(413, OFFICE_BODY_ERROR)
-                        if chunk:
-                            await run_in_threadpool(upload.write, chunk)
-                    store = await run_in_threadpool(OfficeFiles, service.root)
-                    return await run_in_threadpool(store.save_stream, name, upload)
+            return await upload_office_binary(request, name)
         body = bytearray()
         async for chunk in request.stream():
             if len(chunk) > LEGACY_OFFICE_BODY_LIMIT - len(body):
@@ -357,12 +365,42 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         # ZIP/XML parsing runs outside the event loop.
         return await asyncio.to_thread(OfficeFiles(service.root).save,name,data)
 
-    @app.get('/api/files/{file_id}/download')
-    def download_file(file_id: str):
+    def office_download(file_id, *, word=False):
         from superagent.integrations.office_files import MIME
         store=OfficeFiles(service.root)
         info=store.info(file_id)
+        if word and info['extension'] != 'docx':
+            raise HTTPException(404, 'Файл Word не найден')
         return FileResponse(store.path(file_id),filename=info['name'],media_type=MIME[info['extension']],headers={'Cache-Control':'private, no-store'})
+
+    @app.get('/api/files/{file_id}/download')
+    def download_file(file_id: str):
+        return office_download(file_id)
+
+    @app.post(WORD_FILES_PATH, status_code=201)
+    async def upload_word_file(request: Request):
+        require_word(request)
+        if request.headers['content-type'].split(';', 1)[0].strip().lower() != OFFICE_BODY_TYPE:
+            raise HTTPException(415, 'Требуется файл DOCX')
+        name = unquote(request.headers.get('x-office-filename', ''), errors='strict')
+        if not name.lower().endswith('.docx'):
+            raise HTTPException(400, 'Требуется файл DOCX')
+        return await upload_office_binary(request, name)
+
+    @app.post(WORD_FILES_PATH + '/selection', status_code=201)
+    def upload_word_selection(draft: WordSelection, request: Request):
+        from superagent.integrations.office import create_bytes
+        require_word(request)
+        content = draft.text.replace('\r\n', '\n').replace('\r', '\n').replace('\x07', '')
+        if not content.strip():
+            raise HTTPException(400, 'В Word выделите текст для рецензирования')
+        blocks = [{'type': 'paragraph', 'text': line} for line in content.split('\n')]
+        return OfficeFiles(service.root).save('Выделение Word.docx', create_bytes('docx', {'blocks': blocks}))
+
+    @app.get(WORD_FILES_PATH + '/{file_id}/download')
+    def download_word_file(file_id: str, request: Request):
+        require_word(request)
+        return office_download(file_id, word=True)
 
     @app.get('/api/images/{file_id}')
     def download_image(file_id: str):
@@ -799,17 +837,22 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             approvals = [item.details for item in pending.values() if item.owner == requester and approval_open(item)]
         return JSONResponse(approvals, headers={'Cache-Control': 'no-store'})
 
-    @app.post("/api/confirmations/{approval_id}")
-    def decide(approval_id: str, decision: Decision, request: Request):
+    def decide_confirmation(approval_id, approved, request, *, word_run=None):
         with pending_lock:
             item = pending.get(approval_id)
             if item is not None and auth and item.owner != request.state.user["id"]:
                 raise HTTPException(404,"Confirmation not found")
             if item is None or not approval_open(item):
                 raise HTTPException(404, "Confirmation expired or already resolved")
-            item.approved = decision.approved
+            if word_run is not None and (item.word_run != word_run or item.details['skill'] not in {'office_read', 'office_redline'}):
+                raise HTTPException(404, 'Подтверждение не относится к этому запросу Word')
+            item.approved = approved
             item.event.set()
         return {"ok": True}
+
+    @app.post("/api/confirmations/{approval_id}")
+    def decide(approval_id: str, decision: Decision, request: Request):
+        return decide_confirmation(approval_id, decision.approved, request)
 
     def find_poll_run(run_id, request):
         with streams_lock:
@@ -818,6 +861,12 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if item is None or item['owner'] != user.get('id') or item.get('token_id') != user.get('token_id'):
             raise HTTPException(404, 'Запуск не найден или истёк')
         return item
+
+    @app.post('/api/v1/word/runs/{run_id}/confirmations/{approval_id}')
+    def confirm_word_run(run_id: str, approval_id: str, decision: Decision, request: Request):
+        require_word(request)
+        find_poll_run(run_id, request)
+        return decide_confirmation(approval_id, decision.approved, request, word_run=run_id)
 
     @app.get('/api/chat/runs/{run_id}')
     def poll_chat(run_id: str, request: Request):
@@ -856,6 +905,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             make_provider(draft.model, service.config)
         from superagent.auth import RevocableSessionEvent
         client_token = getattr(request.state, 'client_token', None)
+        word_file = getattr(request.state, 'word_file', None)
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token)) if auth else threading.Event()
         with streams_lock:
@@ -908,7 +958,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections)
                 with closing(run):
@@ -919,7 +969,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             deadline = time.monotonic() + service.config.confirmation_timeout
                             with pending_lock:
                                 pending[event['id']] = Pending(details=event, deadline=deadline, cancelled=cancellation,
-                                                               owner=request.state.user['id'] if auth else None)
+                                                               owner=request.state.user['id'] if auth else None,
+                                                               word_run=run_id if word_file else None)
                                 ids.add(event['id'])
                         emit(event)
             except Exception as exc:
@@ -972,6 +1023,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.web.account_access import access_routes
         from superagent.web.client_api import register_client_api
         app.include_router(access_routes(auth, owner.config.web_hosts))
+        register_word_addin(app, static)
         build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
     return app

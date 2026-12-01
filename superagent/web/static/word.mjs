@@ -1,0 +1,370 @@
+const element = id => document.getElementById(id);
+const filesPath = '/api/v1/word/files';
+const runsPath = '/api/v1/runs';
+const wordRunsPath = '/api/v1/word/runs';
+const maxDocumentBytes = 100 * 1024 * 1024;
+const scopeHints = {
+  selection: 'В aiagent уйдёт только выделенный текст. Правки вернутся отдельным DOCX с этим фрагментом.',
+  full: 'В aiagent уйдёт копия открытого документа. Правки вернутся отдельным DOCX.',
+};
+
+let token = '';
+let operation = null;
+let approval = null;
+let resultFile = null;
+
+function status(text) {
+  element('status').textContent = text;
+}
+
+function showError(message = '') {
+  element('error').textContent = message;
+  element('error').hidden = !message;
+}
+
+async function request(path, {body, binaryName, signal, blob = false, credential = token} = {}) {
+  const headers = {Authorization: 'Bearer ' + credential};
+  if (binaryName) {
+    headers['Content-Type'] = 'application/octet-stream';
+    headers['X-Office-Filename'] = encodeURIComponent(binaryName);
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(path, {
+    headers, signal, credentials: 'omit', cache: 'no-store',
+    method: body === undefined ? 'GET' : 'POST',
+    body: binaryName || body === undefined ? body : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(typeof data?.detail === 'string' ? data.detail
+      : response.status === 413 ? 'Файл превышает лимит загрузки.'
+      : `Запрос к aiagent не выполнен (HTTP ${response.status}).`);
+  }
+  return blob ? response.blob() : response.json();
+}
+
+function officeValue(call) {
+  return new Promise((resolve, reject) => {
+    call(result => {
+      if (result.status === Office.AsyncResultStatus.Succeeded) resolve(result.value);
+      else reject(new Error(result.error?.message || 'Word не смог прочитать документ.'));
+    });
+  });
+}
+
+function documentName(url) {
+  const name = (url || '').split(/[?#]/)[0].split(/[\\/]/).pop();
+  let decoded = name || '';
+  try { decoded = decodeURIComponent(decoded); } catch { /* use the original name */ }
+  const stem = decoded.replace(/\.[^.]*$/, '').replace(/[\\/\r\n\x00]/g, '').trim();
+  return (Array.from(stem).slice(0, 170).join('') || 'Документ Word') + '.docx';
+}
+
+async function sendDocument(scope, signal) {
+  const hostDocument = Office.context.document;
+  if (scope === 'selection') {
+    status('Читаю выделение…');
+    const text = await officeValue(done => hostDocument.getSelectedDataAsync(Office.CoercionType.Text, done));
+    if (!text.trim()) throw new Error('В Word выделите текст для рецензирования.');
+    if (text.length > 50_000) throw new Error('Выделено больше 50 000 символов. Сократите выделение или отправьте весь документ.');
+    signal.throwIfAborted();
+    return request(filesPath + '/selection', {body: {text}, signal});
+  }
+  status('Получаю копию документа из Word…');
+  const properties = await officeValue(done => hostDocument.getFilePropertiesAsync(done)).catch(() => ({}));
+  signal.throwIfAborted();
+  const document = await officeValue(done => hostDocument.getFileAsync(Office.FileType.Compressed, {sliceSize: 64 * 1024}, done));
+  try {
+    if (!document.size || document.size > maxDocumentBytes) throw new Error('Нужен непустой DOCX до 100 МиБ.');
+    const parts = [];
+    for (let index = 0; index < document.sliceCount; index += 1) {
+      signal.throwIfAborted();
+      const slice = await officeValue(done => document.getSliceAsync(index, done));
+      signal.throwIfAborted();
+      parts.push(new Uint8Array(slice.data));
+      status(`Читаю документ · ${index + 1} из ${document.sliceCount}`);
+    }
+    signal.throwIfAborted();
+    status('Отправляю копию документа в aiagent…');
+    return await request(filesPath, {body: new Blob(parts), binaryName: documentName(properties.url), signal});
+  } finally {
+    await officeValue(done => document.closeAsync(done)).catch(() => {});
+  }
+}
+
+function setBusy(busy) {
+  const available = !!element('agent').options.length;
+  for (const id of ['agent', 'start']) element(id).disabled = busy || !available;
+  for (const id of ['scope', 'message']) element(id).disabled = busy;
+  element('stop').hidden = !busy;
+}
+
+function displayApproval(event) {
+  approval = event.id;
+  const edits = event.input?.edits || [];
+  element('approval-description').textContent = event.skill === 'office_redline'
+    ? `Сохранить отдельный DOCX с исправлениями Word (${edits.length})?`
+    : 'Разрешить агенту прочитать текст отправленного документа?';
+  const list = element('approval-changes');
+  list.replaceChildren();
+  for (const [index, edit] of edits.entries()) {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = edit.path ? `Правка ${index + 1} · ${edit.path}` : `Правка ${index + 1}`;
+    details.append(summary);
+    for (const [tag, text] of [['del', edit.old], ['ins', edit.new], ['span', edit.comment]]) {
+      if (!text) continue;
+      const paragraph = document.createElement('p');
+      paragraph.className = 'change';
+      const value = document.createElement(tag);
+      value.textContent = text;
+      paragraph.append(value);
+      details.append(paragraph);
+    }
+    list.append(details);
+  }
+  element('approval').hidden = false;
+  element('approval').scrollIntoView({block: 'nearest'});
+  status('Агент ждёт подтверждения');
+}
+
+function displayAnswer(text) {
+  element('answer').textContent = text;
+  element('answer').hidden = !text;
+  element('result').hidden = !text && !resultFile;
+}
+
+function displayFile(file) {
+  resultFile = file;
+  element('file-name').textContent = file.name;
+  element('file-name').hidden = false;
+  element('downloads').hidden = false;
+  element('result').hidden = false;
+}
+
+async function poll(current) {
+  const {signal} = current.controller;
+  while (true) {
+    const batch = await request(runsPath + '/' + current.id, {signal});
+    signal.throwIfAborted();
+    for (const event of batch.events) {
+      switch (event.type) {
+        case 'confirmation':
+          displayApproval(event);
+          break;
+        case 'confirmation_result':
+          approval = null;
+          element('approval').hidden = true;
+          status(event.expired ? 'Подтверждение истекло' : 'Агент продолжает работу…');
+          break;
+        case 'skill_start':
+          status(event.skill === 'office_redline' ? 'Сохраняю DOCX с исправлениями…' : 'Читаю документ…');
+          break;
+        case 'skill_result':
+          if (event.status === 'ok' && event.skill === 'office_redline' && event.output.file?.source === current.source) {
+            displayFile(event.output.file);
+            showError();
+          } else if (event.status === 'error') {
+            showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
+          }
+          status('Агент готовит ответ…');
+          break;
+        case 'delta':
+          displayAnswer(element('answer').textContent + event.text);
+          break;
+        case 'done':
+          displayAnswer(event.content);
+          break;
+        case 'error':
+          throw new Error(event.error);
+      }
+    }
+    if (batch.done) return;
+    await new Promise(resolve => setTimeout(resolve, 600));
+  }
+}
+
+function clearResult() {
+  resultFile = null;
+  element('file-name').hidden = true;
+  element('downloads').hidden = true;
+  displayAnswer('');
+}
+
+function end(current) {
+  if (operation !== current) return;
+  operation = null;
+  approval = null;
+  element('approval').hidden = true;
+  setBusy(false);
+}
+
+function cancelRun(current) {
+  if (current.id) request(runsPath + '/' + current.id + '/cancel', {body: {}, credential: current.credential}).catch(() => {});
+}
+
+function stop() {
+  const current = operation;
+  if (!current) return;
+  current.controller.abort();
+  cancelRun(current);
+  end(current);
+  status('Остановлено');
+}
+
+element('connect').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = element('connect').querySelector('button');
+  button.disabled = true;
+  showError();
+  token = element('token').value.trim();
+  try {
+    const {agents} = await request('/api/v1/word/agents');
+    element('agent').replaceChildren(...agents.map(agent => new Option(
+      agent.name === 'lawyer_rf' ? 'Юрист РФ' : agent.name.replaceAll('_', ' '), agent.id)));
+    element('token').value = '';
+    element('connect').hidden = true;
+    element('review').hidden = false;
+    element('disconnect').hidden = false;
+    setBusy(false);
+    status(agents.length ? '' : 'Добавьте агента в aiagent, затем подключитесь снова.');
+  } catch (error) {
+    token = '';
+    showError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+element('disconnect').addEventListener('click', () => {
+  stop();
+  token = '';
+  clearResult();
+  showError();
+  status('');
+  element('review').hidden = element('disconnect').hidden = true;
+  element('connect').hidden = false;
+  element('token').focus();
+});
+
+function selectedScope() {
+  return element('scope').querySelector('input:checked').value;
+}
+function describeScope() {
+  element('scope-hint').textContent = scopeHints[selectedScope()];
+}
+element('scope').addEventListener('change', describeScope);
+describeScope();
+
+element('review').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (operation) return;
+  const message = element('message').value.trim();
+  if (!message) {
+    showError('Опишите, что нужно изменить.');
+    return;
+  }
+  const current = {controller: new AbortController(), credential: token};
+  const {signal} = current.controller;
+  operation = current;
+  clearResult();
+  showError();
+  setBusy(true);
+  try {
+    const file = await sendDocument(selectedScope(), signal);
+    current.source = file.id;
+    signal.throwIfAborted();
+    status('Запускаю агента…');
+    const launch = await request(wordRunsPath, {body: {agent: element('agent').value, file_id: file.id, message}});
+    current.id = launch.run_id;
+    if (signal.aborted) {
+      cancelRun(current);
+      return;
+    }
+    await poll(current);
+    status(resultFile ? 'DOCX с исправлениями готов' : 'Агент завершил работу без файла с исправлениями');
+  } catch (error) {
+    if (!signal.aborted) {
+      cancelRun(current);
+      status('Запрос завершился ошибкой');
+      showError(error.message);
+    }
+  } finally {
+    end(current);
+  }
+});
+
+element('stop').addEventListener('click', stop);
+
+async function decide(approved) {
+  const current = operation;
+  if (!current || !approval) return;
+  const id = approval;
+  element('approve').disabled = element('reject').disabled = true;
+  try {
+    await request(`${wordRunsPath}/${current.id}/confirmations/${id}`, {body: {approved}, signal: current.controller.signal});
+    if (approval === id) {
+      element('approval').hidden = true;
+      status('Агент продолжает работу…');
+    }
+  } catch (error) {
+    if (!current.controller.signal.aborted && approval === id) showError(error.message);
+  } finally {
+    element('approve').disabled = element('reject').disabled = false;
+  }
+}
+
+element('approve').addEventListener('click', () => decide(true));
+element('reject').addEventListener('click', () => decide(false));
+
+async function openResult(inWord) {
+  if (!resultFile) return;
+  const file = resultFile;
+  element('open').disabled = element('download').disabled = true;
+  showError();
+  try {
+    const blob = await request(`${filesPath}/${file.id}/download`, {blob: true});
+    if (inWord) {
+      const uri = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      await Word.run(async context => {
+        const copy = context.application.createDocument(uri.split(',', 2)[1]);
+        await context.sync();
+        copy.open();
+        await context.sync();
+      });
+    } else {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = file.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+    }
+  } catch (error) {
+    showError(inWord ? 'Word не смог открыть копию. Скачайте DOCX кнопкой ниже.' : error.message);
+  } finally {
+    element('open').disabled = element('download').disabled = false;
+  }
+}
+
+element('open').addEventListener('click', () => openResult(true));
+element('download').addEventListener('click', () => openResult(false));
+
+if (window.Office) {
+  Office.onReady(({host}) => {
+    if (host !== Office.HostType.Word) {
+      status('Откройте эту панель из надстройки в Word.');
+      return;
+    }
+    element('open').hidden = !window.Word || !Office.context.requirements.isSetSupported('WordApi', '1.3');
+    status('');
+    element('connect').hidden = false;
+  });
+} else {
+  status('Не удалось загрузить библиотеку Word. Откройте панель снова.');
+}
