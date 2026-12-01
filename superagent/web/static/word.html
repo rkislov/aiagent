@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aiagent для Word</title>
+  <link rel="stylesheet" href="/static/word.css?v=1">
+  <script src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
+  <script type="module" src="/static/word.mjs?v=1"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/static/favicon.svg" width="32" height="32" alt="">
+      <h1>aiagent для Word</h1>
+      <button id="disconnect" type="button" class="quiet" hidden>Отключить</button>
+    </header>
+    <p id="status" role="status">Подключаюсь к Word…</p>
+    <p id="error" role="alert" hidden></p>
+    <form id="connect" class="card" hidden>
+      <label for="token">Личный токен Word</label>
+      <input id="token" type="password" placeholder="aia_…" autocomplete="off" spellcheck="false" required>
+      <button class="primary">Подключить</button>
+      <p class="hint">На сайте aiagent откройте «Профиль» → «Токены API и MCP» и создайте токен с разрешением «Надстройка Word».</p>
+      <a href="/" target="_blank" rel="noopener noreferrer">Открыть aiagent</a>
+    </form>
+
+    <form id="review" class="card" hidden>
+      <label for="agent">Агент</label>
+      <select id="agent" required></select>
+      <fieldset id="scope">
+        <legend>Что отправить</legend>
+        <label><input name="scope" value="selection" type="radio" checked> Выделенный текст</label>
+        <label><input name="scope" value="full" type="radio"> Весь документ</label>
+        <p id="scope-hint" class="hint"></p>
+      </fieldset>
+      <label for="message">Что нужно изменить</label>
+      <textarea id="message" rows="4" maxlength="10000" placeholder="Уточни сроки поставки и поясни существенные изменения." required></textarea>
+      <button id="start" class="primary">Отправить агенту</button>
+      <button id="stop" type="button" hidden>Остановить</button>
+    </form>
+    <section id="approval" class="card" aria-labelledby="approval-title" hidden>
+      <h2 id="approval-title">Подтвердите действие</h2>
+      <p id="approval-description"></p>
+      <div id="approval-changes"></div>
+      <div class="actions">
+        <button id="approve" type="button" class="primary">Разрешить</button>
+        <button id="reject" type="button">Отклонить</button>
+      </div>
+    </section>
+    <section id="result" class="card" aria-labelledby="result-title" hidden>
+      <h2 id="result-title">Результат</h2>
+      <p id="file-name" hidden></p>
+      <div id="downloads" class="actions" hidden>
+        <button id="open" class="primary" type="button">Открыть в Word</button>
+        <button id="download" type="button">Скачать DOCX</button>
+      </div>
+      <p id="answer" class="answer" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

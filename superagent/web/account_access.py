@@ -16,6 +16,7 @@ class Proof(StrictModel):
 
 class TokenRequest(Proof):
     can_run: bool = False
+    word: bool = False
     days: int = Field(default=30, ge=1, le=365)
 
 
@@ -91,7 +92,7 @@ def access_routes(auth, allowed_hosts):
     def create_token(draft: TokenRequest, request: Request):
         return client_tokens.issue_token(auth, request.state.user['id'], browser_session(request),
             draft.password.get_secret_value(), draft.code.get_secret_value(), draft.label.strip() or 'Клиент',
-            draft.can_run, draft.days)
+            draft.can_run, draft.days, word=draft.word)
 
     @router.delete('/api/access-tokens/{token_id}')
     def remove_token(token_id: str, request: Request):

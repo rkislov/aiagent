@@ -1,0 +1,77 @@
+:root {
+  color-scheme: light dark;
+  --background: #f0f3fa;
+  --surface: #fff;
+  --input: #f7f8fc;
+  --ink: #1c2740;
+  --muted: #516079;
+  --line: #cfd8e9;
+  --accent: #5543cc;
+  --error: #983324;
+  --addition: #1a6a4b;
+  --deletion: #983324;
+  font: 14px/1.48 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #121721;
+    --surface: #1b2331;
+    --input: #151d2b;
+    --ink: #eef2ff;
+    --muted: #adb9d0;
+    --line: #3a4760;
+    --accent: #6b55db;
+    --error: #ffaaa0;
+    --addition: #9ce0b8;
+    --deletion: #ffaaa0;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--background); color: var(--ink); }
+main { max-width: 520px; padding: 14px; margin: auto; overflow-wrap: anywhere; }
+header, .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+header { margin-bottom: 12px; }
+h1, h2, p { margin: 0; }
+h1 { flex: 1; font-size: 19px; line-height: 1.15; }
+h2 { font-size: 16px; }
+#status, .hint { color: var(--muted); font-size: 13px; }
+#error { color: var(--error); margin: 10px 0; }
+.card {
+  display: grid;
+  gap: 9px;
+  margin: 12px 0;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 4px 16px #13204312;
+}
+label, legend { font-weight: 600; }
+fieldset { display: grid; gap: 7px; padding: 8px 0; margin: 0; border: 0; }
+fieldset label { display: flex; gap: 7px; align-items: center; font-weight: 400; }
+fieldset input { accent-color: var(--accent); margin: 0; }
+button, select, textarea, input[type="password"] {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  padding: 8px 10px;
+}
+input[type="password"], select, textarea { width: 100%; }
+textarea { resize: vertical; }
+a { color: var(--ink); text-underline-offset: 3px; }
+button { cursor: pointer; font-weight: 600; }
+button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+button.quiet { padding: 4px 7px; font-size: 12px; }
+button:disabled { opacity: .58; cursor: default; }
+:focus-visible { outline: 2px solid #8e78ff; outline-offset: 2px; }
+details { padding: 7px 0; border-bottom: 1px solid var(--line); }
+details summary { cursor: pointer; }
+.change { white-space: pre-wrap; margin: 5px 0; }
+.change del { color: var(--deletion); }
+.change ins { color: var(--addition); }
+.answer { white-space: pre-wrap; }
