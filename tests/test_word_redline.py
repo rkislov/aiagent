@@ -4,6 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from fastapi.testclient import TestClient
 
@@ -14,7 +15,8 @@ from superagent.web.app import create_app
 
 def effective_text(paragraph, *, accept):
     discarded = qn('w:del' if accept else 'w:ins')
-    return ''.join(node.text or '' for node in paragraph.iter(qn('w:t'), qn('w:delText'))
+    return ''.join('\t' if node.tag == qn('w:tab') else '\n' if node.tag == qn('w:br') else node.text or ''
+                   for node in paragraph.iter(qn('w:t'), qn('w:delText'), qn('w:tab'), qn('w:br'))
                    if all(parent.tag != discarded for parent in node.iterancestors()))
 
 
@@ -84,6 +86,28 @@ def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(pla
         for skill in ('office_redline', 'office_compare_redline'):
             assert skill in template['skills'] and skill in template['confirmation_required']
             assert client.post(f'/api/connections/{skill}/test', json={}).status_code == 400
+
+
+@pytest.mark.parametrize('old', ['1.1.\tСрок поставки — 5 дней.', 'Срок поставки — 5 дней.'])
+def test_redline_matches_text_read_from_word_with_tab_and_pagination_marker(platform, old):
+    document = Document()
+    paragraph = document.add_paragraph(style='List Number')
+    run = paragraph.add_run('1.1.\tСрок поставки')
+    run._r.append(OxmlElement('w:lastRenderedPageBreak'))
+    paragraph.add_run(' — 5 дней.')
+    files = OfficeFiles(platform.root)
+    source = save_docx(files, 'Исходник.docx', document)
+    new = old.replace('5 дней', '10 рабочих дней')
+    result = run_office(platform.root, 'office_redline', {
+        'file_id': source['id'], 'name': 'Исправления.docx',
+        'edits': [{'old': old, 'new': new, 'path': 'paragraph/1', 'comment': 'Уточнён срок.'}],
+    })['file']
+    revised = Document(io.BytesIO(files.read(result['id'])[1]))
+    revised_p = revised.paragraphs[0]
+    assert effective_text(revised_p._p, accept=False) == paragraph.text
+    assert effective_text(revised_p._p, accept=True) == paragraph.text.replace(old, new)
+    assert revised_p.style.name == 'List Number'
+    assert len(revised.comments) == 1
 
 
 def test_compare_docx_returns_word_revisions_and_keeps_source_layout(platform):
