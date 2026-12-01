@@ -28,5 +28,5 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
-      - run: node --test src/stream.test.js
+      - run: node --test src/*.test.js
         working-directory: frontend
