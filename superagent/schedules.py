@@ -152,7 +152,10 @@ def execute_due(service, stop):
     from .integrations.catalog import BUILTINS
     from .integrations.task_writes import WRITE_TOOLS
     def approve(event):
-        return draft.allow_reads and event['skill'] in BUILTINS and event['skill'] not in WRITE_TOOLS|{'ssh_run','office_create','office_edit','office_redline','image_generate','knowledge_index','knowledge_forget'}
+        return draft.allow_reads and event['skill'] in BUILTINS and event['skill'] not in WRITE_TOOLS|{
+            'ssh_run','office_create','office_edit','office_redline','office_compare_redline',
+            'image_generate','knowledge_index','knowledge_forget',
+        }
     try:
         run = (service.runner.run(draft.agent,draft.message,session,confirm=approve,cancelled=Cancel(),web_enabled=draft.web_enabled) if draft.agent else service.runner.run_conversation(draft.message,draft.model,session_id=session,confirm=approve,cancelled=Cancel(),web_enabled=draft.web_enabled,connections=draft.connections))
         for event in run:

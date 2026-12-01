@@ -78,7 +78,7 @@ for name,description,inputs,outputs in [
     ('office_read','Читает DOCX (текст и таблицы), XLSX (ячейки и формулы), PPTX (текст, таблицы, заметки). file_id из вложения или office_list. offset=0, limit=1..500, продолжай next_offset. Без OCR и пересчёта формул.',{'file_id':'str','offset':'int','limit':'int'},{'file':'dict','entries':'list[dict]'}),
     ('office_create','Создаёт новый файл и ссылку скачивания. format: docx/xlsx/pptx; name с тем же расширением. content DOCX: {title,blocks:[{type:"heading",text,level:1},{type:"paragraph",text},{type:"table",rows:[[...]]}]}; XLSX: {sheets:[{name,rows:[["Статья","Сумма"],["Товар",100],["Итого","=SUM(B2:B2)"]]}]}; PPTX: {slides:[{title,text:["Пункт"],rows:[[...]],notes:"Текст докладчика"}]}. Необязательные поля можно пропускать. До 50 слайдов, 20 листов, 200 КБ входных данных. Записывает только новую личную версию.',{'format':'str','name':'str','content':'dict'},{'file':'dict'}),
     ('office_edit','Создаёт изменённую копию файла, исходник сохраняется. name с исходным расширением. changes DOCX: {replace:[{old,new}],append_blocks:[блоки как office_create]}; XLSX: {cells:[{sheet:"Лист1",cell:"B2",value:123}]}; PPTX: {replace:[{old,new}],append_slides:[слайды как office_create]}. Сначала прочитай файл и используй точные имена листов/текст. Формулы не вычисляются; сложное оформление может измениться библиотекой.',{'file_id':'str','name':'str','changes':'dict'},{'file':'dict'}),
-    ('office_compare','Сравнивает два личных файла одного формата. Возвращает изменения текста/таблиц/формул по позиции; не сравнивает оформление, изображения и вычисленные значения. total_changes и truncated указывают полноту. Для отчёта используй office_create.',{'file_id':'str','other_id':'str'},{'equal':'bool','changes':'list[dict]','total_changes':'int','truncated':'bool'})]:
+    ('office_compare','Возвращает текстовый отчёт об изменениях двух личных файлов одного формата по позиции. total_changes и truncated указывают полноту. Если нужен DOCX с нативными исправлениями прямо в тексте, вызывай office_compare_redline.',{'file_id':'str','other_id':'str'},{'equal':'bool','changes':'list[dict]','total_changes':'int','truncated':'bool'})]:
     BUILTINS[name]=Skill(name=name,description=description,inputs=inputs,outputs=outputs)
 
 BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI после подтверждения платного API-запроса. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
@@ -86,6 +86,13 @@ BUILTINS['office_redline'] = Skill(
     name='office_redline',
     description='Создаёт копию DOCX с нативными вставками, удалениями и комментариями Word. edits: список до 100 объектов {old,new,path?,comment?}. old — точный уникальный исходный текст одного абзаца, new — замена или пустая строка для удаления, path — paragraph/N или table/T/R/C из office_read. Для вставки используйте old как контекст и включите его в new. Текст в теле и ячейках таблиц. Исходник сохраняется, каждую правку можно принять или отклонить в Word.',
     inputs={'file_id':'str','name':'str','edits':'list[dict]'},
+    outputs={'file':'dict'},
+    irreversible=True,
+)
+BUILTINS['office_compare_redline'] = Skill(
+    name='office_compare_redline',
+    description='Сохраняет отдельный DOCX с нативными исправлениями Word между двумя личными версиями. file_id — исходный DOCX, other_id — изменённый DOCX, name — имя результата с расширением .docx. Сравнивает текст тела и ячеек, добавленные и удалённые абзацы, сохраняет оформление исходника. Если структура таблиц изменилась или нужны поясняющие комментарии к конкретным правкам, используй office_read и office_redline. После подтверждения верни file.url.',
+    inputs={'file_id':'str','other_id':'str','name':'str'},
     outputs={'file':'dict'},
     irreversible=True,
 )
