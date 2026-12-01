@@ -7,7 +7,7 @@ import json
 import queue
 import threading
 import time
-from contextlib import asynccontextmanager, closing
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -125,19 +125,27 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         channel_manager=ChannelSupervisor(owner,auth)
         app.state.channel_manager=channel_manager
         channel_manager.start()
-        yield
-        channel_manager.close()
-        scheduler.close()
-        with streams_lock:
-            for cancellation in active_streams:
-                cancellation.set()
-        with pending_lock:
-            for item in pending.values():
-                item.event.set()
-        if platform is None:
-            owner.close()
-        if auth:
-            for tenant in auth.services.values(): tenant.close()
+        try:
+            async with AsyncExitStack() as stack:
+                state = {}
+                if auth:
+                    mcp, transport = build_mcp()
+                    await stack.enter_async_context(mcp.session_manager.run())
+                    state['mcp_transport'] = transport
+                yield state
+        finally:
+            channel_manager.close()
+            scheduler.close()
+            with streams_lock:
+                for cancellation in active_streams:
+                    cancellation.set()
+            with pending_lock:
+                for item in pending.values():
+                    item.event.set()
+            if platform is None:
+                owner.close()
+            if auth:
+                for tenant in auth.services.values(): tenant.close()
 
     app = FastAPI(title="aiagent", lifespan=lifespan)
     app.state.platform = owner
@@ -145,6 +153,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
+        path = request.url.path
+        client_api = path in ('/mcp', '/mcp/', '/api/v1') or path.startswith('/api/v1/')
         origin = request.headers.get("origin")
         expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
         if origin and origin != expected:
@@ -163,7 +173,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 detail = OFFICE_BODY_ERROR if office_upload and media_type == OFFICE_BODY_TYPE else 'Request too large'
                 return JSONResponse({'detail': detail}, status_code=413)
         context_token = None
-        if auth and request.url.path.startswith('/api/') and not request.url.path.startswith('/api/auth/'):
+        if client_api:
+            if request.url.scheme != 'https' and request.url.hostname not in ('localhost', '127.0.0.1', '::1'):
+                return JSONResponse({'detail': 'Для токенов требуется HTTPS'}, status_code=403)
+            scheme, _, token = request.headers.get('authorization', '').partition(' ')
+            from superagent.client_tokens import token_user
+            user = token_user(auth, token) if auth and scheme.lower() == 'bearer' else None
+            if not user:
+                return JSONResponse({'detail': 'Требуется личный токен API'}, status_code=401,
+                                    headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
+            request.state.user, request.state.client_token = user, token
+            context_token = current_service.set(auth.service(user))
+        elif auth and path.startswith('/api/') and not path.startswith('/api/auth/'):
             user = auth.user(request.cookies.get('session'))
             if not user:
                 return JSONResponse({'detail':'Требуется вход'},status_code=401)
@@ -173,7 +194,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response = await call_next(request)
         finally:
             if context_token is not None: current_service.reset(context_token)
-        if request.url.path=='/' or request.url.path.startswith("/api/auth/"):
+        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens')):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -202,7 +223,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if not auth: return {'authenticated':True}
         with auth.connect() as db: setup = db.execute('SELECT count(*) FROM users').fetchone()[0] == 0
         user=auth.user(request.cookies.get('session'))
-        return {'setup':setup,'authenticated':bool(user),'user':user}
+        from superagent.passkeys import relying_party
+        try:
+            relying_party(request, owner.config.web_hosts)
+            passkeys_available = True
+        except ValueError:
+            passkeys_available = False
+        return {'setup':setup,'authenticated':bool(user),'user':user,'passkeys_available':passkeys_available}
 
     @app.post('/api/auth/setup')
     def setup(draft: dict):
@@ -571,7 +598,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if name not in BUILTINS:
             raise ValueError("Неизвестное подключение")
         from superagent.integrations.task_writes import WRITE_TOOLS
-        if name in WRITE_TOOLS: raise ValueError("Запись требует предпросмотра и подтверждения в чате или CLI")
+        if name in WRITE_TOOLS or BUILTINS[name].irreversible:
+            raise ValueError("Запись требует подтверждения в чате или CLI")
         if name == "ssh_run": raise ValueError("Выполняйте SSH через агента с подтверждением команды")
         with service.audit.track('__test__', 'skill', name):
             result = service.runner.builtins.run(name, draft)
@@ -786,7 +814,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def find_poll_run(run_id, request):
         with streams_lock:
             item = poll_runs.get(run_id)
-        if item is None or item['owner'] != (request.state.user['id'] if auth else None):
+        user = request.state.user if auth else {}
+        if item is None or item['owner'] != user.get('id') or item.get('token_id') != user.get('token_id'):
             raise HTTPException(404, 'Запуск не найден или истёк')
         return item
 
@@ -826,7 +855,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.factory import make_provider
             make_provider(draft.model, service.config)
         from superagent.auth import RevocableSessionEvent
-        cancellation = RevocableSessionEvent(auth,request.cookies.get('session')) if auth else threading.Event()
+        client_token = getattr(request.state, 'client_token', None)
+        cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
+                                              external=bool(client_token)) if auth else threading.Event()
         with streams_lock:
             if len(active_streams) >= 4:
                 raise HTTPException(429, "Too many active runs")
@@ -840,7 +871,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         run_id = uuid4().hex
         if draft.transport == 'poll':
             with streams_lock:
-                poll_runs[run_id] = {'owner': request.state.user['id'] if auth else None, 'events': events, 'cancel': cancellation, 'done': run_done}
+                poll_runs[run_id] = {'owner': request.state.user['id'] if auth else None,
+                                    'token_id': request.state.user.get('token_id') if auth else None,
+                                    'events': events, 'cancel': cancellation, 'done': run_done}
             def expire():
                 cancellation.set()
                 with streams_lock: poll_runs.pop(run_id, None)
@@ -934,5 +967,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get("/")
     def index():
         return FileResponse(static / "index.html")
+
+    if auth:
+        from superagent.web.account_access import access_routes
+        from superagent.web.client_api import register_client_api
+        app.include_router(access_routes(auth, owner.config.web_hosts))
+        build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
     return app

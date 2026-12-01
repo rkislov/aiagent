@@ -82,6 +82,13 @@ for name,description,inputs,outputs in [
     BUILTINS[name]=Skill(name=name,description=description,inputs=inputs,outputs=outputs)
 
 BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI после подтверждения платного API-запроса. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
+BUILTINS['office_redline'] = Skill(
+    name='office_redline',
+    description='Создаёт копию DOCX с нативными вставками, удалениями и комментариями Word. edits: список до 100 объектов {old,new,path?,comment?}. old — точный уникальный исходный текст одного абзаца, new — замена или пустая строка для удаления, path — paragraph/N или table/T/R/C из office_read. Для вставки используйте old как контекст и включите его в new. Текст в теле и ячейках таблиц. Исходник сохраняется, каждую правку можно принять или отклонить в Word.',
+    inputs={'file_id':'str','name':'str','edits':'list[dict]'},
+    outputs={'file':'dict'},
+    irreversible=True,
+)
 for name,description,inputs in [
     ('knowledge_list','Показывает документы и число фрагментов только в личной SQLite-базе знаний.',{}),
     ('knowledge_index','Индексирует личный Office-файл в указанную подключённую базу через embedding-модель. file_id из office_list/вложения, collection_id из knowledge_list. Текст передаётся провайдеру после подтверждения; возможна плата. Повторная индексация заменяет векторы только в этой базе.',{'file_id':'str','collection_id':'str'}),

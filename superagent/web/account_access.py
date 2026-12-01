@@ -1,0 +1,101 @@
+"""Cookie-authenticated settings and WebAuthn login routes."""
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import Field, SecretStr
+
+from superagent import client_tokens, passkeys
+from superagent.gateway.models import StrictModel
+
+
+class Proof(StrictModel):
+    label: str = Field(min_length=1, max_length=80)
+    password: SecretStr
+    code: SecretStr
+
+
+class TokenRequest(Proof):
+    can_run: bool = False
+    days: int = Field(default=30, ge=1, le=365)
+
+
+class CredentialResponse(StrictModel):
+    credential: dict
+
+
+def access_routes(auth, allowed_hosts):
+    router = APIRouter()
+
+    def browser_session(request):
+        return request.cookies.get('session', '')
+
+    def challenge_cookie(request):
+        return request.cookies.get(passkeys.COOKIE, '')
+
+    def options_response(request, token, options):
+        response = JSONResponse(options)
+        response.set_cookie(passkeys.COOKIE, token, max_age=passkeys.CEREMONY_TTL, path='/api', httponly=True,
+                            samesite='strict', secure=request.url.scheme=='https')
+        return response
+
+    @router.get('/api/passkeys')
+    def list_passkeys(request: Request):
+        rp_id, _ = passkeys.relying_party(request, allowed_hosts)
+        return passkeys.list_keys(auth, request.state.user['id'], rp_id)
+
+    @router.post('/api/passkeys/options')
+    def register_options(draft: Proof, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_registration(auth, request.state.user, browser_session(request),
+            draft.password.get_secret_value(), draft.code.get_secret_value(), draft.label.strip() or 'Ключ доступа',
+            rp_id, origin, challenge_cookie(request))
+        return options_response(request, token, options)
+
+    @router.post('/api/passkeys/verify')
+    def register_verify(draft: CredentialResponse, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        passkeys.finish_registration(auth, request.state.user['id'], browser_session(request), rp_id, origin,
+                                     challenge_cookie(request), draft.credential)
+        response = JSONResponse({'ok': True})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
+        return response
+
+    @router.delete('/api/passkeys/{key_id}')
+    def remove_passkey(key_id: str, request: Request):
+        if len(key_id) > 2048:
+            raise HTTPException(404, 'Ключ доступа не найден')
+        rp_id, _ = passkeys.relying_party(request, allowed_hosts)
+        passkeys.remove_key(auth, request.state.user['id'], rp_id, key_id, browser_session(request))
+        return {'ok': True}
+
+    @router.post('/api/auth/passkey/options')
+    def login_options(request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_authentication(auth, rp_id, origin, challenge_cookie(request))
+        return options_response(request, token, options)
+
+    @router.post('/api/auth/passkey/verify')
+    def login_verify(draft: CredentialResponse, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token = passkeys.finish_authentication(auth, rp_id, origin, challenge_cookie(request), draft.credential)
+        response = JSONResponse({'ok': True})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
+        response.set_cookie('session', token, httponly=True, samesite='strict', secure=request.url.scheme=='https', max_age=43200)
+        return response
+
+    @router.get('/api/access-tokens')
+    def tokens(request: Request):
+        return client_tokens.list_tokens(auth, request.state.user['id'])
+
+    @router.post('/api/access-tokens')
+    def create_token(draft: TokenRequest, request: Request):
+        return client_tokens.issue_token(auth, request.state.user['id'], browser_session(request),
+            draft.password.get_secret_value(), draft.code.get_secret_value(), draft.label.strip() or 'Клиент',
+            draft.can_run, draft.days)
+
+    @router.delete('/api/access-tokens/{token_id}')
+    def remove_token(token_id: str, request: Request):
+        client_tokens.revoke_token(auth, request.state.user['id'], token_id)
+        return {'ok': True}
+
+    return router
