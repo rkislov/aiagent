@@ -1,0 +1,126 @@
+"""The same user-scoped operations exposed through JSON API and MCP."""
+
+import json
+from typing import Any
+from uuid import uuid4
+
+from fastapi import HTTPException, Request
+from mcp.server import MCPServer
+from mcp.server.mcpserver.context import Context
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field, model_validator
+
+from superagent.core.providers.capabilities import supports_chat
+from superagent.core.providers.pool import effective_providers
+from superagent.gateway.models import StrictModel
+
+
+class ClientRun(StrictModel):
+    message: str = Field(min_length=1, max_length=100_000)
+    agent: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,63}$')
+    model: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_-]*:.+$', max_length=256)
+    session_id: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{1,40}$')
+    web_enabled: bool = False
+
+    @model_validator(mode='after')
+    def select_target(self):
+        if (self.agent is None) == (self.model is None):
+            raise ValueError('Укажите агента или модель')
+        return self
+
+
+def register_client_api(app, service, registry_lock, chat_type, start_chat, poll_chat, cancel_chat):
+    def list_agents():
+        with registry_lock:
+            service.registry.scan()
+            return {'agents': [{'id': agent.name, 'model': agent.model} for agent in service.registry.agents.values()]}
+
+    def list_models():
+        providers = effective_providers(service.config)
+        return {'models': [
+            {'id': f'{name}:{model}', 'provider': name}
+            for name, provider in providers.items()
+            if provider.key() or provider.type in ('demo', 'ollama')
+            for model in provider.models if supports_chat(provider, model)
+        ]}
+
+    async def start(draft, request):
+        if not request.state.user['can_run']:
+            raise HTTPException(403, 'У токена нет разрешения на запуск')
+        if draft.model and draft.model not in {row['id'] for row in list_models()['models']}:
+            raise HTTPException(404, 'Модель недоступна')
+        session_id = draft.session_id or uuid4().hex
+        chat = chat_type(
+            agent=draft.agent, model=draft.model or 'demo:office', conversation=True, connections=[],
+            message=draft.message, transport='poll', web_enabled=draft.web_enabled, knowledge_collections=[],
+            session_id=f"client_{request.state.user['token_id']}_{session_id}",
+        )
+        response = await start_chat(chat, request)
+        return {**json.loads(response.body), 'session_id': session_id}
+
+    def poll(run_id, request):
+        response = json.loads(poll_chat(run_id, request).body)
+        for event in response['events']:
+            if 'session_id' in event:
+                event['session_id'] = event['session_id'].removeprefix(f"client_{request.state.user['token_id']}_")
+        return response
+
+    app.add_api_route('/api/v1/agents', list_agents, methods=['GET'])
+    app.add_api_route('/api/v1/models', list_models, methods=['GET'])
+
+    @app.post('/api/v1/runs', status_code=202)
+    async def start_run(draft: ClientRun, request: Request):
+        return await start(draft, request)
+
+    @app.get('/api/v1/runs/{run_id}')
+    def read_run(run_id: str, request: Request):
+        return poll(run_id, request)
+
+    @app.post('/api/v1/runs/{run_id}/cancel')
+    def cancel_run(run_id: str, request: Request):
+        return cancel_chat(run_id, request)
+
+    def build_mcp():
+        mcp = MCPServer('aiagent')
+
+        @mcp.tool(structured_output=True)
+        def agents() -> dict[str, Any]:
+            """List the agents available to this token's owner."""
+            return list_agents()
+
+        @mcp.tool(structured_output=True)
+        def models() -> dict[str, Any]:
+            """List configured chat models available to this token's owner."""
+            return list_models()
+
+        @mcp.tool(structured_output=True)
+        async def run_start(ctx: Context, message: str, agent: str | None = None, model: str | None = None,
+                            session_id: str | None = None, web_enabled: bool = False) -> dict[str, Any]:
+            """Start an agent or model run. Use exactly one of agent and model. Approvals are shown in aiagent."""
+            draft = ClientRun(message=message, agent=agent, model=model, session_id=session_id, web_enabled=web_enabled)
+            return await start(draft, ctx.request_context.request)
+
+        @mcp.tool(structured_output=True)
+        def run_poll(ctx: Context, run_id: str) -> dict[str, Any]:
+            """Read the next events for your run until done is true."""
+            return poll(run_id, ctx.request_context.request)
+
+        @mcp.tool(structured_output=True)
+        def run_cancel(ctx: Context, run_id: str) -> dict[str, Any]:
+            """Cancel a run started with this same token."""
+            return cancel_chat(run_id, ctx.request_context.request)
+        # The outer FastAPI middleware enforces TrustedHost and same-origin requests for MCP too.
+        transport = mcp.streamable_http_app(stateless_http=True, json_response=True,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+        return mcp, transport
+
+    async def dispatch_mcp(scope, receive, send):
+        transport = scope.get('state', {}).get('mcp_transport')
+        if transport is None:
+            from fastapi.responses import PlainTextResponse
+            await PlainTextResponse('MCP unavailable', status_code=503)(scope, receive, send)
+            return
+        await transport(scope, receive, send)
+
+    app.mount('/', dispatch_mcp)
+    return build_mcp

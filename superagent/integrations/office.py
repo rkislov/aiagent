@@ -6,7 +6,7 @@ import re
 
 from .office_files import OfficeFiles
 
-OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare'}
+OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline'}
 
 
 def bounded(value):
@@ -267,6 +267,11 @@ def run_office(root,name,payload):
         extension=payload['format']
         return {'file':store.save(payload['name'],create_bytes(extension,payload['content']))} if payload['name'].lower().endswith('.'+extension) else _bad_extension()
     with store.open(payload['file_id']) as (row, stream):
+        if name=='office_redline':
+            if row['extension'] != 'docx' or not payload['name'].lower().endswith('.docx'):
+                raise ValueError('Рецензирование Word требует исходный и выходной DOCX')
+            from .word_redline import redline
+            return {'file':store.save(payload['name'], redline(stream, payload['edits']), row['id'])}
         if name=='office_edit':
             if not payload['name'].lower().endswith('.'+row['extension']):return _bad_extension()
             return {'file':store.save(payload['name'],edit_bytes(row['extension'],stream,payload['changes']),row['id'])}

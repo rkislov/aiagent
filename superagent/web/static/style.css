@@ -149,6 +149,14 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-context-hint{font-size:11px;color:var(--muted);margin:8px 0 0}
 .chat-settings-footer{margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
 .chat-settings-footer .account-menu[open]{width:100%}
+
+.account-access-page{max-width:760px;margin:0 auto}
+.account-access-page .panel{margin-bottom:16px}
+.account-access-page .panel-heading{justify-content:space-between;flex-wrap:wrap;gap:12px}
+.account-access-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.account-access-row strong{overflow-wrap:anywhere}
+.account-access-row p{margin:4px 0 0}
+.account-access-form{margin-top:20px}
 .chat-history-list>button:hover{background:var(--surface-raised);color:var(--text)}
 .chat-workspace .chat-scroll{margin-top:4px;scrollbar-color:var(--border) transparent}
 .chat-workspace .messages{width:100%;max-width:1120px;padding:12px clamp(4px,3.2vw,44px) 12px}

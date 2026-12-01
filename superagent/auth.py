@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import pyotp
@@ -41,6 +42,9 @@ class Auth:
             db.execute('CREATE TABLE IF NOT EXISTS recovery(user TEXT, hash TEXT, used INTEGER DEFAULT 0, PRIMARY KEY(user, hash))')
             if 'disabled' not in {row[1] for row in db.execute('PRAGMA table_info(users)')}:
                 db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
+            from . import client_tokens, passkeys
+            client_tokens.create_tables(db)
+            passkeys.create_tables(db)
         self.db.chmod(0o600)
 
     def connect(self): return sqlite3.connect(self.db, timeout=15)
@@ -184,6 +188,33 @@ class Auth:
         session, _ = self.verify(challenge['challenge'], code)
         return self.digest(session)
 
+    def require_session(self, db, uid, digest):
+        if not db.execute('''SELECT 1 FROM sessions s JOIN users u ON u.id=s.user
+            WHERE s.user=? AND s.token=? AND s.expires>? AND s.challenge=0 AND u.disabled=0 AND u.enrolled=1''',
+            (uid, digest, time.time())).fetchone():
+            raise PermissionError('Войдите снова и подтвердите личность')
+
+    @contextmanager
+    def verified_action(self, uid, session, password, code):
+        with self.lock:
+            proof = self.reauthenticate(uid, password, code)
+            try:
+                with self.connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    self.require_session(db, uid, self.digest(session))
+                    self.require_session(db, uid, proof)
+                    yield db
+            finally:
+                with self.connect() as db:
+                    db.execute('DELETE FROM sessions WHERE token=?', (proof,))
+
+    @staticmethod
+    def revoke_client_access(db, uid, *, passkeys=False):
+        db.execute('DELETE FROM client_tokens WHERE user=?', (uid,))
+        db.execute('DELETE FROM passkey_challenges WHERE user=?', (uid,))
+        if passkeys:
+            db.execute('DELETE FROM passkeys WHERE user=?', (uid,))
+
     def change_password(self, uid, password, code, new_password):
         if not isinstance(new_password,str) or not 12 <= len(new_password) <= 256:
             raise ValueError('Новый пароль должен содержать 12–256 символов')
@@ -196,6 +227,7 @@ class Auth:
                     raise ValueError('Повторите проверку личности')
                 db.execute('UPDATE users SET hash=? WHERE id=?',(self.hasher.hash(new_password),uid))
                 db.execute('DELETE FROM sessions WHERE user=?',(uid,))
+                self.revoke_client_access(db, uid)
                 self.security_event(db,uid,uid,'password_changed')
 
     def security_event(self, db, actor, target, action):
@@ -227,6 +259,8 @@ class Auth:
                 elif action in ('promote','demote'):db.execute('UPDATE users SET admin=? WHERE id=?',(int(action=='promote'),uid))
                 elif action=='reset_password':db.execute('UPDATE users SET hash=? WHERE id=?',(self.hasher.hash(new_password),uid))
                 db.execute('DELETE FROM sessions WHERE user=?',(uid,))
+                if action in ('block', 'reset_password', 'revoke_sessions'):
+                    self.revoke_client_access(db, uid, passkeys=action=='reset_password')
                 self.security_event(db,actor,uid,'admin_'+action)
                 return uid
 
@@ -248,6 +282,7 @@ class Auth:
                 db.execute('DELETE FROM sessions WHERE user=?',(victim[0],))
                 db.execute('DELETE FROM recovery WHERE user=?',(victim[0],))
                 db.execute('DELETE FROM attempts WHERE key=?',('totp:'+victim[0],))
+                self.revoke_client_access(db, victim[0], passkeys=True)
                 self.security_event(db,actor,victim[0],'two_factor_reset')
                 return victim[0]
 
@@ -267,6 +302,7 @@ class Auth:
                 db.execute('UPDATE users SET totp=?,enrolled=0,last_step=-1 WHERE id=?',(pyotp.random_base32(),uid))
                 db.execute('DELETE FROM recovery WHERE user=?',(uid,))
             db.execute('DELETE FROM sessions WHERE user=?',(uid,))
+            self.revoke_client_access(db, uid, passkeys=True)
             db.execute('DELETE FROM attempts WHERE key IN (?,?)',(username,'totp:'+uid))
             import os
             actor = f'cli:uid:{os.geteuid()}'
@@ -276,14 +312,20 @@ class Auth:
 
 class RevocableSessionEvent(threading.Event):
     """Check persisted revocation even when the operator resets via another process."""
-    def __init__(self, auth, token):
+    def __init__(self, auth, token, *, external=False):
         super().__init__()
         self.auth, self.token = auth, token
+        self.external = external
 
     def is_set(self):
         if not super().is_set():
             try:
-                if self.auth.user(self.token) is None: self.set()
+                if self.external:
+                    from .client_tokens import token_user
+                    user = token_user(self.auth, self.token)
+                else:
+                    user = self.auth.user(self.token)
+                if user is None: self.set()
             except Exception:
                 self.set()
         return super().is_set()
