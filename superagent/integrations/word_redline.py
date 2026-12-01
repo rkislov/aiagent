@@ -16,11 +16,18 @@ from .office import bounded, fields, text
 
 
 AUTHOR = 'aiagent'
-TEXT_RUN_CHILDREN = {qn('w:rPr'), qn('w:t')}
+TEXT_RUN_CHILDREN = {qn('w:' + child) for child in ('rPr', 't', 'tab', 'cr', 'lastRenderedPageBreak')}
+
+
+def plain_run(element):
+    return element.tag == qn('w:r') and all(
+        child.tag in TEXT_RUN_CHILDREN or
+        (child.tag == qn('w:br') and not child.attrib) for child in element
+    )
 
 
 def editable_run(element):
-    return element.tag == qn('w:r') and bool(element.text) and all(child.tag in TEXT_RUN_CHILDREN for child in element)
+    return plain_run(element) and bool(element.text)
 
 
 def targets(document):
@@ -180,13 +187,6 @@ PROPERTIES = qn('w:pPr')
 TABLE = qn('w:tbl')
 WORD_TOKENS = re.compile(r'\w+|[^\w\s]|\s+')
 INLINE_REVISIONS = {qn('w:' + tag) for tag in ('ins', 'del', 'moveFrom', 'moveTo')}
-
-
-def plain_run(element):
-    return element.tag == qn('w:r') and all(
-        child.tag in TEXT_RUN_CHILDREN or child.tag == qn('w:tab') or
-        (child.tag == qn('w:br') and not child.attrib) for child in element
-    )
 
 
 def plain_text(paragraph):
