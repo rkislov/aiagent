@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 
 const emptyPage = {options: [], next_cursor: '', loading: false, error: ''};
 
-export function useReleaseOptions(api, source, enabled, filters) {
+export function useReleaseOptions(api, source, enabled, filters, delay = 0) {
   const query = filters ? '?' + new URLSearchParams(filters) : '';
   const path = enabled ? `/releases/options/${source}${query}` : '';
   const [page, setPage] = useState(emptyPage);
@@ -29,9 +29,10 @@ export function useReleaseOptions(api, source, enabled, filters) {
   }
 
   useEffect(() => {
-    if (path) load();
-    return () => active.current?.abort();
-  }, [api, path]);
+    if (!path) return;
+    const timer = setTimeout(load, delay);
+    return () => {clearTimeout(timer); active.current?.abort();};
+  }, [api, path, delay]);
 
   const state = path && page.path === path ? page : {...emptyPage, loading: !!path};
   return {...state, enabled: !!path, more: () => load(state.next_cursor)};

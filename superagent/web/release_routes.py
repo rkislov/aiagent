@@ -99,9 +99,10 @@ def register_release_routes(app, get_platform, auth):
         return JSONResponse(release_options(hub, source, project, cursor), headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/api/releases/options/confluence/pages')
-    def list_parent_pages(space: str = Query(min_length=1, max_length=255), cursor: str = Query('', max_length=4000)):
+    def list_parent_pages(space: str = Query(min_length=1, max_length=255), cursor: str = Query('', max_length=4000),
+                          q: str = Query('', max_length=120)):
         hub = Hub(get_platform().config.model_copy(deep=True))
-        return JSONResponse(confluence_parent_options(hub, space, cursor), headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(confluence_parent_options(hub, space, cursor, title=q), headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/api/releases/{run_id}')
     def release_run(run_id: str):
