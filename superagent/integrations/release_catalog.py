@@ -51,7 +51,7 @@ def _options(rows, key, *, tag=None, name_key='name'):
     return list(result.values())
 
 
-def _jira(hub, cfg, project, cursor):
+def _jira(hub, cfg, project, cursor, query):
     path = '/project/' + quote(project_name(project), safe='') if project else '/project'
     if cfg.edition == 'server':
         if cursor:
@@ -61,7 +61,10 @@ def _jira(hub, cfg, project, cursor):
         return rows, ''
     path += '/version' if project else '/search'
     offset = _offset(cursor)
-    page = hub._work_request(cfg, '/rest/api/3' + path, params={'startAt': offset, 'maxResults': PAGE_SIZE})
+    params = {'startAt': offset, 'maxResults': PAGE_SIZE}
+    if query:
+        params['query'] = query
+    page = hub._work_request(cfg, '/rest/api/3' + path, params=params)
     rows = _rows(page, 'values')
     return rows, _next_offset(page, rows, offset, has_next=bool(page.get('nextPage')))
 
@@ -123,12 +126,14 @@ def _confluence(hub, cfg, cursor, *, space=None):
     return rows, _confluence_offset(page, rows, offset)
 
 
-def release_options(hub, source, project='', cursor=''):
+def release_options(hub, source, project='', cursor='', *, query=''):
     cfg = getattr(hub.config.connections, source)
     if not cfg.enabled or not cfg.key():
         raise ValueError('Настройте личное подключение в разделе «Подключения»')
+    search = query.strip()
+    native_search = source == 'jira' and cfg.edition == 'cloud'
     if source == 'jira':
-        rows, next_cursor = _jira(hub, cfg, project, cursor)
+        rows, next_cursor = _jira(hub, cfg, project, cursor, search)
         options = _options(rows, 'id' if project else 'key', tag=None if project else 'key')
     elif source == 'redmine':
         rows, next_cursor = _redmine(hub, cfg, project, cursor)
@@ -139,6 +144,9 @@ def release_options(hub, source, project='', cursor=''):
         rows, next_cursor = _confluence(hub, cfg, cursor)
         options = _options([row for row in rows if isinstance(row, dict) and row.get('status') in (None, 'current')],
                            'id' if cfg.edition == 'cloud' else 'key', tag='key')
+    if search and not native_search:
+        terms = search.casefold().split()
+        options = [item for item in options if all(term in f"{item['name']} {item['code']}".casefold() for term in terms)]
     return {'options': options, 'next_cursor': next_cursor}
 
 
