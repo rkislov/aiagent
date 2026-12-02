@@ -1079,6 +1079,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def index():
         return FileResponse(static / "index.html")
 
+    from superagent.web.release_routes import register_release_routes
+    register_release_routes(app, current_service.get if auth else lambda: owner, auth)
+
     if auth:
         from superagent.web.account_access import access_routes
         from superagent.web.client_api import register_client_api

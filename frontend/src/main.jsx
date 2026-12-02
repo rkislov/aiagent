@@ -3,6 +3,7 @@ import WorkspaceSidebar from './WorkspaceSidebar';
 import Audit from './Audit';
 import PendingApprovals from './PendingApprovals';
 import Schedules from './Schedules';
+import Releases from './Releases';
 import {readEvents, readPollingEvents} from './stream';
 import Composer from './Composer';
 import ArtifactLinks from './ArtifactLinks';
@@ -20,7 +21,7 @@ import SourceFragment from './SourceFragment';
 import Connections from './Connections';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, History, Loader2, MessageSquare, Plus, Settings2, ShieldCheck, Sparkles, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
+import {Activity, ArrowRight, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, History, Loader2, MessageSquare, Plus, Rocket, Settings2, ShieldCheck, Sparkles, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
 import {EditorView} from '@codemirror/view';
 import {EditorState} from '@codemirror/state';
 import {basicSetup} from 'codemirror';
@@ -280,6 +281,7 @@ function App({accountMenu}) {
     {id: 'chat', icon: MessageSquare, text: 'Диалог', group: 'work'},
     {id: 'agents', icon: Workflow, text: 'Агенты', group: 'work'},
     {id: 'knowledge', icon: BookOpen, text: 'Знания', group: 'work'},
+    {id: 'releases', icon: Rocket, text: 'Релизы', group: 'work'},
     {id: 'schedules', icon: History, text: 'Расписание', group: 'work'},
     {id: 'connections', icon: Settings2, text: 'Подключения', group: 'management'},
     {id: 'skills', icon: Code2, text: 'Навыки', group: 'management'},
@@ -309,6 +311,7 @@ function App({accountMenu}) {
       {Object.keys(workspace.errors).length > 0 && <div className="error-banner">Ошибки регистрации: {Object.keys(workspace.errors).join(', ')}. Проверьте файлы в рабочем каталоге.</div>}
       <PendingApprovals api={api} revision={approvalRevision} onDecision={markDecision} reportError={reportError}/>
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
+      {page === 'releases' && <Releases api={api} onConnections={() => navigate('connections')}/>}
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError}/>}
       {page === 'chat' && <>

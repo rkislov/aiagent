@@ -200,6 +200,32 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .answer-actions>button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--border)}
 @media(pointer:coarse){.answer-actions>button,.answer-download{width:44px;min-height:44px}}
 
+.release-layout{display:grid;grid-template-columns:minmax(245px,320px) minmax(0,1fr);align-items:start;gap:18px}
+.release-sidebar{display:grid;gap:16px;min-width:0}
+.releases-page fieldset{margin:0;padding:0;border:0;min-width:0}
+.release-connections,.release-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.release-connections{margin-bottom:18px}
+.release-title h2,.release-title p{margin:0;overflow-wrap:anywhere}
+.release-title p{color:var(--accent);font-weight:600}
+.release-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;list-style:none;padding:0;margin:20px 0}
+.release-steps li{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;padding:9px;border:1px solid var(--border);border-radius:11px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.release-steps svg{flex:none}
+.release-steps .current{color:var(--accent);border-color:var(--accent);background:var(--surface-raised)}
+.release-steps .complete{color:var(--text)}
+.release-steps small,.release-history small{display:block;color:var(--muted);font-weight:400}
+.release-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.release-history button{display:block;width:100%;margin-top:7px;text-align:left;overflow-wrap:anywhere}
+.release-history button[aria-pressed=true],.release-editor button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.release-target{display:flex;gap:12px 24px;flex-wrap:wrap;margin:16px 0;overflow-wrap:anywhere}
+.release-target dt{font-size:.86em;color:var(--muted)}
+.release-target dd{margin:0}
+.release-preview{padding:16px;margin:12px 0 16px;border:1px solid var(--border);border-radius:12px;overflow:auto;overflow-wrap:anywhere}
+.release-error{padding:10px;border:1px solid currentColor;border-radius:8px}
+.release-current{scroll-margin-top:12px}
+@media(max-width:1050px){.release-steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:790px){.release-layout,.release-fields{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:430px){.release-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 .account-directory{width:100%;max-width:1120px}
 .account-directory-header{margin-bottom:18px}
 .account-directory-header h1{margin:0;font-size:clamp(24px,3vw,32px);font-weight:650;letter-spacing:-.65px}

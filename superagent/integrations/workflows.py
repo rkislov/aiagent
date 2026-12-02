@@ -26,6 +26,27 @@ def timestamp(value):
     except ValueError:return None
 
 
+def release_text(value):
+    text = ' '.join(str(value).split())
+    return re.sub(r'([\\\[\]*_`<>|&])', r'\\\1', text)
+
+
+def release_task_lines(rows, *, level=2):
+    groups = {}
+    for row in rows:
+        kind = row.get('issue_type') or 'Изменения'
+        groups.setdefault(kind, []).append(row)
+    lines = []
+    for kind, items in sorted(groups.items()):
+        lines.extend([f"{'#' * level} {release_text(kind)}", ''])
+        for row in items:
+            title = release_text(row.get('summary', row.get('subject', '')))
+            identity = release_text(row.get('key', row.get('id', '')))
+            lines.append(f"- [{identity}](<{row['url']}>) — {title}")
+        lines.append('')
+    return lines or ['Закрытых задач выбранной версии в выборке нет.', '']
+
+
 class Workflows:
     def task_dispatch(self,p):
         service=p['service']
@@ -69,7 +90,7 @@ class Workflows:
             if service=='jira':
                 clause='statusCategory = Done' if release is not None else 'statusCategory != Done'
                 jql=f'project = {json.dumps(project)} AND {clause}'
-                if release is not None:jql+=' AND fixVersion = '+json.dumps(release)
+                if release is not None:jql+=' AND fixVersion = '+json.dumps(release,ensure_ascii=False)
                 jql+=' ORDER BY updated ASC'
                 result=self.run('jira_search',{'jql':jql,'limit':batch,'cursor':cursor})
                 new=result['issues'];next_cursor=result['next_cursor'];more=bool(next_cursor)
@@ -108,20 +129,7 @@ class Workflows:
     def release_notes(self,p):
         if not p['release'].strip() or len(p['release'])>200:raise ValueError('Укажите версию релиза длиной до 200 символов')
         rows,truncated=self._workflow_tasks(p['service'],p['project'],p['limit'],p['release'])
-        groups={}
-        for row in rows:
-            kind=row.get('issue_type') or 'Изменения'
-            groups.setdefault(kind,[]).append(row)
-        lines=[f"# Релиз {p['release']}",f"Проект: {p['project']} · источник: {p['service']}",'','Черновик для проверки. Выборка включает только закрытые задачи выбранной версии.','']
-        for kind,items in sorted(groups.items()):
-            lines.extend(['## '+kind,''])
-            for row in items:
-                title=str(row.get('summary',row.get('subject',''))).replace('\n',' ')
-                identity=str(row.get('key',row.get('id','')))
-                # Escape source text so it cannot inject Markdown links/sections.
-                for char in ('\\','[',']','*','_','`','<','>'):title=title.replace(char,'\\'+char)
-                lines.append(f"- [{identity}]({row['url']}) — {title}")
-            lines.append('')
-        if not rows:lines.append('Закрытых задач выбранной версии в выборке нет.')
+        lines=[f"# Релиз {release_text(p['release'])}",f"Проект: {p['project']} · источник: {p['service']}",'','Черновик для проверки. Выборка включает только закрытые задачи выбранной версии.','']
+        lines.extend(release_task_lines(rows))
         if truncated:lines.append('Выборка неполная: достигнут лимит. Увеличьте limit (максимум 200).')
         return {'notes':{'draft':True,'markdown':'\n'.join(lines),'tasks':rows,'examined':len(rows),'truncated':truncated,'published':False}}
