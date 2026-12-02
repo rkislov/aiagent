@@ -14,7 +14,7 @@ async function request(path, method = 'GET', body) {
 
 const date = value => new Date(value * 1000).toLocaleDateString('ru-RU');
 
-export default function AccountAccess({kind, close}) {
+export default function AccountAccess({kind, close, startAdding = false}) {
   const passkeys = kind === 'passkeys';
   const path = passkeys ? 'passkeys' : 'access-tokens';
   const [rows, setRows] = useState([]);
@@ -28,7 +28,7 @@ export default function AccountAccess({kind, close}) {
   const [error, setError] = useState('');
   const [issued, setIssued] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startAdding);
 
   function load() {
     return request(path).then(setRows);
