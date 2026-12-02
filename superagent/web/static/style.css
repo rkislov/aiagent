@@ -195,10 +195,10 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
  .workspace-shell .workspace-topbar{flex-wrap:wrap;gap:4px}
 }
 
-.answer-actions>button{display:grid;place-items:center;width:33px;min-height:33px;padding:5px;border-radius:8px;color:var(--muted)}
-.answer-actions>button:hover,.answer-actions>button[aria-pressed=true]{background:var(--surface-raised);color:var(--accent)}
+.answer-actions>button,.answer-download{display:grid;place-items:center;width:33px;min-height:33px;padding:5px;border-radius:8px;color:var(--muted)}
+.answer-actions>button:hover,.answer-download:hover,.answer-actions>button[aria-pressed=true]{background:var(--surface-raised);color:var(--accent)}
 .answer-actions>button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--border)}
-@media(pointer:coarse){.answer-actions>button{width:44px;min-height:44px}}
+@media(pointer:coarse){.answer-actions>button,.answer-download{width:44px;min-height:44px}}
 
 .account-directory{width:100%;max-width:1120px}
 .account-directory-header{margin-bottom:18px}

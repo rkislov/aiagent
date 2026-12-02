@@ -23,6 +23,7 @@ async function photo(file){
 
 export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,webBusy=false}){
  const [images,setImages]=useState([]),[files,setFiles]=useState([]),[loading,setLoading]=useState(false);
+ const [wordReport,setWordReport]=useState(true);
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null),messageField=useRef(null);
  const dictating=voice!=='idle';
@@ -42,7 +43,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   setVoice('idle');
   setPreview('');
  }
- useEffect(()=>{setImages([]);setFiles([]);cancelDictation();},[agent?.name]);
+ useEffect(()=>{setImages([]);setFiles([]);setWordReport(true);cancelDictation();},[agent?.name]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
  useEffect(()=>{
   const field=messageField.current;
@@ -82,9 +83,11 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    recognition.current.start();
   }catch(error){reportError(error);}
  }
- function submit(e){e?.preventDefault();if(dictating||busy||webBusy||loading||!agent||(!input.trim()&&!images.length&&!files.length))return;send(input.trim()||(files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.'),images.map(i=>i.url),web,files);setImages([]);setFiles([]);}
+ function submit(e){e?.preventDefault();if(dictating||busy||webBusy||loading||!agent||(!input.trim()&&!images.length&&!files.length))return;send(input.trim()||(files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.'),images.map(i=>i.url),web,files,files.length>0&&wordReport);setImages([]);setFiles([]);setWordReport(true);}
  return <div className="composer-wrap"><form className="composer floating-tile rounded-2xl" onSubmit={submit}>
-  {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}><a href={file.url}>{file.name}</a><button type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}</div>}
+  {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}><a href={file.url}>{file.name}</a><button type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
+   <label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>
+  </div>}
   {!!images.length&&<div className="photo-previews">{images.map((image,i)=><div className="photo-preview" key={i}><img src={image.url} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter((_,j)=>j!==i))}><X size={14}/></button></div>)}</div>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={appendDictation(input,preview)} readOnly={dictating} onChange={e=>setInput(e.target.value)}
