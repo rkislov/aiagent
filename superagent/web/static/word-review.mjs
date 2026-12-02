@@ -45,20 +45,56 @@ function searchLiteral(text) {
 
 function matchingRange(scope, edit) {
   const search = text => scope.search(searchLiteral(text), {matchCase: true}).load('items/text');
-  if (searchLiteral(edit.old).length <= 240) {
+  const lines = edit.old.split('\n');
+  if (lines.length === 1 && searchLiteral(edit.old).length <= 240) {
     const matches = search(edit.old);
     return () => {
       if (matches.items.length !== 1) return null;
       return matches.items[0];
     };
   }
-  // Use two exact anchors so Word's Find limit does not truncate the clause.
-  const first = search(edit.old.slice(0, 110));
-  const last = search(edit.old.slice(-110));
+  // Keep the search anchors inside lines. Word uses different codes for manual
+  // line breaks and paragraph marks.
+  const start = lines[0].slice(0, 110);
+  const end = lines.at(-1).slice(-110);
+  if (!start || !end) return () => null;
+  const first = search(start);
+  const last = search(end);
   return () => {
     if (first.items.length !== 1 || last.items.length !== 1) return null;
     return first.items[0].expandTo(last.items[0]);
   };
+}
+
+async function documentRanges(context, body, plan) {
+  const paths = plan.map(edit => edit.path?.split('/') || []);
+  const paragraphs = paths.some(([kind]) => kind === 'paragraph')
+    ? body.paragraphs.load('items/tableNestingLevel') : null;
+  const tables = paths.some(([kind]) => kind === 'table')
+    ? body.tables.load('items/nestingLevel') : null;
+  if (!paragraphs && !tables) return plan.map(() => null);
+  await context.sync();
+  const bodyParagraphs = paragraphs?.items.filter(paragraph => paragraph.tableNestingLevel === 0);
+  const topTables = tables?.items.filter(table => table.nestingLevel === 1);
+  const cells = paths.map(([kind, table, row, column]) => kind === 'table'
+    ? topTables?.[Number(table) - 1]?.getCellOrNullObject(Number(row) - 1, Number(column) - 1).load('rowIndex')
+    : null);
+  if (cells.some(Boolean)) await context.sync();
+  const cellParagraphs = cells.map(cell => cell && !cell.isNullObject
+    ? cell.body.paragraphs.load('items/tableNestingLevel') : null);
+  if (cellParagraphs.some(Boolean)) await context.sync();
+  const ranges = paths.map(([kind, index], position) => {
+    if (kind === 'paragraph') return bodyParagraphs?.[Number(index) - 1]?.getRange('Content') ?? null;
+    const items = cellParagraphs[position]?.items;
+    if (!items?.length || items.some(paragraph => paragraph.tableNestingLevel !== 1)) return null;
+    // Exclude the final paragraph and cell marks so replacing text cannot
+    // consume a table boundary.
+    const first = items[0].getRange('Content');
+    return items.length === 1 ? first : first.expandTo(items.at(-1).getRange('Content'));
+  });
+  for (const range of ranges) range?.load('text');
+  await context.sync();
+  return ranges;
 }
 
 export async function applyWordEdits(snapshot, edits) {
@@ -74,9 +110,19 @@ export async function applyWordEdits(snapshot, edits) {
     if (normalize(body.text) !== snapshot.body || normalize(scope.text) !== snapshot.text) {
       throw new Error('Текст или выделение изменились после отправки. Отправьте актуальный фрагмент или откройте копию.');
     }
-    const selectors = plan.map(edit => matchingRange(scope, edit));
-    await context.sync();
-    const ranges = selectors.map(select => select());
+    const structure = snapshot.scope === 'full'
+      ? await documentRanges(context, body, plan) : plan.map(() => scope);
+    const ranges = structure.map((range, index) =>
+      range && normalize(range.text) === plan[index].old ? range : null);
+    if (ranges.some(range => !range)) {
+      const readMatches = plan.map((edit, index) => {
+        if (ranges[index]) return null;
+        const target = structure[index];
+        return matchingRange(target && normalize(target.text).includes(edit.old) ? target : scope, edit);
+      });
+      await context.sync();
+      for (const [index, select] of readMatches.entries()) if (select) ranges[index] = select();
+    }
     if (ranges.some(range => !range)) {
       throw new Error('Word не смог найти точные границы правок. Откройте копию с исправлениями.');
     }
