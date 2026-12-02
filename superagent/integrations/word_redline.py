@@ -17,6 +17,7 @@ from .office import bounded, fields, text
 
 AUTHOR = 'aiagent'
 TEXT_RUN_CHILDREN = {qn('w:' + child) for child in ('rPr', 't', 'tab', 'cr', 'lastRenderedPageBreak')}
+TRANSPARENT_MARKS = {qn('w:' + child) for child in ('bookmarkStart', 'bookmarkEnd', 'proofErr')}
 
 
 def plain_run(element):
@@ -43,7 +44,8 @@ def targets(document):
 def find_text(paragraphs, old):
     found = None
     for paragraph in paragraphs:
-        for editable, group in groupby(paragraph, editable_run):
+        children = (node for node in paragraph if node.tag not in TRANSPARENT_MARKS)
+        for editable, group in groupby(children, editable_run):
             if not editable:
                 continue
             runs = list(group)
@@ -91,22 +93,25 @@ def apply_edit(runs, begin, end, new, ids, stamp):
     first, start, _ = affected[0]
     last, _, stop = affected[-1]
     prefix, suffix = first.text[:start], last.text[stop:]
+    if prefix:
+        first.addprevious(fragment(first, prefix))
+    if suffix:
+        last.addnext(fragment(last, suffix))
     revisions = []
     if begin != end:
-        deletion = revision('w:del', ids, stamp)
+        previous = None
         for run, left, right in affected:
+            if previous is None or previous.getnext() is not run:
+                deletion = revision('w:del', ids, stamp)
+                run.addprevious(deletion)
+                revisions.append(deletion)
             deletion.append(fragment(run, run.text[left:right], deleted=True))
-        revisions.append(deletion)
+            previous = run
     if new:
         insertion = revision('w:ins', ids, stamp)
         insertion.append(fragment(first, new))
-        revisions.append(insertion)
-    if prefix:
-        first.addprevious(fragment(first, prefix))
-    for element in revisions:
-        first.addprevious(element)
-    if suffix:
-        first.addprevious(fragment(last, suffix))
+        first.addprevious(insertion)
+        revisions.insert(1 if revisions else 0, insertion)
     parent = first.getparent()
     for run, _, _ in affected:
         parent.remove(run)
@@ -171,7 +176,10 @@ def redline(stream, edits):
         path = edit.get('path', '')
         if not old or old == new or not isinstance(path, str):
             raise ValueError('Укажите уникальный исходный фрагмент old и новое значение new')
-        matches = dict.fromkeys(paragraph for location, paragraph in paragraphs if not path or location == path)
+        matches = list(dict.fromkeys(paragraph for location, paragraph in paragraphs if not path or location == path))
+        if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
+            replace_cell(document, matches, new, reason, ids, stamp)
+            continue
         runs, start = find_text(matches, old)
         prefix = len(commonprefix([old, new]))
         suffix = len(commonprefix([old[prefix:][::-1], new[prefix:][::-1]]))
@@ -190,7 +198,7 @@ INLINE_REVISIONS = {qn('w:' + tag) for tag in ('ins', 'del', 'moveFrom', 'moveTo
 
 
 def plain_text(paragraph):
-    if any(node.tag != PROPERTIES and not plain_run(node) for node in paragraph):
+    if any(node.tag != PROPERTIES and node.tag not in TRANSPARENT_MARKS and not plain_run(node) for node in paragraph):
         raise ValueError('Изменённый абзац содержит поле, ссылку, рисунок или специальную разметку. Используйте точечные правки DOCX.')
     return paragraph.text
 
@@ -216,6 +224,28 @@ def word_changes(old, new):
             yield offsets[a], offsets[b], ''.join(after[c:d])
 
 
+def replace_cell(document, paragraphs, new, reason, ids, stamp):
+    cell = paragraphs[0].getparent()
+    if (cell.findall(PARAGRAPH) != paragraphs or
+            any(node.tag not in {qn('w:tcPr'), PARAGRAPH} for node in cell) or
+            any(node.tag in INLINE_REVISIONS for node in cell.iter())):
+        raise ValueError('Ячейка содержит вложенные блоки или уже внесённые исправления. Правьте её по одному абзацу.')
+    values = new.split('\n')
+    revised = []
+    for value in values:
+        paragraph = OxmlElement('w:p')
+        paragraph.append(fragment(OxmlElement('w:r'), value))
+        revised.append(paragraph)
+    compare_paragraphs(cell, paragraphs, revised, None, ids, stamp)
+    if reason:
+        paragraphs = cell.findall(PARAGRAPH)
+        first, last = paragraphs[0], paragraphs[-1]
+        for paragraph in {first, last}:
+            if all(node.tag == PROPERTIES for node in paragraph):
+                paragraph.append(OxmlElement('w:r'))
+        add_comment(document, [next(node for node in first if node.tag != PROPERTIES), last[-1]], reason)
+
+
 def compare_paragraphs(container, left, right, boundary, ids, stamp):
     before, after = [p.text for p in left], [p.text for p in right]
     for kind, a, b, c, d in SequenceMatcher(None, before, after).get_opcodes():
@@ -233,15 +263,10 @@ def compare_paragraphs(container, left, right, boundary, ids, stamp):
                 runs = [r for r in original if plain_run(r) and (r.text or not old)]
                 apply_edit(runs, start, end, new_text, ids, stamp)
         for paragraph in left[a + paired:b]:
-            plain_text(paragraph)
+            old = plain_text(paragraph)
             mark_paragraph(paragraph, 'w:del', ids, stamp)
-            runs = [r for r in paragraph if plain_run(r) and r.text]
-            if runs:
-                deletion = revision('w:del', ids, stamp)
-                runs[0].addprevious(deletion)
-                for run in runs:
-                    deletion.append(fragment(run, run.text, deleted=True))
-                    paragraph.remove(run)
+            if old:
+                apply_edit([r for r in paragraph if editable_run(r)], 0, len(old), '', ids, stamp)
         for revised in right[c + paired:d]:
             value = plain_text(revised)
             inserted = OxmlElement('w:p')
