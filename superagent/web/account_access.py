@@ -8,13 +8,17 @@ from superagent import client_tokens, passkeys
 from superagent.gateway.models import StrictModel
 
 
+TOKEN_ISSUE = 'client_token_issue'
+
+
 class Proof(StrictModel):
     label: str = Field(min_length=1, max_length=80)
     password: SecretStr
     code: SecretStr
 
 
-class TokenRequest(Proof):
+class TokenDetails(StrictModel):
+    label: str = Field(min_length=1, max_length=80)
     can_run: bool = False
     word: bool = False
     days: int = Field(default=30, ge=1, le=365)
@@ -22,6 +26,16 @@ class TokenRequest(Proof):
 
 class CredentialResponse(StrictModel):
     credential: dict
+
+
+class TokenPasswordRequest(TokenDetails):
+    username: str | None = None
+    password: SecretStr
+    code: SecretStr
+
+
+class TokenPasskeyRequest(CredentialResponse):
+    draft: TokenDetails
 
 
 def access_routes(auth, allowed_hosts):
@@ -89,10 +103,34 @@ def access_routes(auth, allowed_hosts):
         return client_tokens.list_tokens(auth, request.state.user['id'])
 
     @router.post('/api/access-tokens')
-    def create_token(draft: TokenRequest, request: Request):
-        return client_tokens.issue_token(auth, request.state.user['id'], browser_session(request),
-            draft.password.get_secret_value(), draft.code.get_secret_value(), draft.label.strip() or 'Клиент',
-            draft.can_run, draft.days, word=draft.word)
+    def create_token(draft: TokenPasswordRequest, request: Request):
+        user = request.state.user
+        if draft.username is not None and draft.username != user['username']:
+            raise PermissionError('Введите логин текущей учётной записи')
+        with auth.verified_action(user['id'], browser_session(request),
+                                  draft.password.get_secret_value(), draft.code.get_secret_value()) as db:
+            return client_tokens.issue_token(auth, db, user['id'], draft.label.strip() or 'Клиент',
+                                             draft.can_run, draft.days, word=draft.word)
+
+    @router.post('/api/access-tokens/passkey/options')
+    def token_options(draft: TokenDetails, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_verified_action(auth, request.state.user['id'], browser_session(request),
+            rp_id, origin, challenge_cookie(request), TOKEN_ISSUE, auth.digest(draft.model_dump_json()))
+        return options_response(request, token, options)
+
+    @router.post('/api/access-tokens/passkey/verify')
+    def token_verify(proof: TokenPasskeyRequest, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        uid = request.state.user['id']
+        draft = proof.draft
+        with passkeys.verified_action(auth, uid, browser_session(request), rp_id, origin, challenge_cookie(request),
+                                     proof.credential, TOKEN_ISSUE, auth.digest(draft.model_dump_json())) as db:
+            created = client_tokens.issue_token(auth, db, uid, draft.label.strip() or 'Клиент',
+                                                draft.can_run, draft.days, word=draft.word)
+        response = JSONResponse(created)
+        response.delete_cookie(passkeys.COOKIE, path='/api')
+        return response
 
     @router.delete('/api/access-tokens/{token_id}')
     def remove_token(token_id: str, request: Request):

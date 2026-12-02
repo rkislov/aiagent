@@ -31,24 +31,23 @@ def list_tokens(auth, uid):
     return [{**dict(zip(fields, row)), 'can_run': bool(row[2]), 'word': bool(row[5])} for row in rows]
 
 
-def issue_token(auth, uid, session, password, code, label, can_run, days, *, word=False):
+def issue_token(auth, db, uid, label, can_run, days, *, word=False):
     token = 'aia_' + secrets.token_urlsafe(32)
     token_id = uuid4().hex
     now = time.time()
     expires = now + days * 86_400
     result = {'id': token_id, 'token': token, 'expires': expires}
-    with auth.verified_action(uid, session, password, code) as db:
-        db.execute('DELETE FROM client_tokens WHERE user=? AND expires<=?', (uid, now))
-        if db.execute('SELECT count(*) FROM client_tokens WHERE user=?', (uid,)).fetchone()[0] >= 20:
-            raise ValueError('Можно создать до 20 активных токенов')
-        db.execute('INSERT INTO client_tokens VALUES(?,?,?,?,?,?,?)',
-                   (token_id, auth.digest(token), uid, label, int(can_run or word), now, expires))
-        if word:
-            db.execute('INSERT INTO word_tokens VALUES(?)', (token_id,))
-            pairing = 'wdp_' + secrets.token_urlsafe(32)
-            db.execute('INSERT INTO word_devices VALUES(?,?,?,0)', (auth.digest(pairing), token_id, now + 600))
-            result.update(word_connection=pairing, word_connection_expires=now + 600)
-        auth.security_event(db, uid, uid, 'client_token_created')
+    db.execute('DELETE FROM client_tokens WHERE user=? AND expires<=?', (uid, now))
+    if db.execute('SELECT count(*) FROM client_tokens WHERE user=?', (uid,)).fetchone()[0] >= 20:
+        raise ValueError('Можно создать до 20 активных токенов')
+    db.execute('INSERT INTO client_tokens VALUES(?,?,?,?,?,?,?)',
+               (token_id, auth.digest(token), uid, label, int(can_run or word), now, expires))
+    if word:
+        db.execute('INSERT INTO word_tokens VALUES(?)', (token_id,))
+        pairing = 'wdp_' + secrets.token_urlsafe(32)
+        db.execute('INSERT INTO word_devices VALUES(?,?,?,0)', (auth.digest(pairing), token_id, now + 600))
+        result.update(word_connection=pairing, word_connection_expires=now + 600)
+    auth.security_event(db, uid, uid, 'client_token_created')
     return result
 
 

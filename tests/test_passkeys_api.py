@@ -32,28 +32,28 @@ def auth_data(flags, count):
     return hashlib.sha256(b'localhost').digest() + bytes([flags]) + count.to_bytes(4, 'big')
 
 
-def registration(private, options):
+def registration(private, options, key_id=KEY):
     key = private.public_key().public_numbers()
     cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: key.x.to_bytes(32, 'big'), -3: key.y.to_bytes(32, 'big')})
-    data = auth_data(0x45, 0) + bytes(16) + len(KEY).to_bytes(2, 'big') + KEY + cose
+    data = auth_data(0x45, 0) + bytes(16) + len(key_id).to_bytes(2, 'big') + key_id + cose
     attestation = cbor2.dumps({'fmt': 'none', 'authData': data, 'attStmt': {}})
-    identifier = bytes_to_base64url(KEY)
+    identifier = bytes_to_base64url(key_id)
     return {'type': 'public-key', 'id': identifier, 'rawId': identifier, 'response': {
         'clientDataJSON': bytes_to_base64url(client_data('webauthn.create', options)),
         'attestationObject': bytes_to_base64url(attestation),
     }}
 
 
-def authentication(private, options, uid, *, verified=True):
+def authentication(private, options, uid, *, verified=True, key_id=KEY):
     data = auth_data(0x05 if verified else 0x01, 1)
     client = client_data('webauthn.get', options)
     signature = private.sign(data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
-    identifier = bytes_to_base64url(KEY)
+    identifier = bytes_to_base64url(key_id)
     return {'type': 'public-key', 'id': identifier, 'rawId': identifier, 'response': {
         'clientDataJSON': bytes_to_base64url(client),
         'authenticatorData': bytes_to_base64url(data),
         'signature': bytes_to_base64url(signature),
-        'userHandle': bytes_to_base64url(bytes.fromhex(uid)),
+        **({'userHandle': bytes_to_base64url(bytes.fromhex(uid))} if uid is not None else {}),
     }}
 
 
@@ -81,6 +81,72 @@ def test_passkey_register_login_replay_and_remove(platform):
         assert client.post('/api/auth/passkey/verify', json={'credential': credential}).status_code == 400
         assert client.request('DELETE', '/api/passkeys/' + KEY.hex(), json={}).is_success
         assert client.get('/api/passkeys').json() == []
+
+
+def test_token_issuance_requires_a_passkey_for_the_draft_or_password_and_2fa(platform):
+    auth = Auth(platform.root)
+    user, session, codes = enroll(auth, 'owner')
+    other, other_session, other_codes = enroll(auth, 'member')
+    password = 'very-long-password'
+    second_session, _ = auth.verify(auth.login('owner', password)['challenge'], codes[1])
+    private = ec.generate_private_key(ec.SECP256R1())
+    other_private = ec.generate_private_key(ec.SECP256R1())
+    other_key = b'other-users-passkey-identifier'
+    route = '/api/access-tokens'
+    options_url = route + '/passkey/options'
+    verify_url = route + '/passkey/verify'
+    draft = {'label': 'Word', 'word': True, 'days': 7}
+    with TestClient(create_app(platform), base_url=ORIGIN) as client:
+        assert client.post(options_url, json=draft).status_code == 401
+        client.cookies.set('session', session, domain='localhost.local')
+        assert client.post(options_url, json=draft).status_code == 400
+        assert client.post(route, json=draft).status_code == 422
+
+        for token, backup, signer, key in [(session, codes[0], private, KEY),
+                                            (other_session, other_codes[0], other_private, other_key)]:
+            client.cookies.set('session', token, domain='localhost.local')
+            options = client.post('/api/passkeys/options', json={'label': 'Key', 'password': password, 'code': backup})
+            assert options.is_success, options.text
+            assert client.post('/api/passkeys/verify', json={'credential': registration(signer, options.json(), key)}).is_success
+        client.cookies.set('session', session, domain='localhost.local')
+
+        def action_options():
+            response = client.post(options_url, json=draft)
+            assert response.is_success, response.text
+            options = response.json()
+            assert options['userVerification'] == 'required'
+            assert [item['id'] for item in options['allowCredentials']] == [bytes_to_base64url(KEY)]
+            return options
+
+        foreign = authentication(other_private, action_options(), other['id'], key_id=other_key)
+        assert client.post(verify_url, json={'draft': draft, 'credential': foreign}).status_code == 403
+        missing_uv = authentication(private, action_options(), user['id'], verified=False)
+        assert client.post(verify_url, json={'draft': draft, 'credential': missing_uv}).status_code == 403
+        signed = authentication(private, action_options(), user['id'])
+        assert client.post(verify_url, json={'draft': {**draft, 'days': 365}, 'credential': signed}).status_code == 403
+
+        login = client.post('/api/auth/passkey/options', json={}).json()
+        signed = authentication(private, login, user['id'])
+        assert client.post(verify_url, json={'draft': draft, 'credential': signed}).status_code == 403
+
+        signed = authentication(private, action_options(), None)
+        proof = {'draft': draft, 'credential': signed}
+        client.cookies.set('session', second_session, domain='localhost.local')
+        assert client.post(verify_url, json=proof).status_code == 403
+        assert client.get(route).json() == []
+        client.cookies.set('session', session, domain='localhost.local')
+        issued = client.post(verify_url, json=proof)
+        assert issued.is_success, issued.text
+        assert issued.json()['word_connection'].startswith('wdp_')
+        assert client.post(verify_url, json=proof).status_code == 403
+        assert len(client.get(route).json()) == 1
+
+        fallback = {'label': 'MCP', 'username': 'owner', 'password': password, 'code': codes[2]}
+        assert client.post(route, json={**fallback, 'username': 'member'}).status_code == 403
+        assert client.post(route, json={**fallback, 'code': 'invalid'}).status_code == 400
+        assert client.post(route, json=fallback).is_success
+        assert client.post(route, json=fallback).status_code == 400
+        assert len(client.get(route).json()) == 2
 
 
 def test_external_api_is_scoped_and_mcp_uses_the_same_permissions(platform):
