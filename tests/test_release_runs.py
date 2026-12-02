@@ -28,7 +28,8 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
         requests.append(request)
         if request.url.path.endswith('/search/jql'):
             assert request.method == 'GET'
-            assert 'statusCategory = Done AND fixVersion = "2.1"' in request.url.params['jql']
+            expected = '10001' if edition == 'cloud' else '"2.1"'
+            assert f'statusCategory = Done AND fixVersion = {expected}' in request.url.params['jql']
             return httpx.Response(200, json={'issues': [{'id': '5', 'key': 'APP-5', 'fields': {
                 'summary': 'Исправлена выгрузка', 'issuetype': {'name': 'Bug'},
             }}]})
@@ -38,6 +39,9 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
             assert request.url.params['status_id'] == 'closed'
             assert request.url.params['fixed_version_id'] == '42'
             return httpx.Response(200, json={'issues': [{'id': 64, 'subject': 'Добавлен отчёт'}], 'total_count': 1})
+        if request.method == 'GET':
+            assert request.url.path == ('/wiki/api/v2/spaces/7' if edition == 'cloud' else '/rest/api/space/TEAM')
+            return httpx.Response(200, json={'id': '7', 'key': 'TEAM', 'name': 'Публикации команды', 'status': 'current'})
         assert request.method == 'POST'
         assert request.url.path == ('/wiki/api/v2/pages' if edition == 'cloud' else '/rest/api/content')
         writes.append(json.loads(request.content))
@@ -47,7 +51,8 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
 
     mock_http(monkeypatch, handler)
     with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
-        start = client.post('/api/releases', json=LAUNCH)
+        launch = {**LAUNCH, 'jira_version_id': '10001'} if edition == 'cloud' else LAUNCH
+        start = client.post('/api/releases', json=launch)
         assert start.status_code == 202 and start.json()['step'] == 'jira'
         path = '/api/releases/' + start.json()['id']
         run = client.get(path).json()
@@ -63,6 +68,7 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
         preview = review.json()['review']
         assert review.json()['step'] == 'review'
         assert 'signature' not in preview and draft['space'] == preview['space']
+        assert preview['space_details'] == {'name': 'Публикации команды', 'key': 'TEAM'}
         assert not writes
         assert client.post(path + '/publish', json={'preview_id': preview['id'], 'approved': False}).status_code == 400
         assert client.post(path + '/publish', json={'preview_id': preview['id'], 'approved': 'true'}).status_code == 422
@@ -73,7 +79,7 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
         review = client.post(path + '/preview', json={**draft, 'revision': edited['revision']}).json()
         confirm = {'preview_id': review['review']['id'], 'approved': True}
         assert client.post(path + '/publish', json=confirm).json()['step'] == 'publishing'
-        assert len(writes) == 1 and len(requests) == 3
+        assert len(writes) == 1 and len(requests) == 5
         submitted = writes[0]
         assert submitted['title'] == draft['title']
         storage = submitted['body'] if edition == 'cloud' else submitted['body']['storage']
@@ -101,6 +107,7 @@ def test_release_runs_and_previews_are_isolated_by_user(platform):
     path = '/api/releases/' + run['id']
     with TestClient(create_app(platform), base_url='https://localhost') as client:
         assert client.get(path).status_code == 401
+        assert client.get('/api/releases/options/jira').status_code == 401
         client.cookies.set('session', outsider_session, domain='localhost.local')
         assert client.get('/api/releases').json()['runs'] == []
         assert client.get(path).status_code == 404

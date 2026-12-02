@@ -222,6 +222,11 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .release-preview{padding:16px;margin:12px 0 16px;border:1px solid var(--border);border-radius:12px;overflow:auto;overflow-wrap:anywhere}
 .release-error{padding:10px;border:1px solid currentColor;border-radius:8px}
 .release-current{scroll-margin-top:12px}
+.release-select>label{margin-bottom:5px}
+.release-select>button{margin:0 0 8px;min-height:31px;padding:4px 9px}
+.release-select-error{margin:4px 0;color:var(--text);overflow-wrap:anywhere}
+.release-parent{margin-top:12px}
+.release-parent summary{cursor:pointer;color:var(--muted)}
 @media(max-width:1050px){.release-steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:790px){.release-layout,.release-fields{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:430px){.release-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
