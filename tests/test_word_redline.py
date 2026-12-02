@@ -69,6 +69,66 @@ def test_native_word_revisions_and_comments_preserve_document(platform):
         assert b'/word/comments.xml' in archive.read('[Content_Types].xml')
 
 
+def test_redline_preserves_bookmarks_and_proofing_between_text_runs(platform):
+    source = Document()
+    p = source.add_paragraph('Покупатель ')
+    start, end = OxmlElement('w:bookmarkStart'), OxmlElement('w:bookmarkEnd')
+    start.set(qn('w:id'), '17')
+    start.set(qn('w:name'), 'contract_term')
+    end.set(qn('w:id'), '17')
+    proof = OxmlElement('w:proofErr')
+    proof.set(qn('w:type'), 'spellStart')
+    proof_end = OxmlElement('w:proofErr')
+    proof_end.set(qn('w:type'), 'spellEnd')
+    p._p.append(start)
+    p.add_run('предоплачивает')
+    p._p.append(proof)
+    p.add_run(' всю сумму')
+    p._p.append(proof_end)
+    p._p.append(end)
+    p.add_run(' по договору.')
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Договор.docx', source)
+    entry = run_office(platform.root, 'office_read', {'file_id': original['id'], 'limit': 1, 'offset': 0})['entries'][0]
+    saved = run_office(platform.root, 'office_redline', {
+        'file_id': original['id'], 'name': 'Правки.docx', 'edits': [
+            {'path': entry['path'], 'old': entry['value'], 'new': 'Покупатель оплачивает после поставки по договору.'},
+        ],
+    })['file']
+    revised = Document(io.BytesIO(files.read(saved['id'])[1])).paragraphs[0]._p
+    assert effective_text(revised, accept=False) == p.text
+    assert effective_text(revised, accept=True) == 'Покупатель оплачивает после поставки по договору.'
+    assert [node.get(qn('w:id')) for node in revised.xpath('./w:bookmarkStart | ./w:bookmarkEnd')] == ['17', '17']
+    assert [node.get(qn('w:type')) for node in revised.xpath('./w:proofErr')] == ['spellStart', 'spellEnd']
+    assert revised.xpath('./w:proofErr/following-sibling::*[1][self::w:del]')
+
+
+def test_redline_replaces_the_full_text_reported_for_a_table_cell(platform):
+    source = Document()
+    table = source.add_table(rows=1, cols=2)
+    cell = table.cell(0, 0)
+    cell.text = 'Арендодатель'
+    cell.add_paragraph('Подпись: _______')
+    table.cell(0, 1).text = 'Наниматель'
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Договор.docx', source)
+    saved = run_office(platform.root, 'office_redline', {
+        'file_id': original['id'], 'name': 'Правки.docx', 'edits': [{
+            'path': 'table/1/1/1', 'old': 'Арендодатель\nПодпись: _______',
+            'new': 'Наймодатель\nФИО: _______\nПодпись: _______', 'comment': 'Уточнены реквизиты.',
+        }],
+    })['file']
+    revised = Document(io.BytesIO(files.read(saved['id'])[1]))
+    paragraphs = revised.tables[0].cell(0, 0).paragraphs
+    for accept, expected in ((True, ['Наймодатель', 'ФИО: _______', 'Подпись: _______']),
+                             (False, ['Арендодатель', 'Подпись: _______'])):
+        discarded = 'del' if accept else 'ins'
+        assert [effective_text(p._p, accept=accept) for p in paragraphs
+                if not p._p.xpath(f'./w:pPr/w:rPr/w:{discarded}')] == expected
+    assert revised.tables[0].cell(0, 1).text == 'Наниматель'
+    assert list(revised.comments)[0].text == 'Уточнены реквизиты.'
+
+
 def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(platform):
     source = Document()
     source.add_paragraph('Условие')

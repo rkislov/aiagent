@@ -84,7 +84,7 @@ for name,description,inputs,outputs in [
 BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI после подтверждения платного API-запроса. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
 BUILTINS['office_redline'] = Skill(
     name='office_redline',
-    description='Создаёт копию DOCX с нативными вставками, удалениями и комментариями Word. edits: список до 100 объектов {old,new,path?,comment?}. old — точный уникальный исходный текст одного абзаца, new — замена или пустая строка для удаления, path — paragraph/N или table/T/R/C из office_read. Для вставки используйте old как контекст и включите его в new. Текст в теле и ячейках таблиц. Исходник сохраняется, каждую правку можно принять или отклонить в Word.',
+    description='Создаёт копию DOCX с нативными вставками, удалениями и комментариями Word. edits: список до 100 объектов {old,new,path?,comment?}. old — точный уникальный фрагмент одного абзаца или полный текст ячейки из office_read, включая переносы. Для целой ячейки обязателен path table/T/R/C; для абзаца указывайте paragraph/N. new — замена или пустая строка для удаления. Для вставки используйте old как контекст и включите его в new. Каждую правку можно принять или отклонить в Word.',
     inputs={'file_id':'str','name':'str','edits':'list[dict]'},
     outputs={'file':'dict'},
     irreversible=True,
