@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
-const {createClient, matchesSnapshot, parseProposal, replacementText, serverOrigin} = require('../client');
+const {createClient, matchesSnapshot, parseProjectProposal, parseProposal, replacementText, serverOrigin} = require('../client');
 
 test('accepts a secure server origin and HTTP loopback only', () => {
     assert.equal(serverOrigin('https://ai.example.org:443/'), 'https://ai.example.org');
@@ -28,6 +28,18 @@ test('refuses to apply to an edited, closed, or different document', () => {
     assert.equal(matchesSnapshot({...document, getText: () => ''}, snapshot), false);
     assert.equal(matchesSnapshot({...document, isClosed: true}, snapshot), false);
     assert.equal(matchesSnapshot({...document, uri: new URL('file:///tmp/other.js')}, snapshot), false);
+});
+
+test('only accepts complete project proposals for distinct files in the request', () => {
+    const parse = changes => parseProjectProposal(JSON.stringify({summary: 'Update call sites', changes}), ['f1', 'f2']);
+    const valid = [{id: 'f2', replacement: 'calculate()\n'}, {id: 'f1', replacement: ''}];
+    assert.deepEqual(parse(valid).changes, valid);
+    assert.deepEqual(parse([]).changes, []);
+    assert.equal(parse([valid[0], {...valid[1], id: 'outside'}]), null);
+    assert.equal(parse([valid[0], valid[0]]), null);
+    assert.equal(parse([{...valid[0], replacement: null}]), null);
+    assert.equal(parse([{...valid[0], replacement: '\0'}]), null);
+    assert.equal(parse(valid.map(change => ({...change, replacement: 'x'.repeat(30_001)}))), null);
 });
 
 test('sends scoped requests, refuses redirects, and polls to completion', async () => {

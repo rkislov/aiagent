@@ -17,7 +17,7 @@ async function request(path, method = 'GET', body) {
 }
 
 const date = value => new Date(value * 1000).toLocaleDateString('ru-RU');
-const vscodeDownload = 'https://github.com/rkislov/aiagent/releases/download/vscode-v0.1.0/aiagent-vscode-0.1.0.vsix';
+const vscodeDownload = 'https://github.com/rkislov/aiagent/releases/download/vscode-v0.2.0/aiagent-vscode-0.2.0.vsix';
 
 export default function AccountAccess({kind, close, username, passkeysAvailable, startAdding = false}) {
   const passkeys = kind === 'passkeys';

@@ -26,6 +26,11 @@ def test_vscode_code_run_uses_only_sent_code_and_its_own_token(platform, monkeyp
     class Model:
         def chat(self, messages, tools):
             checks.append((list(messages), tools))
+            if 'files' in json.loads(messages[-1]['content']):
+                return {'role': 'assistant', 'content': json.dumps({'summary': 'Rename argument', 'changes': [
+                    {'id': 'f1', 'replacement': 'def calculate(total):\n    return total\n'},
+                    {'id': 'f2', 'replacement': 'assert calculate(total=2) == 2\n'},
+                ]})}
             return {'role': 'assistant', 'content': json.dumps({'summary': 'Use +', 'replacement': 'x = a + b\n'})}
 
     monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda model, config: Model())
@@ -78,5 +83,29 @@ def test_vscode_code_run_uses_only_sent_code_and_its_own_token(platform, monkeyp
         assert 'Review the input.' in messages[0]['content']
         assert 'replacement' in messages[0]['content']
         assert json.loads(messages[1]['content'])['code'] == payload['code']
+
+        files = [
+            {'id': 'f1', 'path': 'src/calc.py', 'language': 'python', 'code': 'def calculate(x):\n    return x\n'},
+            {'id': 'f2', 'path': 'tests/calc.py', 'language': 'python', 'code': 'assert calculate(x=2) == 2\n'},
+        ]
+        project = {'agent': 'reviewer', 'mode': 'project_edit', 'instruction': 'Rename argument', 'files': files}
+        assert client.post(runs, json={**project, 'files': [files[0], files[0]]}, headers=header).status_code == 422
+        large_files = [{**file, 'code': 'x' * 30_001} for file in files]
+        assert client.post(runs, json={**project, 'files': large_files}, headers=header).status_code == 422
+        project_run = client.post(runs, json=project, headers=header)
+        assert project_run.status_code == 202, project_run.text
+        project_events = []
+        for _ in range(50):
+            batch = client.get(runs + '/' + project_run.json()['run_id'], headers=header).json()
+            project_events.extend(batch['events'])
+            if batch['done']:
+                break
+            time.sleep(.02)
+        assert batch['done']
+        assert [change['id'] for change in json.loads(project_events[-1]['content'])['changes']] == ['f1', 'f2']
+        project_messages, project_tools = checks[-1]
+        assert not project_tools
+        assert 'changes' in project_messages[0]['content']
+        assert json.loads(project_messages[1]['content'])['files'] == files
         assert client.request('DELETE', route + '/' + credential['id'], json={}).is_success
         assert client.get(catalog, headers=header).status_code == 401
