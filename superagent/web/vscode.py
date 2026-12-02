@@ -1,11 +1,11 @@
 """Code review and edit proposals for the desktop extension."""
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.pool import effective_providers
@@ -13,14 +13,46 @@ from superagent.gateway.agent_templates import software_developer
 from superagent.gateway.models import StrictModel
 
 
-class CodeRequest(StrictModel):
+CODE_LIMIT = 60_000
+PROJECT_FILE_LIMIT = 12
+
+
+class CodeTask(StrictModel):
     agent: str = Field(pattern=r'^[a-z][a-z0-9_]{0,63}$')
-    mode: Literal['review', 'edit']
     instruction: str = Field(min_length=1, max_length=4_000)
+
+
+class CodeRequest(CodeTask):
+    mode: Literal['review', 'edit']
     filename: str = Field(min_length=1, max_length=255)
     language: str = Field(min_length=1, max_length=80)
-    code: str = Field(min_length=1, max_length=60_000)
+    code: str = Field(min_length=1, max_length=CODE_LIMIT)
     start_line: int = Field(ge=1)
+
+
+class ProjectFile(StrictModel):
+    id: str = Field(pattern=r'^f[1-9][0-9]?$')
+    path: str = Field(min_length=1, max_length=1024)
+    language: str = Field(min_length=1, max_length=80)
+    code: str = Field(max_length=CODE_LIMIT)
+
+
+class ProjectRequest(CodeTask):
+    mode: Literal['project_review', 'project_edit']
+    files: list[ProjectFile] = Field(min_length=1, max_length=PROJECT_FILE_LIMIT)
+
+    @model_validator(mode='after')
+    def validate_files(self):
+        if len({file.id for file in self.files}) != len(self.files):
+            raise ValueError('У файлов должны быть разные идентификаторы')
+        if sum(len(file.code) for file in self.files) > CODE_LIMIT:
+            raise ValueError('Выберите файлы суммарно до 60 000 символов')
+        if any('\x00' in file.code for file in self.files):
+            raise ValueError('Поддерживаются текстовые файлы')
+        return self
+
+
+RunRequest = Annotated[CodeRequest | ProjectRequest, Field(discriminator='mode')]
 
 
 def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_chat, cancel_chat):
@@ -49,16 +81,16 @@ def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_cha
                            for id_, (agent, title) in available_agents().items()]}
 
     @app.post('/api/v1/vscode/runs', status_code=202)
-    async def start_run(draft: CodeRequest, request: Request):
+    async def start_run(draft: RunRequest, request: Request):
         found = available_agents().get(draft.agent)
         if not found:
             raise HTTPException(404, 'Агент или его модель недоступны')
-        if not draft.instruction.strip() or not draft.code.strip():
+        if not draft.instruction.strip() or (isinstance(draft, CodeRequest) and not draft.code.strip()):
             raise HTTPException(400, 'Укажите задачу и отправляемый код')
         payload = draft.model_dump(exclude={'agent', 'mode'})
         message = json.dumps(payload, ensure_ascii=False)
         if len(message) > 100_000:
-            raise HTTPException(413, 'Фрагмент слишком большой. Выделите часть файла.')
+            raise HTTPException(413, 'Запрос слишком большой. Отправьте меньше файлов или выделите часть файла.')
         agent, _ = found
         request.state.code_agent = agent
         request.state.code_mode = draft.mode

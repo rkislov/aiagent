@@ -1,7 +1,9 @@
 const vscode = require('vscode');
 const {randomUUID} = require('node:crypto');
 const {posix: path} = require('node:path');
-const {CODE_LIMIT, createClient, matchesSnapshot, parseProposal, replacementText, serverOrigin} = require('./client');
+const {CODE_LIMIT, createClient, matchesSnapshot, parseProjectProposal, parseProposal,
+    replacementText, serverOrigin} = require('./client');
+const {chooseProject, currentDocuments, readProject} = require('./project');
 
 const SECRET = 'aiagent.connection';
 const DEFAULT_SERVER = 'https://ai.kislovs.ru';
@@ -13,8 +15,20 @@ function activate(context) {
     let proposal;
 
     async function setProposal(value) {
+        const previous = proposal;
         proposal = value;
-        await vscode.commands.executeCommand('setContext', 'aiagent.hasProposal', Boolean(value));
+        if (previous?.kind === 'project' && previous !== value) {
+            const open = new Set(vscode.workspace.textDocuments.map(doc => doc.uri.toString()));
+            for (const [, before, after] of previous.resources) {
+                for (const uri of [before, after]) {
+                    if (!open.has(uri.toString())) previews.delete(uri.toString());
+                }
+            }
+        }
+        await Promise.all([
+            vscode.commands.executeCommand('setContext', 'aiagent.hasProposal', value?.kind === 'single'),
+            vscode.commands.executeCommand('setContext', 'aiagent.hasProjectProposal', value?.kind === 'project'),
+        ]);
     }
 
     function preview(name, text) {
@@ -64,7 +78,7 @@ function activate(context) {
     }
 
     async function applyProposal(expected = proposal) {
-        if (!expected || expected !== proposal) return;
+        if (expected?.kind !== 'single' || expected !== proposal) return;
         const {editor, snapshot, replacement, range, name} = expected;
         const verify = () => proposal === expected && matchesSnapshot(editor.document, snapshot);
         if (!verify()) {
@@ -83,6 +97,46 @@ function activate(context) {
         void window.showInformationMessage('Правка внесена в редактор. Её можно отменить обычной командой «Отменить».');
     }
 
+    async function requestCode(payload, scope, beforeSend) {
+        const editing = payload.mode.endsWith('edit');
+        const connection = (await getConnection()) || (await connect());
+        if (!connection) return;
+        const client = createClient(connection);
+        const agents = await window.withProgress({location: vscode.ProgressLocation.Notification, title: 'aiagent · Загружаю агентов'},
+            () => client.agents());
+        if (!agents.length) throw new Error('В aiagent нужна доступная модель для работы с кодом.');
+        const items = agents.map(agent => ({label: agent.name.replaceAll('_', ' '), description: agent.model, id: agent.id}));
+        items.sort((a, b) => Number(b.id === 'software_developer') - Number(a.id === 'software_developer'));
+        const selected = await window.showQuickPick(items, {placeHolder: 'Выберите агента для работы с кодом'});
+        if (!selected) return;
+        const instruction = await window.showInputBox({
+            title: editing ? 'aiagent · Что изменить?' : 'aiagent · Что проверить?',
+            prompt: scope + ' · сервер ' + connection.origin,
+            value: editing ? undefined : 'Найди ошибки и предложи проверки.',
+            validateInput: value => !value.trim() || value.length > 4_000 ? 'Опишите задачу, до 4000 символов.' : undefined,
+        });
+        if (!instruction) return;
+        await beforeSend();
+
+        return window.withProgress({
+            location: vscode.ProgressLocation.Notification, title: 'aiagent · ' + selected.label, cancellable: true,
+        }, async (progress, cancellation) => {
+            const controller = new AbortController();
+            if (cancellation.isCancellationRequested) controller.abort();
+            const subscription = cancellation.onCancellationRequested(() => controller.abort());
+            try {
+                progress.report({message: 'Ожидаю ответ модели…'});
+                const result = await client.run({...payload, agent: selected.id, instruction: instruction.trim()}, controller.signal,
+                message => progress.report({message}));
+                return cancellation.isCancellationRequested ? undefined : result;
+            } catch (error) {
+                if (!controller.signal.aborted) throw error;
+            } finally {
+                subscription.dispose();
+            }
+        });
+    }
+
     async function run(mode) {
         if (!vscode.workspace.isTrusted) throw new Error('Откройте доверенное рабочее пространство.');
         const editor = window.activeTextEditor;
@@ -98,48 +152,14 @@ function activate(context) {
         const end = doc.offsetAt(range.end);
         const code = snapshot.text.slice(start, end);
         const name = path.basename(doc.uri.path) || 'Фрагмент';
-        const language = doc.languageId;
         const eol = doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
         if (!code.trim()) throw new Error('В файле или выделении нет кода.');
         if (code.length > CODE_LIMIT) throw new Error('Выделите фрагмент до 60 000 символов.');
 
-        const connection = (await getConnection()) || (await connect());
-        if (!connection) return;
-        const client = createClient(connection);
-        const agents = await window.withProgress({location: vscode.ProgressLocation.Notification, title: 'aiagent · Загружаю агентов'},
-            () => client.agents());
-        if (!agents.length) throw new Error('В aiagent нужна доступная модель для работы с кодом.');
-        const items = agents.map(agent => ({label: agent.name.replaceAll('_', ' '), description: agent.model, id: agent.id}));
-        items.sort((a, b) => Number(b.id === 'software_developer') - Number(a.id === 'software_developer'));
-        const selected = await window.showQuickPick(items, {placeHolder: 'Выберите агента для работы с кодом'});
-        if (!selected) return;
-        const instruction = await window.showInputBox({
-            title: mode === 'edit' ? 'aiagent · Что изменить?' : 'aiagent · Что проверить?',
-            prompt: (wholeFile ? 'Весь файл ' : 'Выделение в файле ') + name + ' будет отправлено на ' + connection.origin,
-            value: mode === 'edit' ? undefined : 'Найди ошибки и предложи проверки.',
-            validateInput: value => !value.trim() || value.length > 4_000 ? 'Опишите задачу, до 4000 символов.' : undefined,
-        });
-        if (!instruction) return;
-        if (!matchesSnapshot(doc, snapshot)) throw new Error('Файл изменился. Запустите запрос заново.');
-
-        const answer = await window.withProgress({
-            location: vscode.ProgressLocation.Notification, title: 'aiagent · ' + selected.label, cancellable: true,
-        }, async (progress, cancellation) => {
-            const controller = new AbortController();
-            if (cancellation.isCancellationRequested) controller.abort();
-            const subscription = cancellation.onCancellationRequested(() => controller.abort());
-            try {
-                progress.report({message: 'Ожидаю ответ модели…'});
-                const result = await client.run({agent: selected.id, mode, instruction: instruction.trim(),
-                    filename: name, language, code, start_line: range.start.line + 1}, controller.signal,
-                message => progress.report({message}));
-                return cancellation.isCancellationRequested ? undefined : result;
-            } catch (error) {
-                if (!controller.signal.aborted) throw error;
-            } finally {
-                subscription.dispose();
-            }
-        });
+        const answer = await requestCode({mode, filename: name, language: doc.languageId, code, start_line: range.start.line + 1},
+            (wholeFile ? 'Отправить файл ' : 'Отправить выделение из ') + name, () => {
+                if (!matchesSnapshot(doc, snapshot)) throw new Error('Файл изменился. Запустите запрос заново.');
+            });
         if (answer === undefined) return;
         if (mode === 'review') return showAnswer(answer);
 
@@ -163,7 +183,7 @@ function activate(context) {
             previews.delete(proposed.toString());
             throw error;
         }
-        const offer = {editor, snapshot, range, replacement, name, proposed};
+        const offer = {kind: 'single', editor, snapshot, range, replacement, name, proposed};
         await setProposal(offer);
         if (result.summary) {
             const summary = preview('Описание правки.md', result.summary);
@@ -184,6 +204,83 @@ function activate(context) {
         }
     }
 
+    function openProjectPreview(offer) {
+        return vscode.commands.executeCommand('vscode.changes', 'aiagent · Набор правок (' + offer.changes.length + ')',
+            offer.resources);
+    }
+
+    async function runProject(uri, selection) {
+        if (!vscode.workspace.isTrusted) throw new Error('Откройте доверенное рабочее пространство.');
+        const target = await chooseProject(uri, selection);
+        if (!target) return;
+        const files = await readProject(target.uris);
+        const answer = await requestCode({mode: target.mode, files: files.map(file => file.input)},
+            'Отправить выбранные файлы (' + files.length + ')', () => currentDocuments(files));
+        if (answer === undefined) return;
+        if (target.mode === 'project_review') return showAnswer(answer);
+
+        const result = parseProjectProposal(answer, files.map(file => file.input.id));
+        if (!result) {
+            void window.showWarningMessage('Ответ не содержит корректный набор правок. Открыл ответ агента.');
+            return showAnswer(answer);
+        }
+        const replacements = new Map(result.changes.map(change => [change.id, change.replacement]));
+        const changes = [];
+        for (const file of files) {
+            if (!replacements.has(file.input.id)) continue;
+            const replacement = replacementText(replacements.get(file.input.id), file.eol);
+            if (replacement !== file.input.code) changes.push({file, replacement});
+        }
+        if (!changes.length) return showAnswer(result.summary || 'Агент не предложил изменений.');
+        await currentDocuments(files);
+        const resources = changes.map(({file, replacement}) => [
+            file.uri, preview(file.input.path, file.input.code), preview(file.input.path, replacement),
+        ]);
+        const offer = {kind: 'project', files, changes, resources};
+        try {
+            await openProjectPreview(offer);
+        } catch (error) {
+            for (const [, before, after] of resources) {
+                previews.delete(before.toString());
+                previews.delete(after.toString());
+            }
+            throw error;
+        }
+        await setProposal(offer);
+        void window.showInformationMessage('Открыто сравнение. Проверьте изменения во всех файлах.',
+            'Применить набор…', ...(result.summary ? ['Пояснение'] : [])).then(choice => {
+            if (choice === 'Применить набор…' && proposal === offer) void vscode.commands.executeCommand('aiagent.applyProject');
+            if (choice === 'Пояснение') void showAnswer(result.summary).catch(showError);
+        });
+    }
+
+    async function applyProject() {
+        const offer = proposal;
+        if (offer?.kind !== 'project') return;
+        const action = 'Применить все правки';
+        try {
+            await currentDocuments(offer.files);
+            const choice = await window.showWarningMessage('Применить правки к файлам (' + offer.changes.length + ')?',
+                {modal: true, detail: offer.changes.map(({file}) => file.input.path).join('\n')}, action);
+            if (choice !== action) return;
+            const documents = await currentDocuments(offer.files);
+            const edit = new vscode.WorkspaceEdit();
+            for (const {file, replacement} of offer.changes) {
+                const doc = documents.get(file.input.id);
+                edit.replace(doc.uri, new vscode.Range(new vscode.Position(0, 0),
+                    doc.positionAt(file.input.code.length)), replacement);
+            }
+            if (!await vscode.workspace.applyEdit(edit)) {
+                throw new Error('VS Code отклонил набор. Проверьте состояние файлов и запросите правки заново.');
+            }
+        } catch (error) {
+            await setProposal(undefined);
+            throw error;
+        }
+        await setProposal(undefined);
+        void window.showInformationMessage('Набор правок применён. Проверьте изменения и сохраните файлы.');
+    }
+
     function showError(error) {
         void window.showErrorMessage('aiagent · ' + error.message);
     }
@@ -197,8 +294,11 @@ function activate(context) {
         },
         review: () => run('review'),
         edit: () => run('edit'),
+        project: runProject,
+        projectPreview: () => proposal?.kind === 'project' && openProjectPreview(proposal),
+        applyProject,
         apply: uri => {
-            if (uri?.scheme === 'aiagent' && uri.toString() !== proposal?.proposed.toString()) {
+            if (uri?.scheme === 'aiagent' && uri.toString() !== proposal?.proposed?.toString()) {
                 throw new Error('В этом окне показана более ранняя правка.');
             }
             return applyProposal();
@@ -217,8 +317,10 @@ function activate(context) {
         }),
         vscode.workspace.onDidCloseTextDocument(doc => {
             if (doc.uri.scheme !== 'aiagent') return;
+            if (proposal?.kind === 'project' && proposal.resources.some(([, before, after]) =>
+                doc.uri.toString() === before.toString() || doc.uri.toString() === after.toString())) return;
             previews.delete(doc.uri.toString());
-            if (proposal?.proposed.toString() === doc.uri.toString()) void setProposal(undefined);
+            if (proposal?.proposed?.toString() === doc.uri.toString()) void setProposal(undefined);
         }),
     );
 }

@@ -2,7 +2,7 @@
   "name": "aiagent-vscode",
   "displayName": "aiagent",
   "description": "Ревью кода и предлагаемые правки от агентов aiagent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "rkislov",
   "author": "Кислов Роман Сергеевич",
   "license": "Apache-2.0",
@@ -20,9 +20,15 @@
       { "command": "aiagent.disconnect", "title": "Отключиться от сервера", "category": "aiagent" },
       { "command": "aiagent.review", "title": "Попросить ревью кода", "category": "aiagent" },
       { "command": "aiagent.edit", "title": "Предложить правку кода", "category": "aiagent" },
+      { "command": "aiagent.project", "title": "Отправить файлы проекта", "category": "aiagent" },
+      { "command": "aiagent.projectPreview", "title": "Просмотреть набор правок", "category": "aiagent", "enablement": "aiagent.hasProjectProposal" },
+      { "command": "aiagent.applyProject", "title": "Применить набор правок", "category": "aiagent", "enablement": "aiagent.hasProjectProposal" },
       { "command": "aiagent.apply", "title": "Применить предложенную правку", "category": "aiagent", "icon": "$(check)", "enablement": "aiagent.hasProposal" }
     ],
     "menus": {
+      "explorer/context": [
+        { "command": "aiagent.project", "when": "!explorerResourceIsFolder && isWorkspaceTrusted", "group": "aiagent" }
+      ],
       "editor/context": [
         { "command": "aiagent.review", "when": "editorTextFocus && !editorReadonly", "group": "aiagent@1" },
         { "command": "aiagent.edit", "when": "editorTextFocus && !editorReadonly", "group": "aiagent@2" }

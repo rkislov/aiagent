@@ -1,6 +1,7 @@
 const {setTimeout: delay} = require('node:timers/promises');
 
 const CODE_LIMIT = 60_000;
+const PROJECT_FILE_LIMIT = 12;
 
 function serverOrigin(value) {
     const url = new URL(value.trim());
@@ -12,19 +13,36 @@ function serverOrigin(value) {
     return url.origin;
 }
 
-function parseProposal(text) {
+function parseAnswer(text) {
     const fenced = /^\s*```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(text);
     try {
-        const proposal = JSON.parse(fenced ? fenced[1] : text);
-        if (typeof proposal?.summary === 'string'
-                && (proposal.replacement === null || (typeof proposal.replacement === 'string'
-                    && proposal.replacement.length <= CODE_LIMIT && !proposal.replacement.includes('\0')))) {
-            return proposal;
-        }
+        return JSON.parse(fenced ? fenced[1] : text);
     } catch {
         return null;
     }
-    return null;
+}
+
+function isReplacement(text) {
+    return typeof text === 'string' && text.length <= CODE_LIMIT && !text.includes('\0');
+}
+
+function parseProposal(text) {
+    const proposal = parseAnswer(text);
+    return typeof proposal?.summary === 'string'
+        && (proposal.replacement === null || isReplacement(proposal.replacement)) ? proposal : null;
+}
+
+function parseProjectProposal(text, fileIds) {
+    const proposal = parseAnswer(text);
+    if (typeof proposal?.summary !== 'string' || !Array.isArray(proposal.changes)
+            || proposal.changes.length > fileIds.length) return null;
+    const available = new Set(fileIds);
+    let total = 0;
+    for (const change of proposal.changes) {
+        if (!available.delete(change?.id) || !isReplacement(change?.replacement)) return null;
+        total += change.replacement.length;
+    }
+    return total <= CODE_LIMIT ? proposal : null;
 }
 
 function replacementText(replacement, eol) {
@@ -102,4 +120,7 @@ function createClient({origin, token}, fetchImpl = fetch) {
     };
 }
 
-module.exports = {CODE_LIMIT, createClient, matchesSnapshot, parseProposal, replacementText, serverOrigin};
+module.exports = {
+    CODE_LIMIT, PROJECT_FILE_LIMIT, createClient, matchesSnapshot, parseProjectProposal, parseProposal,
+    replacementText, serverOrigin,
+};
