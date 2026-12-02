@@ -35,16 +35,24 @@ def test_word_manifest_uses_trusted_https_origin_and_narrows_frame_exception(pla
 
 def review_provider(messages, tools):
     assert {tool['function']['name'] for tool in tools} == {'office_read', 'office_redline'}
-    attached = json.loads(messages[-1]['content'].splitlines()[-1])[0]
+    attached = json.loads(next(m['content'] for m in messages if m['role'] == 'user').splitlines()[-1])[0]
+    results = [m for m in messages if m['role'] == 'tool']
+    if not results:
+        action = 'office_read'
+        args = {'file_id': attached['file_id'], 'offset': 0, 'limit': 5}
+    elif len(results) == 1 and messages[-1]['role'] == 'tool':
+        return {'role': 'assistant', 'content': 'Можно заменить пять дней на семь рабочих дней.'}
+    elif len(results) == 1:
+        assert messages[-1]['role'] == 'system' and 'office_redline' in messages[-1]['content']
+        action = 'office_redline'
+        args = {'file_id': attached['file_id'], 'name': 'Правки.docx',
+                'edits': [{'old': 'пять дней', 'new': 'семь рабочих дней',
+                           'path': 'paragraph/1', 'comment': 'Уточнён срок.'}]}
+    else:
+        return {'role': 'assistant', 'content': 'Рецензирование завершено.'}
     return {
         'role': 'assistant', 'tool_calls': [{
-            'id': 'redline', 'type': 'function', 'function': {
-                'name': 'office_redline', 'arguments': json.dumps({
-                    'file_id': attached['file_id'], 'name': 'Правки.docx',
-                    'edits': [{'old': 'пять дней', 'new': 'семь рабочих дней',
-                               'path': 'paragraph/1', 'comment': 'Уточнён срок.'}],
-                }),
-            },
+            'id': action, 'type': 'function', 'function': {'name': action, 'arguments': json.dumps(args)},
         }],
     }
 
@@ -61,8 +69,6 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
 
     class Provider:
         def chat(self, messages, tools):
-            if messages[-1]['role'] == 'tool':
-                return {'role': 'assistant', 'content': 'Рецензирование завершено.'}
             return review_provider(messages, tools)
 
     monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: Provider())
@@ -73,12 +79,23 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
                 'label': 'Test', 'password': 'very-long-password', 'code': code, 'can_run': True, 'word': word,
             })
             assert response.is_success, response.text
-            return {'Authorization': 'Bearer ' + response.json()['token']}
+            return response.json()
 
-        headers = issue(owner_session, codes[0], True)
-        same_owner = issue(owner_session, codes[1], True)
-        read_token = issue(owner_session, codes[2], False)
-        foreign = issue(outsider_session, outsider_codes[0], True)
+        def bearer(value):
+            return {'Authorization': 'Bearer ' + value}
+
+        issued = issue(owner_session, codes[0], True)
+        same_owner = bearer(issued['token'])
+        read_token = bearer(issue(owner_session, codes[2], False)['token'])
+        foreign = bearer(issue(outsider_session, outsider_codes[0], True)['token'])
+        pairing = bearer(issued['word_connection'])
+        assert client.get('/api/v1/word/agents', headers=pairing).status_code == 401
+        assert client.post('/api/v1/word/pair', headers=read_token, json={}).status_code == 401
+        paired = client.post('/api/v1/word/pair', headers=pairing, json={})
+        assert paired.status_code == 201
+        assert client.post('/api/v1/word/pair', headers=pairing, json={}).status_code == 401
+        headers = bearer(paired.json()['session'])
+        assert client.get('/api/v1/agents', headers=headers).status_code == 401
         files = '/api/v1/word/files'
         assert client.get('/api/v1/word/agents').status_code == 401
         assert client.get('/api/v1/word/agents', headers=read_token).status_code == 403
@@ -117,7 +134,7 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
 
         def poll(until):
             for _ in range(100):
-                result = client.get('/api/v1/runs/' + run_id, headers=headers).json()
+                result = client.get(runs + '/' + run_id, headers=headers).json()
                 events.extend(result['events'])
                 if until(result):
                     return
@@ -125,7 +142,12 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
             pytest.fail(str(events))
 
         poll(lambda _: any(event['type'] == 'confirmation' for event in events))
-        confirmation = next(event for event in events if event['type'] == 'confirmation')
+        read = next(event for event in events if event['type'] == 'confirmation')
+        assert read['skill'] == 'office_read'
+        assert client.post(f"{runs}/{run_id}/confirmations/{read['id']}", json={'approved': True}, headers=headers).is_success
+        poll(lambda _: any(event['type'] == 'confirmation' and event['skill'] == 'office_redline' for event in events))
+        assert any(event['type'] == 'word_retry' for event in events)
+        confirmation = next(event for event in events if event['type'] == 'confirmation' and event['skill'] == 'office_redline')
         assert confirmation['skill'] == 'office_redline'
         route = f"{runs}/{run_id}/confirmations/{confirmation['id']}"
         assert len(store.list()) == 1
@@ -135,7 +157,7 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
         assert client.post(route, json={'approved': True}, headers=headers).is_success
         poll(lambda result: result['done'])
 
-        output = next(event['output']['file'] for event in events if event['type'] == 'skill_result')
+        output = next(event['output']['file'] for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_redline')
         assert output['source'] == source and len(store.list()) == 2
         result = client.get(f"{files}/{output['id']}/download", headers=headers)
         assert result.is_success
@@ -144,3 +166,11 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
         assert list(reviewed.comments)[0].text == 'Уточнён срок.'
         if not selection:
             assert reviewed.paragraphs[0].style.name == 'List Number'
+        if selection:
+            assert client.post('/api/v1/word/disconnect', headers=headers, json={}).is_success
+            assert client.get('/api/v1/word/agents', headers=headers).status_code == 401
+            assert client.get('/api/v1/word/agents', headers=same_owner).is_success
+        else:
+            client.cookies.set('session', owner_session, domain='localhost.local')
+            assert client.request('DELETE', '/api/access-tokens/' + issued['id'], json={}).is_success
+            assert client.get('/api/v1/word/agents', headers=headers).status_code == 401

@@ -156,6 +156,7 @@ class AgentRunner:
         content = ([{"type": "text", "text": text}, *[{"type": "image_url", "image_url": {"url": image}} for image in images]] if images else text)
         append({"role": "user", "content": content})
         yield {"type": "session", "session_id": session_id, "web_enabled": web_enabled,'knowledge_collections':knowledge}
+        word_read = word_saved = word_declined = word_retried = False
         for step in range(agent.max_steps):
             if stopped():
                 yield {"type": "error", "error": "Run cancelled"}
@@ -190,6 +191,15 @@ class AgentRunner:
             message_id = append(message)
             calls = message.get("tool_calls", [])
             if not calls:
+                if word_read and not (word_saved or word_declined or word_retried) and step + 1 < agent.max_steps:
+                    word_retried = True
+                    messages.append({'role': 'system', 'content': (
+                        'Панель Word ещё ждёт файл с исправлениями. Для предложенных правок сейчас вызови office_redline '
+                        'с ID прикреплённого DOCX, точными фрагментами из office_read и комментариями. '
+                        'Пользователь подтвердит сохранение. Если правки не нужны или требуется уточнение, скажи об этом прямо.'
+                    )})
+                    yield {'type': 'word_retry'}
+                    continue
                 yield {"type": "done", "content": message.get("content") or "", "session_id": session_id, "message_id": message_id}
                 return
             for call in calls:
@@ -277,6 +287,10 @@ class AgentRunner:
                 except Exception as exc:
                     status = status if status == "denied" else "error"
                     output = {"error": self.audit.redact(str(exc))}
+                if word_file:
+                    word_read |= skill_name == 'office_read' and status == 'ok'
+                    word_saved |= skill_name == 'office_redline' and status == 'ok' and bool(output.get('file'))
+                    word_declined |= status == 'denied'
                 self.audit.record(agent=name, kind="skill", skill=skill_name, input=payload, output=output, status=status,
                                   duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
                 append({"role": "tool", "tool_call_id": call.get("id", ""), "name": skill_name, "content": json.dumps(output, ensure_ascii=False)})

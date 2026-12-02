@@ -28,7 +28,7 @@ from superagent.gateway.registry import parse_skill
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
-from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
+from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
 
 OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
@@ -178,14 +178,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if client_api:
             if request.url.scheme != 'https' and request.url.hostname not in ('localhost', '127.0.0.1', '::1'):
                 return JSONResponse({'detail': 'Для токенов требуется HTTPS'}, status_code=403)
-            scheme, _, token = request.headers.get('authorization', '').partition(' ')
-            from superagent.client_tokens import token_user
-            user = token_user(auth, token) if auth and scheme.lower() == 'bearer' else None
-            if not user:
-                return JSONResponse({'detail': 'Требуется личный токен API'}, status_code=401,
-                                    headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
-            request.state.user, request.state.client_token = user, token
-            context_token = current_service.set(auth.service(user))
+            if not (path == WORD_PAIR_PATH and request.method == 'POST'):
+                scheme, _, token = request.headers.get('authorization', '').partition(' ')
+                from superagent.client_tokens import token_user, word_device_user
+                user = None
+                if auth and scheme.lower() == 'bearer':
+                    user = word_device_user(auth, token) if path.startswith('/api/v1/word/') and token.startswith('wds_') else token_user(auth, token)
+                if not user:
+                    detail = 'Требуется действующее подключение Word' if path.startswith('/api/v1/word/') else 'Требуется личный токен API'
+                    return JSONResponse({'detail': detail}, status_code=401,
+                                        headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
+                request.state.user, request.state.client_token = user, token
+                context_token = current_service.set(auth.service(user))
         elif auth and path.startswith('/api/') and not path.startswith('/api/auth/'):
             user = auth.user(request.cookies.get('session'))
             if not user:
@@ -854,23 +858,27 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def decide(approval_id: str, decision: Decision, request: Request):
         return decide_confirmation(approval_id, decision.approved, request)
 
-    def find_poll_run(run_id, request):
+    def find_poll_run(run_id, request, *, word=False):
         with streams_lock:
             item = poll_runs.get(run_id)
         user = request.state.user if auth else {}
-        if item is None or item['owner'] != user.get('id') or item.get('token_id') != user.get('token_id'):
+        if (item is None or item['owner'] != user.get('id') or item.get('token_id') != user.get('token_id')
+                or item.get('word_device') != user.get('word_device') or (word and not item['word_run'])):
             raise HTTPException(404, 'Запуск не найден или истёк')
         return item
 
     @app.post('/api/v1/word/runs/{run_id}/confirmations/{approval_id}')
     def confirm_word_run(run_id: str, approval_id: str, decision: Decision, request: Request):
         require_word(request)
-        find_poll_run(run_id, request)
+        find_poll_run(run_id, request, word=True)
         return decide_confirmation(approval_id, decision.approved, request, word_run=run_id)
 
     @app.get('/api/chat/runs/{run_id}')
     def poll_chat(run_id: str, request: Request):
-        item = find_poll_run(run_id, request)
+        return poll_response(run_id, request)
+
+    def poll_response(run_id, request, *, word=False):
+        item = find_poll_run(run_id, request, word=word)
         out = []
         for _ in range(256):
             try: event = item['events'].get_nowait()
@@ -886,6 +894,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def cancel_poll_chat(run_id: str, request: Request):
         item = find_poll_run(run_id, request)
         item['cancel'].set()
+        return {'ok': True}
+
+    @app.get('/api/v1/word/runs/{run_id}')
+    def poll_word_run(run_id: str, request: Request):
+        require_word(request)
+        return poll_response(run_id, request, word=True)
+
+    @app.post('/api/v1/word/runs/{run_id}/cancel')
+    def cancel_word_run(run_id: str, request: Request):
+        require_word(request)
+        find_poll_run(run_id, request, word=True)['cancel'].set()
         return {'ok': True}
 
     @app.post("/api/chat")
@@ -906,8 +925,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.auth import RevocableSessionEvent
         client_token = getattr(request.state, 'client_token', None)
         word_file = getattr(request.state, 'word_file', None)
+        word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
-                                              external=bool(client_token)) if auth else threading.Event()
+                                              external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
         with streams_lock:
             if len(active_streams) >= 4:
                 raise HTTPException(429, "Too many active runs")
@@ -923,6 +943,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             with streams_lock:
                 poll_runs[run_id] = {'owner': request.state.user['id'] if auth else None,
                                     'token_id': request.state.user.get('token_id') if auth else None,
+                                    'word_device': word_device, 'word_run': bool(word_file),
                                     'events': events, 'cancel': cancellation, 'done': run_done}
             def expire():
                 cancellation.set()
@@ -1023,7 +1044,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.web.account_access import access_routes
         from superagent.web.client_api import register_client_api
         app.include_router(access_routes(auth, owner.config.web_hosts))
-        register_word_addin(app, static)
+        register_word_addin(app, static, auth)
         build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
     return app
