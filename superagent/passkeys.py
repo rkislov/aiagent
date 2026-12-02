@@ -4,6 +4,7 @@ import json
 import secrets
 import sqlite3
 import time
+from contextlib import closing, contextmanager
 from urllib.parse import urlsplit
 
 from webauthn import generate_authentication_options, generate_registration_options
@@ -53,13 +54,13 @@ def list_keys(auth, uid, rp_id):
     return [dict(zip(('id', 'label', 'created', 'last_used'), row)) for row in rows]
 
 
-def store_challenge(auth, db, purpose, origin, challenge, previous, uid=None, session=None, label=None):
+def store_challenge(auth, db, purpose, origin, challenge, previous, uid=None, session=None, payload=None):
     now = time.time()
     token = secrets.token_urlsafe(32)
     db.execute('DELETE FROM passkey_challenges WHERE expires<=? OR token=?', (now, auth.digest(previous)))
     db.execute('INSERT INTO passkey_challenges VALUES(?,?,?,?,?,?,?,?)',
                (auth.digest(token), purpose, origin, uid, auth.digest(session) if session else None, challenge,
-                label, now + CEREMONY_TTL))
+                payload, now + CEREMONY_TTL))
     return token
 
 
@@ -85,8 +86,22 @@ def start_authentication(auth, rp_id, origin, previous):
     return token, json.loads(options_to_json(options))
 
 
+def start_verified_action(auth, uid, session, rp_id, origin, previous, purpose, binding):
+    with closing(auth.connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        auth.require_session(db, uid, auth.digest(session))
+        keys = [row[0] for row in db.execute('SELECT credential FROM passkeys WHERE user=? AND rp_id=?', (uid, rp_id))]
+        if not keys:
+            raise ValueError('У этой учётной записи нет ключа доступа для данного сайта')
+        options = generate_authentication_options(rp_id=rp_id, user_verification=UV,
+            allow_credentials=[PublicKeyCredentialDescriptor(id=key) for key in keys])
+        payload = json.dumps({'binding': binding, 'credentials': [key.hex() for key in keys]})
+        token = store_challenge(auth, db, purpose, origin, options.challenge, previous, uid, session, payload)
+    return token, json.loads(options_to_json(options))
+
+
 def take_challenge(auth, token, purpose, origin, uid=None, session=None):
-    with auth.connect() as db:
+    with closing(auth.connect()) as db, db:
         row = db.execute('''DELETE FROM passkey_challenges
             WHERE token=? AND purpose=? AND origin=? AND user IS ? AND session IS ? AND expires>?
             RETURNING challenge,label''',
@@ -116,25 +131,55 @@ def finish_registration(auth, uid, session, rp_id, origin, token, credential):
         raise ValueError('Этот ключ доступа уже зарегистрирован') from None
 
 
+def verify_key(db, rp_id, origin, challenge, credential, *, uid=None, allowed=()):
+    parsed = parse_authentication_credential_json(credential)
+    row = db.execute('''SELECT p.user,p.public_key,p.sign_count FROM passkeys p
+        JOIN users u ON u.id=p.user WHERE p.credential=? AND p.rp_id=? AND u.disabled=0 AND u.enrolled=1''',
+        (parsed.raw_id, rp_id)).fetchone()
+    if not row:
+        raise ValueError()
+    owner, public_key, sign_count = row
+    handle = parsed.response.user_handle
+    if (uid is None or handle is not None) and handle != bytes.fromhex(owner):
+        raise ValueError()
+    if uid is not None and (owner != uid or parsed.raw_id.hex() not in allowed):
+        raise ValueError()
+    result = verify_authentication_response(credential=parsed, expected_challenge=challenge, expected_rp_id=rp_id,
+        expected_origin=origin, credential_public_key=public_key, credential_current_sign_count=sign_count,
+        require_user_verification=True)
+    db.execute('UPDATE passkeys SET sign_count=?,last_used=? WHERE credential=?',
+               (result.new_sign_count, time.time(), parsed.raw_id))
+    return owner
+
+
+@contextmanager
+def verified_action(auth, uid, session, rp_id, origin, token, credential, purpose, binding):
+    """Use a one-time challenge and verify the key in the action's write transaction."""
+    try:
+        challenge, payload = take_challenge(auth, token, purpose, origin, uid, session)
+    except ValueError as exc:
+        raise PermissionError(str(exc)) from None
+    context = json.loads(payload)
+    with closing(auth.connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        auth.require_session(db, uid, auth.digest(session))
+        try:
+            if context['binding'] != binding:
+                raise ValueError()
+            verify_key(db, rp_id, origin, challenge, credential, uid=uid, allowed=context['credentials'])
+        except (WebAuthnException, ValueError, TypeError):
+            raise PermissionError('Подтверждение действия ключом доступа не удалось') from None
+        yield db
+
+
 def finish_authentication(auth, rp_id, origin, token, credential):
     challenge, _ = take_challenge(auth, token, 'login', origin)
     try:
-        parsed = parse_authentication_credential_json(credential)
-        with auth.connect() as db:
+        with closing(auth.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('''SELECT p.user,p.public_key,p.sign_count FROM passkeys p
-                JOIN users u ON u.id=p.user WHERE p.credential=? AND p.rp_id=? AND u.disabled=0 AND u.enrolled=1''',
-                (parsed.raw_id, rp_id)).fetchone()
-            if not row or parsed.response.user_handle != bytes.fromhex(row[0]):
-                raise ValueError()
-            uid, public_key, sign_count = row
-            result = verify_authentication_response(credential=parsed, expected_challenge=challenge, expected_rp_id=rp_id,
-                expected_origin=origin, credential_public_key=public_key, credential_current_sign_count=sign_count,
-                require_user_verification=True)
+            uid = verify_key(db, rp_id, origin, challenge, credential)
             session = secrets.token_urlsafe(32)
             now = time.time()
-            db.execute('UPDATE passkeys SET sign_count=?,last_used=? WHERE credential=?',
-                       (result.new_sign_count, now, parsed.raw_id))
             db.execute('INSERT INTO sessions VALUES(?,?,?,0)', (auth.digest(session), uid, now + 43_200))
             auth.security_event(db, uid, uid, 'passkey_login')
             return session

@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {browserSupportsWebAuthn, startRegistration} from '@simplewebauthn/browser';
+import {browserSupportsWebAuthn, startAuthentication, startRegistration} from '@simplewebauthn/browser';
 
 async function request(path, method = 'GET', body) {
   const response = await fetch('/api/' + path, {
@@ -8,14 +8,19 @@ async function request(path, method = 'GET', body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const value = await response.json();
-  if (!response.ok) throw new Error(typeof value.detail === 'string' ? value.detail : 'Проверьте введённые данные.');
+  if (!response.ok) {
+    const error = new Error(typeof value.detail === 'string' ? value.detail : 'Проверьте введённые данные.');
+    error.status = response.status;
+    throw error;
+  }
   return value;
 }
 
 const date = value => new Date(value * 1000).toLocaleDateString('ru-RU');
 
-export default function AccountAccess({kind, close, startAdding = false}) {
+export default function AccountAccess({kind, close, username, passkeysAvailable, startAdding = false}) {
   const passkeys = kind === 'passkeys';
+  const canUseKey = passkeysAvailable && browserSupportsWebAuthn();
   const path = passkeys ? 'passkeys' : 'access-tokens';
   const [rows, setRows] = useState([]);
   const [label, setLabel] = useState('');
@@ -29,6 +34,8 @@ export default function AccountAccess({kind, close, startAdding = false}) {
   const [issued, setIssued] = useState(null);
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(startAdding);
+  const [usePassword, setUsePassword] = useState(false);
+  const withPassword = passkeys || !canUseKey || usePassword;
 
   function load() {
     return request(path).then(setRows);
@@ -44,26 +51,39 @@ export default function AccountAccess({kind, close, startAdding = false}) {
     setError('');
     setIssued(null);
     setCopied(false);
-    const proof = {label: label.trim(), password, code};
+    const name = label.trim();
+    const proof = {password, code};
+    let verifyingToken = false;
     setPassword('');
     setCode('');
     try {
       if (passkeys) {
-        const optionsJSON = await request('passkeys/options', 'POST', proof);
+        const optionsJSON = await request('passkeys/options', 'POST', {label: name, ...proof});
         const credential = await startRegistration({optionsJSON});
         await request('passkeys/verify', 'POST', {credential});
       } else {
-        const created = await request(path, 'POST', {...proof, can_run: canRun, word, days});
+        const draft = {label: name, can_run: canRun, word, days};
+        let created;
+        if (withPassword) {
+          created = await request(path, 'POST', {...draft, username, ...proof});
+        } else {
+          const optionsJSON = await request(path + '/passkey/options', 'POST', draft);
+          const credential = await startAuthentication({optionsJSON});
+          verifyingToken = true;
+          created = await request(path + '/passkey/verify', 'POST', {draft, credential});
+        }
         setIssued(created.word_connection
           ? {value: created.word_connection, word: true}
           : {value: created.token, word: false});
         setWord(false);
       }
       setAdding(false);
+      setUsePassword(false);
       setLabel('');
       await load();
     } catch (error) {
-      setError(error.name === 'NotAllowedError' ? 'Подтверждение на устройстве отменено или истекло.' : error.message);
+      if (!withPassword && (!verifyingToken || error.status === 403)) setUsePassword(true);
+      setError(error.name === 'NotAllowedError' ? 'Подтверждение на устройстве отменено, истекло или подходящий ключ недоступен.' : error.message);
     } finally {
       setBusy(false);
     }
@@ -94,7 +114,7 @@ export default function AccountAccess({kind, close, startAdding = false}) {
           ? 'Устройство подтверждает вход лицом, отпечатком или PIN.'
           : 'Личные токены для внешних приложений и MCP-клиентов.'}</p>
       </div>
-      <button className="button secondary" onClick={close}>Назад</button>
+      <button className="button secondary" disabled={busy} onClick={close}>Назад</button>
     </header>
     {error && <p className="panel" role="alert">{error}</p>}
     {!passkeys && <section className="panel">
@@ -144,24 +164,32 @@ export default function AccountAccess({kind, close, startAdding = false}) {
       </div>)}
       {adding && <form className="account-access-form" onSubmit={submit}>
         <label>{passkeys ? 'Название устройства или ключа' : 'Название клиента'}
-          <input required autoFocus maxLength={80} value={label} onChange={event => setLabel(event.target.value)}/>
+          <input required autoFocus disabled={busy} maxLength={80} value={label} onChange={event => setLabel(event.target.value)}/>
         </label>
         {!passkeys && <>
-          <label>Срок действия, дней<input type="number" min={1} max={365} required value={days}
+          <label>Срок действия, дней<input type="number" min={1} max={365} required disabled={busy} value={days}
             onChange={event => setDays(Number(event.target.value))}/></label>
-          <label className="checkbox-label"><input type="checkbox" checked={canRun||word} disabled={word}
+          <label className="checkbox-label"><input type="checkbox" checked={canRun||word} disabled={busy || word}
             onChange={event => setCanRun(event.target.checked)}/>Разрешить запуск агентов и моделей</label>
-          <label className="checkbox-label"><input type="checkbox" checked={word}
+          <label className="checkbox-label"><input type="checkbox" disabled={busy} checked={word}
             onChange={event => setWord(event.target.checked)}/>Надстройка Word с доступом к личным DOCX и подтверждениями в Word</label>
         </>}
-        <label>Пароль<input required type="password" autoComplete="current-password" value={password}
-          onChange={event => setPassword(event.target.value)}/></label>
-        <label>Код 2FA или резервный код<input required autoComplete="one-time-code" value={code}
-          onChange={event => setCode(event.target.value)}/></label>
+        {withPassword && <>
+          {!passkeys && <label>Логин<input readOnly autoComplete="username" value={username}/></label>}
+          <label>Пароль<input required disabled={busy} type="password" autoComplete="current-password" value={password}
+            onChange={event => setPassword(event.target.value)}/></label>
+          <label>Код 2FA или резервный код<input required disabled={busy} autoComplete="one-time-code" value={code}
+            onChange={event => setCode(event.target.value)}/></label>
+        </>}
         <div className="button-row">
-          <button className="button primary" disabled={busy}>{passkeys ? 'Подтвердить на устройстве' : 'Создать токен'}</button>
+          <button className="button primary" disabled={busy}>{busy ? 'Подтверждение…' : passkeys
+            ? 'Подтвердить на устройстве' : withPassword ? 'Подтвердить выпуск' : 'Подтвердить ключом доступа'}</button>
+          {!passkeys && canUseKey && <button type="button" className="button secondary" disabled={busy}
+            onClick={() => {setUsePassword(!usePassword); setPassword(''); setCode(''); setError('');}}>
+            {usePassword ? 'Использовать ключ доступа' : 'Использовать пароль и 2FA'}
+          </button>}
           <button type="button" className="button secondary" disabled={busy}
-            onClick={() => {setAdding(false); setPassword(''); setCode(''); setWord(false);}}>Отмена</button>
+            onClick={() => {setAdding(false); setPassword(''); setCode(''); setWord(false); setUsePassword(false);}}>Отмена</button>
         </div>
       </form>}
     </section>
