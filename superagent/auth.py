@@ -312,15 +312,19 @@ class Auth:
 
 class RevocableSessionEvent(threading.Event):
     """Check persisted revocation even when the operator resets via another process."""
-    def __init__(self, auth, token, *, external=False):
+    def __init__(self, auth, token, *, external=False, word_device=False):
         super().__init__()
         self.auth, self.token = auth, token
         self.external = external
+        self.word_device = word_device
 
     def is_set(self):
         if not super().is_set():
             try:
-                if self.external:
+                if self.word_device:
+                    from .client_tokens import word_device_user
+                    user = word_device_user(self.auth, self.token)
+                elif self.external:
                     from .client_tokens import token_user
                     user = token_user(self.auth, self.token)
                 else:

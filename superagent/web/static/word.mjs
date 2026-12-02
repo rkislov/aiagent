@@ -1,7 +1,9 @@
+import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=1';
+
 const element = id => document.getElementById(id);
 const filesPath = '/api/v1/word/files';
-const runsPath = '/api/v1/runs';
 const wordRunsPath = '/api/v1/word/runs';
+const sessionKey = 'aiagent-word-device';
 const maxDocumentBytes = 100 * 1024 * 1024;
 const scopeHints = {
   selection: 'В aiagent уйдёт только выделенный текст. Правки вернутся отдельным DOCX с этим фрагментом.',
@@ -12,6 +14,8 @@ let token = '';
 let operation = null;
 let approval = null;
 let resultFile = null;
+let applicable = null;
+let canApply = false;
 
 function status(text) {
   element('status').textContent = text;
@@ -20,6 +24,17 @@ function status(text) {
 function showError(message = '') {
   element('error').textContent = message;
   element('error').hidden = !message;
+}
+
+function rememberedSession() {
+  try { return localStorage.getItem(sessionKey) || ''; }
+  catch { return ''; }
+}
+
+function forgetSession(credential) {
+  try {
+    if (rememberedSession() === credential) localStorage.removeItem(sessionKey);
+  } catch { /* Word may block local storage */ }
 }
 
 async function request(path, {body, binaryName, signal, blob = false, credential = token} = {}) {
@@ -37,9 +52,11 @@ async function request(path, {body, binaryName, signal, blob = false, credential
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw new Error(typeof data?.detail === 'string' ? data.detail
+    const error = new Error(typeof data?.detail === 'string' ? data.detail
       : response.status === 413 ? 'Файл превышает лимит загрузки.'
       : `Запрос к aiagent не выполнен (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
   }
   return blob ? response.blob() : response.json();
 }
@@ -61,11 +78,11 @@ function documentName(url) {
   return (Array.from(stem).slice(0, 170).join('') || 'Документ Word') + '.docx';
 }
 
-async function sendDocument(scope, signal) {
+async function sendDocument(scope, signal, snapshot) {
   const hostDocument = Office.context.document;
   if (scope === 'selection') {
     status('Читаю выделение…');
-    const text = await officeValue(done => hostDocument.getSelectedDataAsync(Office.CoercionType.Text, done));
+    const text = snapshot?.text ?? await officeValue(done => hostDocument.getSelectedDataAsync(Office.CoercionType.Text, done));
     if (!text.trim()) throw new Error('В Word выделите текст для рецензирования.');
     if (text.length > 50_000) throw new Error('Выделено больше 50 000 символов. Сократите выделение или отправьте весь документ.');
     signal.throwIfAborted();
@@ -135,8 +152,10 @@ function displayAnswer(text) {
   element('result').hidden = !text && !resultFile;
 }
 
-function displayFile(file) {
+function displayFile(file, {snapshot, edits}) {
   resultFile = file;
+  applicable = snapshot && edits?.length ? {snapshot, edits} : null;
+  element('apply').hidden = !applicable;
   element('file-name').textContent = file.name;
   element('file-name').hidden = false;
   element('downloads').hidden = false;
@@ -146,7 +165,7 @@ function displayFile(file) {
 async function poll(current) {
   const {signal} = current.controller;
   while (true) {
-    const batch = await request(runsPath + '/' + current.id, {signal});
+    const batch = await request(wordRunsPath + '/' + current.id, {signal});
     signal.throwIfAborted();
     for (const event of batch.events) {
       switch (event.type) {
@@ -159,11 +178,12 @@ async function poll(current) {
           status(event.expired ? 'Подтверждение истекло' : 'Агент продолжает работу…');
           break;
         case 'skill_start':
+          if (event.skill === 'office_redline') current.edits = event.input?.edits;
           status(event.skill === 'office_redline' ? 'Сохраняю DOCX с исправлениями…' : 'Читаю документ…');
           break;
         case 'skill_result':
           if (event.status === 'ok' && event.skill === 'office_redline' && event.output.file?.source === current.source) {
-            displayFile(event.output.file);
+            displayFile(event.output.file, current);
             showError();
           } else if (event.status === 'error') {
             showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
@@ -172,6 +192,10 @@ async function poll(current) {
           break;
         case 'delta':
           displayAnswer(element('answer').textContent + event.text);
+          break;
+        case 'word_retry':
+          displayAnswer('');
+          status('Агент подготавливает исправления для Word…');
           break;
         case 'done':
           displayAnswer(event.content);
@@ -187,6 +211,8 @@ async function poll(current) {
 
 function clearResult() {
   resultFile = null;
+  applicable = null;
+  element('apply').hidden = true;
   element('file-name').hidden = true;
   element('downloads').hidden = true;
   displayAnswer('');
@@ -201,7 +227,7 @@ function end(current) {
 }
 
 function cancelRun(current) {
-  if (current.id) request(runsPath + '/' + current.id + '/cancel', {body: {}, credential: current.credential}).catch(() => {});
+  if (current.id) request(wordRunsPath + '/' + current.id + '/cancel', {body: {}, credential: current.credential}).catch(() => {});
 }
 
 function stop() {
@@ -213,24 +239,46 @@ function stop() {
   status('Остановлено');
 }
 
+async function connect() {
+  const {agents} = await request('/api/v1/word/agents');
+  element('agent').replaceChildren(...agents.map(agent => new Option(
+    agent.name === 'lawyer_rf' ? 'Юрист РФ' : agent.name.replaceAll('_', ' '), agent.id)));
+  element('token').value = '';
+  element('connect').hidden = true;
+  element('review').hidden = false;
+  element('disconnect').hidden = false;
+  setBusy(false);
+  status(agents.length ? '' : 'Добавьте агента в aiagent, затем подключитесь снова.');
+}
+
+function resetConnection() {
+  forgetSession(token);
+  token = '';
+  element('token').required = true;
+}
+
 element('connect').addEventListener('submit', async event => {
   event.preventDefault();
   const button = element('connect').querySelector('button');
   button.disabled = true;
   showError();
-  token = element('token').value.trim();
   try {
-    const {agents} = await request('/api/v1/word/agents');
-    element('agent').replaceChildren(...agents.map(agent => new Option(
-      agent.name === 'lawyer_rf' ? 'Юрист РФ' : agent.name.replaceAll('_', ' '), agent.id)));
-    element('token').value = '';
-    element('connect').hidden = true;
-    element('review').hidden = false;
-    element('disconnect').hidden = false;
-    setBusy(false);
-    status(agents.length ? '' : 'Добавьте агента в aiagent, затем подключитесь снова.');
+    const input = element('token');
+    const code = input.value.trim();
+    if (code) {
+      const {session} = await request('/api/v1/word/pair', {body: {}, credential: code});
+      forgetSession(token);
+      token = session;
+      input.value = '';
+      input.required = false;
+      if (element('remember').checked) {
+        try { localStorage.setItem(sessionKey, session); }
+        catch { showError('Word разрешил вход, но не разрешил запомнить сеанс.'); }
+      }
+    }
+    await connect();
   } catch (error) {
-    token = '';
+    if (error.status === 401 || error.status === 403) resetConnection();
     showError(error.message);
   } finally {
     button.disabled = false;
@@ -239,7 +287,8 @@ element('connect').addEventListener('submit', async event => {
 
 element('disconnect').addEventListener('click', () => {
   stop();
-  token = '';
+  request('/api/v1/word/disconnect', {body: {}}).catch(() => {});
+  resetConnection();
   clearResult();
   showError();
   status('');
@@ -272,7 +321,10 @@ element('review').addEventListener('submit', async event => {
   showError();
   setBusy(true);
   try {
-    const file = await sendDocument(selectedScope(), signal);
+    const scope = selectedScope();
+    current.snapshot = canApply ? await readWordSnapshot(scope).catch(() => null) : null;
+    signal.throwIfAborted();
+    const file = await sendDocument(scope, signal, current.snapshot);
     current.source = file.id;
     signal.throwIfAborted();
     status('Запускаю агента…');
@@ -355,13 +407,43 @@ async function openResult(inWord) {
 element('open').addEventListener('click', () => openResult(true));
 element('download').addEventListener('click', () => openResult(false));
 
+element('apply').addEventListener('click', async () => {
+  if (!applicable) return;
+  const {snapshot, edits} = applicable;
+  element('apply').disabled = true;
+  showError();
+  try {
+    await applyWordEdits(snapshot, edits);
+    applicable = null;
+    element('apply').hidden = true;
+    status('Правки внесены в открытый документ. Проверьте их на вкладке «Рецензирование».');
+  } catch (error) {
+    showError(error.message || 'Проверьте текущий документ в режиме рецензирования.');
+  } finally {
+    element('apply').disabled = false;
+  }
+});
+
 if (window.Office) {
-  Office.onReady(({host}) => {
+  Office.onReady(async ({host}) => {
     if (host !== Office.HostType.Word) {
       status('Откройте эту панель из надстройки в Word.');
       return;
     }
     element('open').hidden = !window.Word || !Office.context.requirements.isSetSupported('WordApi', '1.3');
+    canApply = !!window.Word && Office.context.requirements.isSetSupported('WordApi', '1.4');
+    token = rememberedSession();
+    if (token) {
+      status('Восстанавливаю подключение…');
+      try {
+        await connect();
+        return;
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) resetConnection();
+        else element('token').required = false;
+        showError(error.status === 401 ? 'Подключение истекло. Скопируйте новый код из профиля.' : error.message);
+      }
+    }
     status('');
     element('connect').hidden = false;
   });

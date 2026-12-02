@@ -11,6 +11,7 @@ from superagent.gateway.models import StrictModel
 
 WORD_FILES_PATH = '/api/v1/word/files'
 WORD_PANEL = '/word/panel'
+WORD_PAIR_PATH = '/api/v1/word/pair'
 WORD_CSP = (
     "default-src 'self'; "
     "script-src 'self' https://officeapis.public.onecdn.static.microsoft https://appsforoffice.microsoft.com; "
@@ -35,7 +36,7 @@ def require_word(request: Request):
         raise HTTPException(403, 'Создайте личный токен с разрешением «Надстройка Word»')
 
 
-def register_word_addin(app, static):
+def register_word_addin(app, static, auth):
     @app.get('/word/manifest.xml')
     def word_manifest(request: Request):
         source = str(request.base_url).rstrip('/')
@@ -53,3 +54,21 @@ def register_word_addin(app, static):
     @app.get(WORD_PANEL)
     def word_panel():
         return FileResponse(static / 'word.html', headers={'Cache-Control': 'no-store'})
+
+    @app.post(WORD_PAIR_PATH, status_code=201)
+    def word_pair(request: Request):
+        from superagent.client_tokens import pair_word_device
+        scheme, _, credential = request.headers.get('authorization', '').partition(' ')
+        result = pair_word_device(auth, credential) if scheme.lower() == 'bearer' else None
+        if result is None:
+            raise HTTPException(401, 'Код истёк, уже использован или не даёт доступ к Word')
+        return result
+
+    @app.post('/api/v1/word/disconnect')
+    def word_disconnect(request: Request):
+        from superagent.client_tokens import disconnect_word_device
+        require_word(request)
+        digest = request.state.user.get('word_device')
+        if digest:
+            disconnect_word_device(auth, digest)
+        return {'ok': True}

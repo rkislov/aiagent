@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>aiagent для Word</title>
-  <link rel="stylesheet" href="/static/word.css?v=1">
+  <link rel="stylesheet" href="/static/word.css?v=2">
   <script src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
-  <script type="module" src="/static/word.mjs?v=1"></script>
+  <script type="module" src="/static/word.mjs?v=2"></script>
 </head>
 <body>
   <main>
@@ -18,10 +18,11 @@
     <p id="status" role="status">Подключаюсь к Word…</p>
     <p id="error" role="alert" hidden></p>
     <form id="connect" class="card" hidden>
-      <label for="token">Личный токен Word</label>
-      <input id="token" type="password" placeholder="aia_…" autocomplete="off" spellcheck="false" required>
+      <label for="token">Код подключения Word</label>
+      <input id="token" type="password" placeholder="Вставьте код из профиля" autocomplete="off" spellcheck="false" required>
+      <label class="remember"><input id="remember" type="checkbox"> Запомнить на этом устройстве</label>
       <button class="primary">Подключить</button>
-      <p class="hint">На сайте aiagent откройте «Профиль» → «Токены API и MCP» и создайте токен с разрешением «Надстройка Word».</p>
+      <p class="hint">На сайте aiagent откройте «Профиль» → «Токены API и MCP». Создайте подключение с разрешением «Надстройка Word» и скопируйте код.</p>
       <a href="/" target="_blank" rel="noopener noreferrer">Открыть aiagent</a>
     </form>
 
@@ -52,7 +53,8 @@
       <h2 id="result-title">Результат</h2>
       <p id="file-name" hidden></p>
       <div id="downloads" class="actions" hidden>
-        <button id="open" class="primary" type="button">Открыть в Word</button>
+        <button id="apply" class="primary" type="button" hidden>Применить к текущему документу</button>
+        <button id="open" type="button">Открыть копию в Word</button>
         <button id="download" type="button">Скачать DOCX</button>
       </div>
       <p id="answer" class="answer" hidden></p>

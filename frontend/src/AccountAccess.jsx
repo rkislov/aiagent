@@ -26,7 +26,7 @@ export default function AccountAccess({kind, close}) {
   const [word, setWord] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [issued, setIssued] = useState('');
+  const [issued, setIssued] = useState(null);
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(false);
 
@@ -42,7 +42,7 @@ export default function AccountAccess({kind, close}) {
     event.preventDefault();
     setBusy(true);
     setError('');
-    setIssued('');
+    setIssued(null);
     setCopied(false);
     const proof = {label: label.trim(), password, code};
     setPassword('');
@@ -54,7 +54,9 @@ export default function AccountAccess({kind, close}) {
         await request('passkeys/verify', 'POST', {credential});
       } else {
         const created = await request(path, 'POST', {...proof, can_run: canRun, word, days});
-        setIssued(created.token);
+        setIssued(created.word_connection
+          ? {value: created.word_connection, word: true}
+          : {value: created.token, word: false});
         setWord(false);
       }
       setAdding(false);
@@ -75,7 +77,7 @@ export default function AccountAccess({kind, close}) {
     setError('');
     try {
       await request(path + '/' + row.id, 'DELETE', {});
-      setIssued('');
+      setIssued(null);
       await load();
     } catch (error) {
       setError(error.message);
@@ -100,20 +102,27 @@ export default function AccountAccess({kind, close}) {
       <label>MCP Streamable HTTP<input readOnly value={location.origin + '/mcp'}/></label>
       <label>API<input readOnly value={location.origin + '/api/v1'}/></label>
       <p className="muted">Передавайте токен в заголовке <code>Authorization: Bearer</code>.</p>
-      <a className="button secondary" href="/word/manifest.xml" download>Скачать надстройку Word</a>
+      <div className="button-row">
+        <button className="button secondary" disabled={busy || adding} onClick={() => {
+          setLabel('Word');
+          setWord(true);
+          setAdding(true);
+        }}>Создать подключение для Word</button>
+        <a className="button secondary" href="/word/manifest.xml" download>Скачать надстройку Word</a>
+      </div>
     </section>}
     {issued && <section className="panel">
-      <h2>Новый токен</h2>
-      <p>Скопируйте токен сейчас. Он показывается один раз.</p>
-      <label>Токен<input readOnly value={issued} onFocus={event => event.target.select()} autoComplete="off"/></label>
+      <h2>{issued.word ? 'Подключение для Word' : 'Новый токен'}</h2>
+      <p>{issued.word ? 'Вставьте код в панель Word в течение 10 минут. На личном устройстве отметьте «Запомнить на этом устройстве».' : 'Скопируйте токен сейчас. Он показывается один раз.'}</p>
+      <label>{issued.word ? 'Одноразовый код' : 'Токен'}<input readOnly value={issued.value} onFocus={event => event.target.select()} autoComplete="off"/></label>
       <button className="button secondary" onClick={async () => {
         try {
-          await navigator.clipboard.writeText(issued);
+          await navigator.clipboard.writeText(issued.value);
           setCopied(true);
         } catch {
-          setError('Выделите токен и скопируйте его.');
+          setError('Выделите значение в поле и скопируйте его.');
         }
-      }}>{copied ? 'Скопировано' : 'Копировать токен'}</button>
+      }}>{copied ? 'Скопировано' : issued.word ? 'Копировать подключение для Word' : 'Копировать токен'}</button>
     </section>}
     <section className="panel">
       <div className="panel-heading">

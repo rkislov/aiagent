@@ -13,8 +13,14 @@ def create_tables(db):
     )''')
     db.execute('CREATE INDEX IF NOT EXISTS client_tokens_user ON client_tokens(user)')
     db.execute('CREATE TABLE IF NOT EXISTS word_tokens(id TEXT PRIMARY KEY)')
+    db.execute('''CREATE TABLE IF NOT EXISTS word_devices(
+        digest TEXT PRIMARY KEY, token_id TEXT NOT NULL, expires REAL NOT NULL, paired INTEGER NOT NULL
+    )''')
+    db.execute('CREATE INDEX IF NOT EXISTS word_devices_token ON word_devices(token_id)')
     db.execute('''CREATE TRIGGER IF NOT EXISTS client_tokens_delete_word AFTER DELETE ON client_tokens
         BEGIN DELETE FROM word_tokens WHERE id=OLD.id; END''')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS word_tokens_delete_devices AFTER DELETE ON word_tokens
+        BEGIN DELETE FROM word_devices WHERE token_id=OLD.id; END''')
 
 
 def list_tokens(auth, uid):
@@ -30,6 +36,7 @@ def issue_token(auth, uid, session, password, code, label, can_run, days, *, wor
     token_id = uuid4().hex
     now = time.time()
     expires = now + days * 86_400
+    result = {'id': token_id, 'token': token, 'expires': expires}
     with auth.verified_action(uid, session, password, code) as db:
         db.execute('DELETE FROM client_tokens WHERE user=? AND expires<=?', (uid, now))
         if db.execute('SELECT count(*) FROM client_tokens WHERE user=?', (uid,)).fetchone()[0] >= 20:
@@ -38,8 +45,11 @@ def issue_token(auth, uid, session, password, code, label, can_run, days, *, wor
                    (token_id, auth.digest(token), uid, label, int(can_run or word), now, expires))
         if word:
             db.execute('INSERT INTO word_tokens VALUES(?)', (token_id,))
+            pairing = 'wdp_' + secrets.token_urlsafe(32)
+            db.execute('INSERT INTO word_devices VALUES(?,?,?,0)', (auth.digest(pairing), token_id, now + 600))
+            result.update(word_connection=pairing, word_connection_expires=now + 600)
         auth.security_event(db, uid, uid, 'client_token_created')
-    return {'id': token_id, 'token': token, 'expires': expires}
+    return result
 
 
 def revoke_token(auth, uid, token_id):
@@ -59,3 +69,49 @@ def token_user(auth, token):
             WHERE t.digest=? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
             (auth.digest(token), time.time())).fetchone()
     return dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word'), row)) if row else None
+
+
+def word_device_user(auth, credential):
+    if not credential or not re.fullmatch(r'wds_[A-Za-z0-9_-]{43}', credential):
+        return None
+    now = time.time()
+    with auth.connect() as db:
+        row = db.execute('''SELECT u.id,u.username,u.admin,t.id,t.can_run,d.digest
+            FROM word_devices d JOIN word_tokens w ON w.id=d.token_id
+            JOIN client_tokens t ON t.id=w.id JOIN users u ON u.id=t.user
+            WHERE d.digest=? AND d.paired=1 AND d.expires>? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
+            (auth.digest(credential), now, now)).fetchone()
+    if row:
+        return {**dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word_device'), row)), 'word': True}
+    return None
+
+
+def pair_word_device(auth, credential):
+    if not re.fullmatch(r'(?:wdp|aia)_[A-Za-z0-9_-]{43}', credential):
+        return None
+    now = time.time()
+    digest = auth.digest(credential)
+    session = 'wds_' + secrets.token_urlsafe(32)
+    with auth.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if credential.startswith('wdp_'):
+            row = db.execute('''SELECT t.id,t.expires FROM word_devices d
+                JOIN word_tokens w ON w.id=d.token_id JOIN client_tokens t ON t.id=w.id JOIN users u ON u.id=t.user
+                WHERE d.digest=? AND d.paired=0 AND d.expires>? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
+                (digest, now, now)).fetchone()
+        else:
+            row = db.execute('''SELECT t.id,t.expires FROM client_tokens t JOIN word_tokens w ON w.id=t.id
+                JOIN users u ON u.id=t.user WHERE t.digest=? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
+                (digest, now)).fetchone()
+        if not row:
+            return None
+        token_id, token_expiry = row
+        expiry = min(token_expiry, now + 30 * 86_400)
+        db.execute('DELETE FROM word_devices WHERE token_id=? AND (expires<=? OR digest=?)', (token_id, now, digest))
+        db.execute('INSERT INTO word_devices VALUES(?,?,?,1)', (auth.digest(session), token_id, expiry))
+    return {'session': session, 'expires': expiry}
+
+
+def disconnect_word_device(auth, digest):
+    with auth.connect() as db:
+        db.execute('DELETE FROM word_devices WHERE digest=? AND paired=1', (digest,))
