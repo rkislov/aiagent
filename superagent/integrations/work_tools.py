@@ -31,7 +31,7 @@ def query(value):
 
 
 class WorkTools:
-    def _work_request(self,cfg,path,*,params=None,body=None,base=None,redmine=False,webhook=False,method=None,writing=False):
+    def _work_request(self,cfg,path,*,params=None,body=None,base=None,redmine=False,webhook=False,method=None,writing=False,result_type=dict):
         if not cfg.key(): raise ValueError('Укажите токен или пароль в настройках подключения')
         headers={'Accept':'application/json'}
         auth=None
@@ -57,8 +57,8 @@ class WorkTools:
                         if len(raw)>2_000_000: raise ValueError('Ответ превышает 2 MB; уменьшите выборку')
             if writing and response.status_code==204:return {}
             data=json.loads(raw)
-            if not isinstance(data,dict):raise ValueError('Некорректный JSON-ответ сервиса')
-            if data.get('error'):raise ValueError('Сервис отклонил запрос; проверьте права и параметры')
+            if not isinstance(data,result_type):raise ValueError('Некорректный JSON-ответ сервиса')
+            if isinstance(data,dict) and data.get('error'):raise ValueError('Сервис отклонил запрос; проверьте права и параметры')
             return data
         except (httpx.HTTPError,UnicodeError,json.JSONDecodeError):
             raise ValueError('Результат записи неизвестен; проверьте задачу в сервисе перед повтором' if writing else 'Не удалось прочитать данные сервиса: ошибка сети или ответа') from None

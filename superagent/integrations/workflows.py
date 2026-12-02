@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from .task_writes import validate_fields
+from .work_tools import numeric
 
 WORKFLOWS={'task_dispatch','stalled_tasks','release_notes'}
 
@@ -80,7 +81,7 @@ class Workflows:
         if not missing:validate_fields(service,fields,True)
         return {'proposal':{'skill':skill,'input':{'fields':fields},'ready':not missing,'missing_fields':missing,'date_candidates':re.findall(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?)\b',p['message']),'assignee_is_suggestion':True,'needs_confirmation':True,'saved':False}}
 
-    def _workflow_tasks(self,service,project,limit,release=None):
+    def _workflow_tasks(self,service,project,limit,release=None,*,jira_version_id=None):
         if service not in ('jira','redmine'):raise ValueError('Этот сценарий поддерживает Jira и Redmine')
         project_name(project)
         if not 1<=limit<=200:raise ValueError('limit: 1–200')
@@ -90,7 +91,9 @@ class Workflows:
             if service=='jira':
                 clause='statusCategory = Done' if release is not None else 'statusCategory != Done'
                 jql=f'project = {json.dumps(project)} AND {clause}'
-                if release is not None:jql+=' AND fixVersion = '+json.dumps(release,ensure_ascii=False)
+                if release is not None:
+                    version = numeric(jira_version_id) if jira_version_id else json.dumps(release,ensure_ascii=False)
+                    jql += ' AND fixVersion = ' + version
                 jql+=' ORDER BY updated ASC'
                 result=self.run('jira_search',{'jql':jql,'limit':batch,'cursor':cursor})
                 new=result['issues'];next_cursor=result['next_cursor'];more=bool(next_cursor)
@@ -126,9 +129,9 @@ class Workflows:
             if reasons:flagged.append({**row,'reasons':reasons})
         return {'stalled':{'service':p['service'],'project':p['project'],'as_of':now.isoformat(),'stale_days':p['stale_days'],'examined':len(rows),'truncated':truncated,'tasks':flagged,'unknown_update_time':unknown,'saved':False}}
 
-    def release_notes(self,p):
-        if not p['release'].strip() or len(p['release'])>200:raise ValueError('Укажите версию релиза длиной до 200 символов')
-        rows,truncated=self._workflow_tasks(p['service'],p['project'],p['limit'],p['release'])
+    def release_notes(self,p,*,jira_version_id=None):
+        if not p['release'].strip() or (not jira_version_id and len(p['release'])>200):raise ValueError('Укажите версию релиза длиной до 200 символов')
+        rows,truncated=self._workflow_tasks(p['service'],p['project'],p['limit'],p['release'],jira_version_id=jira_version_id)
         lines=[f"# Релиз {release_text(p['release'])}",f"Проект: {p['project']} · источник: {p['service']}",'','Черновик для проверки. Выборка включает только закрытые задачи выбранной версии.','']
         lines.extend(release_task_lines(rows))
         if truncated:lines.append('Выборка неполная: достигнут лимит. Увеличьте limit (максимум 200).')

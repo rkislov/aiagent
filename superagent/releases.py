@@ -78,8 +78,9 @@ def collect_release(store, run, hub, audit):
     sections = []
     for source in SOURCES:
         try:
-            notes = hub.run('release_notes', {'service': source, 'project': launch[source + '_project'],
-                                              'release': launch[source + '_version'], 'limit': TASK_LIMIT})['notes']
+            notes = hub.release_notes({'service': source, 'project': launch[source + '_project'],
+                                       'release': launch[source + '_version'], 'limit': TASK_LIMIT},
+                                      jira_version_id=launch.get('jira_version_id') if source == 'jira' else None)['notes']
             sources[source] = {'count': notes['examined'], 'truncated': notes['truncated']}
             label = 'Jira' if source == 'jira' else 'Redmine'
             sections.extend([f"## {label} · {release_text(launch[source + '_project'])}", '',

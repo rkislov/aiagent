@@ -1,21 +1,25 @@
 """Browser endpoints for preparing and approving a release publication."""
 
-from fastapi import BackgroundTasks, HTTPException, Request
+from fastapi import BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, StrictBool
 from uuid import uuid4
+from typing import Literal
 
 from superagent.gateway.models import StrictModel
 from superagent.integrations.hub import Hub
+from superagent.integrations.release_catalog import release_options, space_details
 from superagent.releases import ReleaseConflict, ReleaseStore, SOURCES, TASK_LIMIT, collect_release, confluence_signature, publish_release
 
 
 class ReleaseLaunch(StrictModel):
     name: str = Field(min_length=1, max_length=200)
     jira_project: str = Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
-    jira_version: str = Field(min_length=1, max_length=200)
+    jira_version: str = Field(min_length=1, max_length=255)
+    jira_version_id: str | None = Field(default=None, pattern=r'^[1-9][0-9]{0,19}$')
     redmine_project: str = Field(pattern=r'^[A-Za-z0-9_-]{1,100}$')
     redmine_version: str = Field(pattern=r'^[1-9][0-9]{0,19}$')
+    redmine_version_name: str = Field(default='', max_length=255)
 
 
 class ReleaseDraft(StrictModel):
@@ -38,7 +42,7 @@ def public_run(run):
     review = run.get('review')
     if not review:
         return run
-    return {**run, 'review': {name: review[name] for name in ('id', 'server', 'space', 'parent_id')}}
+    return {**run, 'review': {name: review[name] for name in ('id', 'server', 'space', 'parent_id', 'space_details') if name in review}}
 
 
 def register_release_routes(app, get_platform, auth):
@@ -86,6 +90,13 @@ def register_release_routes(app, get_platform, auth):
         background_tasks.add_task(collect_release, store, run, Hub(config), platform.audit)
         return run
 
+    @app.get('/api/releases/options/{source}')
+    def list_options(source: Literal['jira', 'redmine', 'confluence'], project: str = Query('', max_length=100),
+                     cursor: str = Query('', max_length=4000)):
+        platform = get_platform()
+        hub = Hub(platform.config.model_copy(deep=True))
+        return JSONResponse(release_options(hub, source, project, cursor), headers={'Cache-Control': 'private, no-store'})
+
     @app.get('/api/releases/{run_id}')
     def release_run(run_id: str):
         return JSONResponse(public_run(get_run(ReleaseStore(get_platform().root), run_id)),
@@ -107,9 +118,11 @@ def register_release_routes(app, get_platform, auth):
                    'parent_id': parent_id}
         plan = hub.prepare_write('confluence_publish_release', payload)
         review = {'id': uuid4().hex, 'server': plan.preview['server'], 'space': space, 'parent_id': parent_id,
-                  'payload': payload, 'signature': confluence_signature(plan.hub.config)}
+                  'payload': payload, 'signature': confluence_signature(plan.hub.config),
+                  'space_details': space_details(plan.hub, space)}
         return public_run(store.change(run, step='review', title=payload['title'], markdown=draft.markdown,
-                                       destination={'space': space, 'parent_id': parent_id}, review=review, error=None))
+                                       destination={'space': space, 'parent_id': parent_id, 'space_details': review['space_details']},
+                                       review=review, error=None))
 
     @app.post('/api/releases/{run_id}/edit')
     def edit_preview(run_id: str, draft: ReviewId):
