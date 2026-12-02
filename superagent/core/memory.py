@@ -56,6 +56,19 @@ class Memory:
             ''', (rating, message_id, session_id, session_id, agent))
             return result.rowcount == 1
 
+    def answer(self, session_id: str, agent: str, message_id: int) -> str | None:
+        with self.connect() as db:
+            row = db.execute('''
+                SELECT m.payload FROM messages m JOIN sessions s ON s.id=m.session_id
+                WHERE m.id=? AND s.id=? AND s.agent=?
+            ''', (message_id, session_id, agent)).fetchone()
+        if row:
+            message = json.loads(row[0])
+            content = message.get('content')
+            if message.get('role') == 'assistant' and not message.get('tool_calls') and isinstance(content, str):
+                return content
+        return None
+
     def knowledge(self,session_id,collections=None):
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS dialog_knowledge(id TEXT PRIMARY KEY,collections TEXT NOT NULL)')

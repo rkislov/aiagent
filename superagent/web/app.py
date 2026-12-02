@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryFile
 from typing import Literal
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
-from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, OfficeFiles
+from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
 from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
@@ -62,6 +62,7 @@ class ChatRequest(StrictModel):
     knowledge_collections: list[str] | None = Field(default=None,max_length=20)
     images: list[str] = Field(default_factory=list, max_length=4)
     files: list[str] = Field(default_factory=list,max_length=4)
+    word_report: bool = False
 
     @field_validator("images")
     @classmethod
@@ -814,6 +815,20 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def conversation_feedback(session_id: str, message_id: int, draft: Feedback):
         return save_response_feedback(service.runner.conversation_memory(), '__conversation__', session_id, message_id, draft)
 
+    def download_answer(memory, agent, session_id, message_id):
+        from superagent.integrations.word_report import report_bytes
+        content = memory.answer(session_id, agent, message_id) if 1 <= message_id <= 2**63 - 1 else None
+        if not content or not content.strip():
+            raise HTTPException(404, 'Ответ в этом диалоге не найден')
+        filename = quote(f'Отчёт aiagent — {message_id}.docx')
+        return Response(report_bytes(content), media_type=MIME['docx'], headers={
+            'Content-Disposition': f"attachment; filename*=UTF-8''{filename}", 'Cache-Control': 'no-store',
+        })
+
+    @app.get('/api/conversations/{session_id}/messages/{message_id}/word')
+    def conversation_report(session_id: str, message_id: int):
+        return download_answer(service.runner.conversation_memory(), '__conversation__', session_id, message_id)
+
     @app.get("/api/sessions/{agent}")
     def sessions(agent: str):
         entity = service.registry.build(agent)
@@ -830,6 +845,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def agent_feedback(agent: str, session_id: str, message_id: int, draft: Feedback):
         entity = service.registry.build(agent)
         return save_response_feedback(service.runner.memory(entity), agent, session_id, message_id, draft)
+
+    @app.get('/api/sessions/{agent}/{session_id}/messages/{message_id}/word')
+    def agent_report(agent: str, session_id: str, message_id: int):
+        entity = service.registry.build(agent)
+        return download_answer(service.runner.memory(entity), agent, session_id, message_id)
 
     def approval_open(item):
         return not item.event.is_set() and time.monotonic() < item.deadline and not item.cancelled.is_set()
@@ -979,9 +999,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():
