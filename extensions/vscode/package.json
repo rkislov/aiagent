@@ -1,0 +1,35 @@
+{
+  "name": "aiagent-vscode",
+  "displayName": "aiagent",
+  "description": "Ревью кода и предлагаемые правки от агентов aiagent",
+  "version": "0.1.0",
+  "publisher": "rkislov",
+  "author": "Кислов Роман Сергеевич",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/rkislov/aiagent" },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Programming Languages", "Other"],
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Отправка кода доступна в доверенных рабочих пространствах." }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "aiagent.connect", "title": "Подключиться к серверу", "category": "aiagent" },
+      { "command": "aiagent.disconnect", "title": "Отключиться от сервера", "category": "aiagent" },
+      { "command": "aiagent.review", "title": "Попросить ревью кода", "category": "aiagent" },
+      { "command": "aiagent.edit", "title": "Предложить правку кода", "category": "aiagent" },
+      { "command": "aiagent.apply", "title": "Применить предложенную правку", "category": "aiagent", "icon": "$(check)", "enablement": "aiagent.hasProposal" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "aiagent.review", "when": "editorTextFocus && !editorReadonly", "group": "aiagent@1" },
+        { "command": "aiagent.edit", "when": "editorTextFocus && !editorReadonly", "group": "aiagent@2" }
+      ],
+      "editor/title": [
+        { "command": "aiagent.apply", "when": "isInDiffEditor && resourceScheme == aiagent && aiagent.hasProposal", "group": "navigation" }
+      ]
+    }
+  }
+}

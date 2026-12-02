@@ -17,6 +17,7 @@ async function request(path, method = 'GET', body) {
 }
 
 const date = value => new Date(value * 1000).toLocaleDateString('ru-RU');
+const vscodeDownload = 'https://github.com/rkislov/aiagent/releases/download/vscode-v0.1.0/aiagent-vscode-0.1.0.vsix';
 
 export default function AccountAccess({kind, close, username, passkeysAvailable, startAdding = false}) {
   const passkeys = kind === 'passkeys';
@@ -28,7 +29,9 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
   const [code, setCode] = useState('');
   const [days, setDays] = useState(30);
   const [canRun, setCanRun] = useState(false);
-  const [word, setWord] = useState(false);
+  const [clientType, setClientType] = useState('api');
+  const word = clientType === 'word';
+  const vscode = clientType === 'vscode';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [issued, setIssued] = useState(null);
@@ -62,7 +65,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
         const credential = await startRegistration({optionsJSON});
         await request('passkeys/verify', 'POST', {credential});
       } else {
-        const draft = {label: name, can_run: canRun, word, days};
+        const draft = {label: name, can_run: !vscode && canRun, word, vscode, days};
         let created;
         if (withPassword) {
           created = await request(path, 'POST', {...draft, username, ...proof});
@@ -73,9 +76,9 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
           created = await request(path + '/passkey/verify', 'POST', {draft, credential});
         }
         setIssued(created.word_connection
-          ? {value: created.word_connection, word: true}
-          : {value: created.token, word: false});
-        setWord(false);
+          ? {value: created.word_connection, type: 'word'}
+          : {value: created.token, type: clientType});
+        setClientType('api');
       }
       setAdding(false);
       setUsePassword(false);
@@ -125,7 +128,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
       <div className="button-row">
         <button className="button secondary" disabled={busy || adding} onClick={() => {
           setLabel('Word');
-          setWord(true);
+          setClientType('word');
           setAdding(true);
         }}>Создать подключение для Word</button>
         <a className="button secondary" href="/word/aiagent-word.zip" download>Скачать надстройку с инструкциями</a>
@@ -135,11 +138,23 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
         {' · '}<a href="/static/word-install-macos.txt" target="_blank" rel="noreferrer">macOS</a>
         {' · '}<a href="/word/manifest.xml" download>Манифест XML</a>
       </p>
+      <div className="button-row">
+        <button className="button secondary" disabled={busy || adding} onClick={() => {
+          setLabel('VS Code');
+          setClientType('vscode');
+          setAdding(true);
+        }}>Создать токен для VS Code</button>
+        <a className="button secondary" href={vscodeDownload}>Скачать расширение VS Code (.vsix)</a>
+      </div>
     </section>}
     {issued && <section className="panel">
-      <h2>{issued.word ? 'Подключение для Word' : 'Новый токен'}</h2>
-      <p>{issued.word ? 'Вставьте код в панель Word в течение 10 минут. На личном устройстве отметьте «Запомнить на этом устройстве».' : 'Скопируйте токен сейчас. Он показывается один раз.'}</p>
-      <label>{issued.word ? 'Одноразовый код' : 'Токен'}<input readOnly value={issued.value} onFocus={event => event.target.select()} autoComplete="off"/></label>
+      <h2>{issued.type === 'word' ? 'Подключение для Word' : issued.type === 'vscode' ? 'Токен для VS Code' : 'Новый токен'}</h2>
+      <p>{issued.type === 'word'
+        ? 'Вставьте код в панель Word в течение 10 минут. На личном устройстве отметьте «Запомнить на этом устройстве».'
+        : issued.type === 'vscode'
+          ? 'Вставьте токен в команду «aiagent: Подключиться к серверу» в VS Code. Токен показывается один раз.'
+          : 'Скопируйте токен сейчас. Он показывается один раз.'}</p>
+      <label>{issued.type === 'word' ? 'Одноразовый код' : 'Токен'}<input readOnly value={issued.value} onFocus={event => event.target.select()} autoComplete="off"/></label>
       <button className="button secondary" onClick={async () => {
         try {
           await navigator.clipboard.writeText(issued.value);
@@ -147,7 +162,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
         } catch {
           setError('Выделите значение в поле и скопируйте его.');
         }
-      }}>{copied ? 'Скопировано' : issued.word ? 'Копировать подключение для Word' : 'Копировать токен'}</button>
+      }}>{copied ? 'Скопировано' : issued.type === 'word' ? 'Копировать подключение для Word' : 'Копировать токен'}</button>
     </section>}
     <section className="panel">
       <div className="panel-heading">
@@ -159,7 +174,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
       {rows.map(row => <div key={row.id} className="account-access-row">
         <div><strong>{row.label}</strong><p className="muted">{passkeys
           ? (row.last_used ? 'Последний вход ' + date(row.last_used) : 'Добавлен ' + date(row.created))
-          : (row.word ? 'Надстройка Word' : row.can_run ? 'Просмотр и запуск' : 'Просмотр') + ' · до ' + date(row.expires)}</p></div>
+          : (row.word ? 'Надстройка Word' : row.vscode ? 'Расширение VS Code' : row.can_run ? 'Просмотр и запуск' : 'Просмотр') + ' · до ' + date(row.expires)}</p></div>
         <button className="button secondary" disabled={busy} onClick={() => remove(row)}>{passkeys ? 'Удалить' : 'Отозвать'}</button>
       </div>)}
       {adding && <form className="account-access-form" onSubmit={submit}>
@@ -169,10 +184,12 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
         {!passkeys && <>
           <label>Срок действия, дней<input type="number" min={1} max={365} required disabled={busy} value={days}
             onChange={event => setDays(Number(event.target.value))}/></label>
-          <label className="checkbox-label"><input type="checkbox" checked={canRun||word} disabled={busy || word}
-            onChange={event => setCanRun(event.target.checked)}/>Разрешить запуск агентов и моделей</label>
-          <label className="checkbox-label"><input type="checkbox" disabled={busy} checked={word}
-            onChange={event => setWord(event.target.checked)}/>Надстройка Word с доступом к личным DOCX и подтверждениями в Word</label>
+          {vscode ? <p className="muted">Токен открывает список агентов и позволяет отправлять код на разбор из VS Code.</p> : <>
+            <label className="checkbox-label"><input type="checkbox" checked={canRun||word} disabled={busy || word}
+              onChange={event => setCanRun(event.target.checked)}/>Разрешить запуск агентов и моделей</label>
+            <label className="checkbox-label"><input type="checkbox" disabled={busy} checked={word}
+              onChange={event => setClientType(event.target.checked ? 'word' : 'api')}/>Надстройка Word с доступом к личным DOCX и подтверждениями в Word</label>
+          </>}
         </>}
         {withPassword && <>
           {!passkeys && <label>Логин<input readOnly autoComplete="username" value={username}/></label>}
@@ -189,7 +206,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
             {usePassword ? 'Использовать ключ доступа' : 'Использовать пароль и 2FA'}
           </button>}
           <button type="button" className="button secondary" disabled={busy}
-            onClick={() => {setAdding(false); setPassword(''); setCode(''); setWord(false); setUsePassword(false);}}>Отмена</button>
+            onClick={() => {setAdding(false); setPassword(''); setCode(''); setClientType('api'); setUsePassword(false);}}>Отмена</button>
         </div>
       </form>}
     </section>

@@ -21,6 +21,7 @@ class TokenDetails(StrictModel):
     label: str = Field(min_length=1, max_length=80)
     can_run: bool = False
     word: bool = False
+    vscode: bool = False
     days: int = Field(default=30, ge=1, le=365)
 
 
@@ -110,7 +111,7 @@ def access_routes(auth, allowed_hosts):
         with auth.verified_action(user['id'], browser_session(request),
                                   draft.password.get_secret_value(), draft.code.get_secret_value()) as db:
             return client_tokens.issue_token(auth, db, user['id'], draft.label.strip() or 'Клиент',
-                                             draft.can_run, draft.days, word=draft.word)
+                                             draft.can_run, draft.days, word=draft.word, vscode=draft.vscode)
 
     @router.post('/api/access-tokens/passkey/options')
     def token_options(draft: TokenDetails, request: Request):
@@ -127,7 +128,7 @@ def access_routes(auth, allowed_hosts):
         with passkeys.verified_action(auth, uid, browser_session(request), rp_id, origin, challenge_cookie(request),
                                      proof.credential, TOKEN_ISSUE, auth.digest(draft.model_dump_json())) as db:
             created = client_tokens.issue_token(auth, db, uid, draft.label.strip() or 'Клиент',
-                                                draft.can_run, draft.days, word=draft.word)
+                                                draft.can_run, draft.days, word=draft.word, vscode=draft.vscode)
         response = JSONResponse(created)
         response.delete_cookie(passkeys.COOKIE, path='/api')
         return response

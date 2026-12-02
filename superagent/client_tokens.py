@@ -13,6 +13,9 @@ def create_tables(db):
     )''')
     db.execute('CREATE INDEX IF NOT EXISTS client_tokens_user ON client_tokens(user)')
     db.execute('CREATE TABLE IF NOT EXISTS word_tokens(id TEXT PRIMARY KEY)')
+    db.execute('CREATE TABLE IF NOT EXISTS vscode_tokens(id TEXT PRIMARY KEY)')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS client_tokens_delete_vscode AFTER DELETE ON client_tokens
+        BEGIN DELETE FROM vscode_tokens WHERE id=OLD.id; END''')
     db.execute('''CREATE TABLE IF NOT EXISTS word_devices(
         digest TEXT PRIMARY KEY, token_id TEXT NOT NULL, expires REAL NOT NULL, paired INTEGER NOT NULL
     )''')
@@ -24,14 +27,18 @@ def create_tables(db):
 
 
 def list_tokens(auth, uid):
-    fields = ('id', 'label', 'can_run', 'created', 'expires', 'word')
+    fields = ('id', 'label', 'can_run', 'created', 'expires', 'word', 'vscode')
     with auth.connect() as db:
-        rows = db.execute('''SELECT t.id,t.label,t.can_run,t.created,t.expires,w.id IS NOT NULL
-            FROM client_tokens t LEFT JOIN word_tokens w ON w.id=t.id WHERE t.user=? ORDER BY t.created DESC''', (uid,)).fetchall()
-    return [{**dict(zip(fields, row)), 'can_run': bool(row[2]), 'word': bool(row[5])} for row in rows]
+        rows = db.execute('''SELECT t.id,t.label,t.can_run,t.created,t.expires,w.id IS NOT NULL,v.id IS NOT NULL
+            FROM client_tokens t LEFT JOIN word_tokens w ON w.id=t.id LEFT JOIN vscode_tokens v ON v.id=t.id
+            WHERE t.user=? ORDER BY t.created DESC''', (uid,)).fetchall()
+    return [dict(zip(fields, (id_, label, bool(run), created, expires, bool(word), bool(vscode))))
+            for id_, label, run, created, expires, word, vscode in rows]
 
 
-def issue_token(auth, db, uid, label, can_run, days, *, word=False):
+def issue_token(auth, db, uid, label, can_run, days, *, word=False, vscode=False):
+    if word and vscode:
+        raise ValueError('Выберите один тип подключения')
     token = 'aia_' + secrets.token_urlsafe(32)
     token_id = uuid4().hex
     now = time.time()
@@ -41,7 +48,9 @@ def issue_token(auth, db, uid, label, can_run, days, *, word=False):
     if db.execute('SELECT count(*) FROM client_tokens WHERE user=?', (uid,)).fetchone()[0] >= 20:
         raise ValueError('Можно создать до 20 активных токенов')
     db.execute('INSERT INTO client_tokens VALUES(?,?,?,?,?,?,?)',
-               (token_id, auth.digest(token), uid, label, int(can_run or word), now, expires))
+               (token_id, auth.digest(token), uid, label, int((can_run or word) and not vscode), now, expires))
+    if vscode:
+        db.execute('INSERT INTO vscode_tokens VALUES(?)', (token_id,))
     if word:
         db.execute('INSERT INTO word_tokens VALUES(?)', (token_id,))
         pairing = 'wdp_' + secrets.token_urlsafe(32)
@@ -62,12 +71,13 @@ def token_user(auth, token):
     if not token or not re.fullmatch(r'aia_[A-Za-z0-9_-]{43}', token):
         return None
     with auth.connect() as db:
-        row = db.execute('''SELECT u.id,u.username,u.admin,t.id,t.can_run,w.id IS NOT NULL FROM client_tokens t
+        row = db.execute('''SELECT u.id,u.username,u.admin,t.id,t.can_run,w.id IS NOT NULL,v.id IS NOT NULL FROM client_tokens t
             JOIN users u ON u.id=t.user
             LEFT JOIN word_tokens w ON w.id=t.id
+            LEFT JOIN vscode_tokens v ON v.id=t.id
             WHERE t.digest=? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
             (auth.digest(token), time.time())).fetchone()
-    return dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word'), row)) if row else None
+    return dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word', 'vscode'), row)) if row else None
 
 
 def word_device_user(auth, credential):

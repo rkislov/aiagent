@@ -189,6 +189,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     detail = 'Требуется действующее подключение Word' if path.startswith('/api/v1/word/') else 'Требуется личный токен API'
                     return JSONResponse({'detail': detail}, status_code=401,
                                         headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
+                if bool(user.get('vscode')) != path.startswith('/api/v1/vscode/'):
+                    return JSONResponse({'detail': 'Для этого подключения нужен токен соответствующего типа'},
+                                        status_code=403, headers={'Cache-Control': 'no-store'})
                 request.state.user, request.state.client_token = user, token
                 context_token = current_service.set(auth.service(user))
         elif auth and path.startswith('/api/') and not path.startswith('/api/auth/'):
@@ -679,6 +682,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.gateway.agent_templates import security_auditor
         return security_auditor().model_dump()
 
+    @app.get('/api/agent-templates/software_developer')
+    def developer_template():
+        from superagent.gateway.agent_templates import software_developer
+        return software_developer().model_dump()
+
     @app.get('/api/agent-templates/lawyer_rf')
     def lawyer_template():
         import yaml
@@ -964,6 +972,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.auth import RevocableSessionEvent
         client_token = getattr(request.state, 'client_token', None)
         word_file = getattr(request.state, 'word_file', None)
+        code_agent = getattr(request.state, 'code_agent', None)
+        code_mode = getattr(request.state, 'code_mode', None)
         word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
@@ -1018,7 +1028,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report)
                 with closing(run):
@@ -1085,8 +1095,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     if auth:
         from superagent.web.account_access import access_routes
         from superagent.web.client_api import register_client_api
+        from superagent.web.vscode import register_vscode
         app.include_router(access_routes(auth, owner.config.web_hosts))
         register_word_addin(app, static, auth)
+        register_vscode(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
         build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
     return app
