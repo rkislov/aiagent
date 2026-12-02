@@ -108,8 +108,13 @@ export default function AccountAccess({kind, close}) {
           setWord(true);
           setAdding(true);
         }}>Создать подключение для Word</button>
-        <a className="button secondary" href="/word/manifest.xml" download>Скачать надстройку Word</a>
+        <a className="button secondary" href="/word/aiagent-word.zip" download>Скачать надстройку с инструкциями</a>
       </div>
+      <p className="muted">
+        Установка Word · <a href="/static/word-install-windows.txt" target="_blank" rel="noreferrer">Windows</a>
+        {' · '}<a href="/static/word-install-macos.txt" target="_blank" rel="noreferrer">macOS</a>
+        {' · '}<a href="/word/manifest.xml" download>Манифест XML</a>
+      </p>
     </section>}
     {issued && <section className="panel">
       <h2>{issued.word ? 'Подключение для Word' : 'Новый токен'}</h2>

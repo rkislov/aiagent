@@ -1,6 +1,8 @@
 """Office add-in assets and request schemas."""
 
+from io import BytesIO
 from xml.sax.saxutils import quoteattr
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
@@ -37,8 +39,7 @@ def require_word(request: Request):
 
 
 def register_word_addin(app, static, auth):
-    @app.get('/word/manifest.xml')
-    def word_manifest(request: Request):
+    def manifest_xml(request):
         source = str(request.base_url).rstrip('/')
         if not source.startswith('https://'):
             raise HTTPException(400, 'Для надстройки Word требуется HTTPS')
@@ -46,8 +47,25 @@ def register_word_addin(app, static, auth):
         for key, path in (('PANEL', WORD_PANEL), ('ROOT', '/'),
                           ('ICON', '/static/word-icon32.png'), ('ICON_HD', '/static/word-icon64.png')):
             xml = xml.replace(f'"{{{{{key}}}}}"', quoteattr(source + path))
-        return Response(xml, media_type='application/xml', headers={
+        return xml
+
+    @app.get('/word/manifest.xml')
+    def word_manifest(request: Request):
+        return Response(manifest_xml(request), media_type='application/xml', headers={
             'Content-Disposition': 'attachment; filename="aiagent-word.xml"',
+            'Cache-Control': 'no-store',
+        })
+
+    @app.get('/word/aiagent-word.zip')
+    def word_install_pack(request: Request):
+        manifest = manifest_xml(request)
+        buffer = BytesIO()
+        with ZipFile(buffer, 'w', compression=ZIP_DEFLATED) as archive:
+            archive.writestr('aiagent-word.xml', manifest)
+            archive.write(static / 'word-install-windows.txt', 'Windows.txt')
+            archive.write(static / 'word-install-macos.txt', 'macOS.txt')
+        return Response(buffer.getvalue(), media_type='application/zip', headers={
+            'Content-Disposition': 'attachment; filename="aiagent-word.zip"',
             'Cache-Control': 'no-store',
         })
 
