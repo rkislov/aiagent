@@ -6,6 +6,8 @@ import re
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
+from .document_sources import SOURCE_URL
+
 
 MAX_REPORT_LENGTH = 500_000
 _XML_INVALID = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
@@ -111,7 +113,7 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
             _inline(paragraph, node.children)
 
 
-def report_bytes(markdown):
+def report_bytes(markdown, *, source_origin=None):
     from docx import Document
     from docx.oxml.ns import qn
     from docx.shared import Pt, RGBColor
@@ -119,7 +121,14 @@ def report_bytes(markdown):
     if len(markdown) > MAX_REPORT_LENGTH:
         raise ValueError('Ответ слишком большой для одного отчёта Word')
     parser = MarkdownIt('commonmark', {'html': False}).enable(['table', 'strikethrough'])
-    nodes = SyntaxTreeNode(parser.parse(_XML_INVALID.sub('\ufffd', markdown))).children
+    tokens = parser.parse(_XML_INVALID.sub('\ufffd', markdown))
+    if source_origin:
+        for token in tokens:
+            for child in token.children or ():
+                href = child.attrGet('href') if child.type == 'link_open' else None
+                if href and SOURCE_URL.fullmatch(href):
+                    child.attrSet('href', source_origin + href)
+    nodes = SyntaxTreeNode(tokens).children
 
     document = Document()
     document.core_properties.author = 'aiagent'

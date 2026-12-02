@@ -12,7 +12,7 @@ function CodeBlock({children}){
 export default function Markdown({text}){
  return <div className="markdown-body"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight,{detect:false}]]} components={{
   pre:CodeBlock,
-  a:({href,children})=><a href={href} target={/^https?:/.test(href||'')?'_blank':undefined} rel="noopener noreferrer">{children}</a>,
+  a:({href,children})=><a href={href} target={/^(https?:|\/\?source=)/.test(href||'')?'_blank':undefined} rel="noopener noreferrer">{children}</a>,
   img:({src,alt})=>/^\/api\/images\/[a-f0-9]{32}$/.test(src||'')?<img src={src} alt={alt||'Изображение'}/>:<span className="muted">[Изображение: {alt||'внешний источник'}]</span>,
  }}>{text||''}</ReactMarkdown></div>
 }

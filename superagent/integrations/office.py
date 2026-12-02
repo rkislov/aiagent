@@ -218,12 +218,14 @@ def edit_bytes(extension,data,changes):
 def extract(extension,data):
     stream = io.BytesIO(data) if isinstance(data, (bytes, bytearray, memoryview)) else data
     entries=[];size=0
-    def add(path,value):
+    def add(path,value,*,kind=None):
         nonlocal size
         value=value.isoformat() if hasattr(value,'isoformat') else value
         size+=len(str(value))
         if len(entries)>=20000 or size>500000:raise ValueError('Документ слишком велик для анализа (20000 элементов / 500000 символов)')
-        entries.append({'path':path,'value':value})
+        entry = {'path':path,'value':value}
+        if kind: entry['kind'] = kind
+        entries.append(entry)
     if extension=='docx':
         from docx import Document
         document=Document(stream)
@@ -239,7 +241,7 @@ def extract(extension,data):
         document=load_workbook(stream,read_only=True,data_only=False,keep_links=False)
         try:
             for sheet in document:
-                add('sheet/'+sheet.title,sheet.title)
+                add('sheet/'+sheet.title,sheet.title,kind='sheet')
                 if sheet.max_row>20000 or sheet.max_column>100:raise ValueError('Лист превышает предел анализа: 20000 строк / 100 колонок')
                 for row in sheet.iter_rows():
                     for c in row:

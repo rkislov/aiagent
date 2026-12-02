@@ -16,6 +16,7 @@ import KnowledgeSelector from './KnowledgeSelector';
 import Markdown from './Markdown';
 import SkillActivity,{SkillIcon,skillLabel} from './SkillActivity';
 import Login from './Login';
+import SourceFragment from './SourceFragment';
 import Connections from './Connections';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -335,4 +336,10 @@ function App({accountMenu}) {
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<Login>{accountMenu => <App accountMenu={accountMenu}/>}</Login>);
+const query = new URLSearchParams(location.search);
+const sourceFile = query.get('source') || '';
+const sourceIndex = query.get('fragment') || '';
+const sourceLink = /^[a-f0-9]{32}$/.test(sourceFile) && /^[1-9][0-9]{0,4}$/.test(sourceIndex);
+createRoot(document.getElementById('root')).render(<Login>{accountMenu => sourceLink
+  ? <SourceFragment file={sourceFile} index={sourceIndex}/>
+  : <App accountMenu={accountMenu}/>}</Login>);

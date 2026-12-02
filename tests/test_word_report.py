@@ -1,5 +1,6 @@
 import io
 import json
+import time
 
 from docx import Document
 from docx.oxml.ns import qn
@@ -89,3 +90,73 @@ def test_preexisting_agent_answer_can_be_downloaded(platform):
         assert downloaded.is_success, downloaded.text
         assert Document(io.BytesIO(downloaded.content)).paragraphs[0].text == 'Ранее сохранённый ответ.'
         assert client.get(f'/api/sessions/{agent.name}/other/messages/{message}/word').status_code == 404
+
+
+def test_document_citation_opens_exact_private_fragment_from_chat_and_word(platform, monkeypatch):
+    auth = Auth(platform.root)
+    _, owner_session, _ = enroll(auth, 'citation_owner')
+    _, other_session, _ = enroll(auth, 'citation_other')
+    original = create_bytes('docx', {'blocks': [
+        {'type': 'paragraph', 'text': 'Первый абзац'},
+        {'type': 'paragraph', 'text': 'Срок ответа — 10 рабочих дней.'},
+    ]})
+
+    class Provider:
+        def chat(self, messages, tools):
+            readings = [m for m in messages if m.get('role') == 'tool' and m.get('name') == 'office_read']
+            if readings:
+                entry = json.loads(readings[-1]['content'])['entries'][0]
+                assert entry['value'] == 'Срок ответа — 10 рабочих дней.'
+                return {'role': 'assistant', 'content': f"Цитата «{entry['value']}» {entry['citation']}. [[D999]]"}
+            attached = json.loads(messages[-1]['content'].split('\n')[-1])[0]
+            return {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'read', 'type': 'function', 'function': {'name': 'office_read', 'arguments': json.dumps({
+                    'file_id': attached['file_id'], 'offset': 1, 'limit': 1,
+                })},
+            }]}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: Provider())
+    with TestClient(create_app(platform), base_url='https://localhost') as client:
+        client.cookies.set('session', owner_session, domain='localhost.local')
+        uploaded = client.post('/api/files', content=original, headers={
+            'Content-Type': 'application/octet-stream', 'X-Office-Filename': 'source%5B1%5D.docx',
+        }).json()
+        run = client.post('/api/chat', json={
+            'conversation': True, 'transport': 'poll', 'message': 'Подготовь аналитику',
+            'files': [uploaded['id']], 'word_report': True,
+        }).json()
+        events = []
+        for _ in range(100):
+            update = client.get('/api/chat/runs/' + run['run_id']).json()
+            events.extend(update['events'])
+            for event in update['events']:
+                if event['type'] == 'confirmation':
+                    assert client.post('/api/confirmations/' + event['id'], json={'approved': True}).is_success
+            if update['done']:
+                break
+            time.sleep(.015)
+        done = next(event for event in events if event['type'] == 'done')
+        source = f"/?source={uploaded['id']}&fragment=2"
+        assert rf'[source\[1\].docx, абзац 2]({source})' in done['content']
+        assert 'ссылка на фрагмент не подтверждена' in done['content'] and '[[D999]]' not in done['content']
+
+        path = f"/api/files/{uploaded['id']}/fragments/2"
+        fragment = client.get(path).json()
+        assert fragment['location'] == 'абзац 2'
+        assert fragment['text'] == 'Срок ответа — 10 рабочих дней.'
+        assert fragment['download'] == uploaded['url']
+        url = f"/api/conversations/{done['session_id']}/messages/{done['message_id']}/word"
+        document = Document(io.BytesIO(client.get(url).content))
+        assert document.paragraphs[0].hyperlinks[0].url == 'https://localhost' + source
+        assert document.paragraphs[0].hyperlinks[0].text == 'source[1].docx, абзац 2'
+
+        follow_up = client.post('/api/chat', json={
+            'conversation': True, 'session_id': done['session_id'], 'message': 'Уточни срок из того же абзаца',
+        })
+        repeated = [json.loads(line[6:]) for line in follow_up.text.splitlines() if line.startswith('data: ')][-1]
+        assert repeated['type'] == 'done' and source in repeated['content']
+
+        client.cookies.set('session', other_session, domain='localhost.local')
+        assert client.get(path).status_code == 404
+        client.cookies.clear()
+        assert client.get(path).status_code == 401
