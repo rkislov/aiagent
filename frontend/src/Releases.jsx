@@ -39,6 +39,10 @@ function DraftEditor({api, run, configured, busy, onPreview}) {
   const savedSpace = run.destination?.space_details && {value: run.destination.space,
     name: run.destination.space_details.name, code: run.destination.space_details.key};
   const validSpace = spaces.options.some(item => item.value === space) || savedSpace?.value === space;
+  const parents = useReleaseOptions(api, 'confluence/pages', configured && validSpace, {space});
+  const savedParent = space === run.destination?.space && run.destination?.parent_id && {
+    value: run.destination.parent_id, name: run.destination.parent_title || 'Ранее выбранная страница',
+  };
   return <form className="release-editor" onSubmit={event => {
     event.preventDefault();
     onPreview({revision: run.revision, title, markdown, space, parent_id: parent});
@@ -55,12 +59,9 @@ function DraftEditor({api, run, configured, busy, onPreview}) {
       <div className="release-fields">
         <ReleaseSelect label="Пространство Confluence" placeholder="Выберите пространство" empty="Нет доступных пространств"
           catalog={spaces} value={space} saved={savedSpace} onChange={item => {setSpace(item.value); setParent('');}}/>
-        <details className="release-parent" open={parent ? true : undefined}>
-          <summary>Родительская страница</summary>
-          <label>ID страницы (необязательно)
-            <input value={parent} maxLength={20} pattern="[1-9][0-9]{0,19}" inputMode="numeric" onChange={event => setParent(event.target.value)}/>
-          </label>
-        </details>
+        <ReleaseSelect label="Родительская страница" placeholder={validSpace ? 'Без родительской страницы' : 'Сначала выберите пространство'}
+          empty="Без родительской страницы" catalog={parents} value={parent} saved={savedParent} required={false}
+          onChange={item => setParent(item?.value || '')}/>
       </div>
       <button className="button primary" disabled={!configured || !title.trim() || !markdown.trim() || markdown.length > 100000 || !validSpace}>
         {busy ? 'Проверяю место публикации…' : 'Предпросмотр публикации'}
@@ -84,8 +85,8 @@ export default function Releases({api, onConnections}) {
   const redmineProjects = useReleaseOptions(api, 'redmine', connection.redmine);
   const jiraProject = jiraProjects.options.find(item => item.value === launch.jira_project || item.id === launch.jira_project);
   const redmineProject = redmineProjects.options.find(item => item.value === launch.redmine_project || item.id === launch.redmine_project);
-  const jiraVersions = useReleaseOptions(api, 'jira', !!jiraProject, jiraProject?.value);
-  const redmineVersions = useReleaseOptions(api, 'redmine', !!redmineProject, redmineProject?.value);
+  const jiraVersions = useReleaseOptions(api, 'jira', !!jiraProject, {project: jiraProject?.value});
+  const redmineVersions = useReleaseOptions(api, 'redmine', !!redmineProject, {project: redmineProject?.value});
   const jiraVersion = jiraVersions.options.find(item => launch.jira_version_id ? item.value === launch.jira_version_id : item.name === launch.jira_version);
   const redmineVersion = redmineVersions.options.find(item => item.value === launch.redmine_version);
   const canCollect = jiraProject && jiraVersion && redmineProject && redmineVersion;
@@ -207,7 +208,7 @@ export default function Releases({api, onConnections}) {
             <dl className="release-target"><div><dt>Сервер</dt><dd>{view.review.server}</dd></div>
               <div><dt>Пространство</dt><dd>{view.review.space_details?.name || view.review.space}
                 {view.review.space_details?.key && view.review.space_details.key !== view.review.space_details.name && <> ({view.review.space_details.key})</>}</dd></div>
-              {view.review.parent_id && <div><dt>Родительская страница</dt><dd>{view.review.parent_id}</dd></div>}
+              {view.review.parent_id && <div><dt>Родительская страница</dt><dd>{view.review.parent_title || view.review.parent_id}</dd></div>}
             </dl>
             <div className="release-preview" aria-label="Черновик release notes"><Markdown text={view.markdown}/></div>
           </>}

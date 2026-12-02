@@ -105,6 +105,8 @@ def publish_release(store, run, platform, can_publish):
         plan = hub.prepare_write('confluence_publish_release', review['payload'])
         if plan.preview['server'] != review['server'] or confluence_signature(plan.hub.config) != review['signature']:
             raise ValueError('Подключение Confluence изменилось. Подготовьте новый предпросмотр.')
+        if review.get('parent_title') and (plan.parent or {}).get('title') != review['parent_title']:
+            raise ValueError('Название родительской страницы изменилось. Подготовьте новый предпросмотр.')
         if not can_publish():
             raise PermissionError('Войдите снова и подтвердите публикацию.')
     except Exception as exc:

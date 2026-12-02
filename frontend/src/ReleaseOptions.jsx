@@ -2,8 +2,9 @@ import React, {useEffect, useRef, useState} from 'react';
 
 const emptyPage = {options: [], next_cursor: '', loading: false, error: ''};
 
-export function useReleaseOptions(api, source, enabled, project = '') {
-  const path = enabled ? `/releases/options/${source}${project ? '?project=' + encodeURIComponent(project) : ''}` : '';
+export function useReleaseOptions(api, source, enabled, filters) {
+  const query = filters ? '?' + new URLSearchParams(filters) : '';
+  const path = enabled ? `/releases/options/${source}${query}` : '';
   const [page, setPage] = useState(emptyPage);
   const active = useRef(null);
 
@@ -12,7 +13,7 @@ export function useReleaseOptions(api, source, enabled, project = '') {
     const request = new AbortController();
     active.current = request;
     setPage(previous => ({...(cursor && previous.path === path ? previous : emptyPage), path, loading: true, error: ''}));
-    const next = cursor ? (project ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor) : '';
+    const next = cursor ? (query ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor) : '';
     try {
       const data = await api(path + next, {signal: request.signal});
       if (request.signal.aborted) return;
@@ -36,16 +37,16 @@ export function useReleaseOptions(api, source, enabled, project = '') {
   return {...state, enabled: !!path, more: () => load(state.next_cursor)};
 }
 
-export function ReleaseSelect({label, placeholder, empty = 'Нет доступных вариантов', catalog, value, onChange, saved}) {
+export function ReleaseSelect({label, placeholder, empty = 'Нет доступных вариантов', catalog, value, onChange, saved, required = true}) {
   const options = saved && !catalog.options.some(item => item.value === saved.value)
     ? [saved, ...catalog.options] : catalog.options;
   const selected = options.find(item => item.value === value)?.value || '';
   const firstOption = catalog.loading && !options.length ? 'Загрузка…' : catalog.error && !options.length ? 'Список недоступен'
     : catalog.enabled && !options.length && !catalog.next_cursor ? empty : placeholder;
   return <div className="release-select">
-    <label>{label}<select required value={selected} disabled={!catalog.enabled || !options.length}
+    <label>{label}<select required={required} value={selected} disabled={!catalog.enabled || !options.length}
       onChange={event => onChange(options.find(item => item.value === event.target.value))}>
-      <option value="" disabled>{firstOption}</option>
+      <option value="" disabled={required}>{firstOption}</option>
       {options.map(item => <option key={item.value} value={item.value}>{item.name}{item.code && item.code !== item.name ? ' (' + item.code + ')' : ''}</option>)}
     </select></label>
     {catalog.error && <p className="release-select-error" role="alert">{catalog.error}</p>}

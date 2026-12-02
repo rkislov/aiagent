@@ -8,7 +8,7 @@ from typing import Literal
 
 from superagent.gateway.models import StrictModel
 from superagent.integrations.hub import Hub
-from superagent.integrations.release_catalog import release_options, space_details
+from superagent.integrations.release_catalog import confluence_parent_options, release_options, space_details
 from superagent.releases import ReleaseConflict, ReleaseStore, SOURCES, TASK_LIMIT, collect_release, confluence_signature, publish_release
 
 
@@ -42,7 +42,8 @@ def public_run(run):
     review = run.get('review')
     if not review:
         return run
-    return {**run, 'review': {name: review[name] for name in ('id', 'server', 'space', 'parent_id', 'space_details') if name in review}}
+    fields = ('id', 'server', 'space', 'parent_id', 'parent_title', 'space_details')
+    return {**run, 'review': {name: review[name] for name in fields if name in review}}
 
 
 def register_release_routes(app, get_platform, auth):
@@ -97,6 +98,11 @@ def register_release_routes(app, get_platform, auth):
         hub = Hub(platform.config.model_copy(deep=True))
         return JSONResponse(release_options(hub, source, project, cursor), headers={'Cache-Control': 'private, no-store'})
 
+    @app.get('/api/releases/options/confluence/pages')
+    def list_parent_pages(space: str = Query(min_length=1, max_length=255), cursor: str = Query('', max_length=4000)):
+        hub = Hub(get_platform().config.model_copy(deep=True))
+        return JSONResponse(confluence_parent_options(hub, space, cursor), headers={'Cache-Control': 'private, no-store'})
+
     @app.get('/api/releases/{run_id}')
     def release_run(run_id: str):
         return JSONResponse(public_run(get_run(ReleaseStore(get_platform().root), run_id)),
@@ -117,12 +123,12 @@ def register_release_routes(app, get_platform, auth):
                    'space_id': space if edition == 'cloud' else '', 'space_key': space if edition == 'server' else '',
                    'parent_id': parent_id}
         plan = hub.prepare_write('confluence_publish_release', payload)
-        review = {'id': uuid4().hex, 'server': plan.preview['server'], 'space': space, 'parent_id': parent_id,
-                  'payload': payload, 'signature': confluence_signature(plan.hub.config),
-                  'space_details': space_details(plan.hub, space)}
+        destination = {'space': space, 'parent_id': parent_id, 'parent_title': (plan.parent or {}).get('title', ''),
+                       'space_details': space_details(plan.hub, space)}
+        review = {**destination, 'id': uuid4().hex, 'server': plan.preview['server'], 'payload': payload,
+                  'signature': confluence_signature(plan.hub.config)}
         return public_run(store.change(run, step='review', title=payload['title'], markdown=draft.markdown,
-                                       destination={'space': space, 'parent_id': parent_id, 'space_details': review['space_details']},
-                                       review=review, error=None))
+                                       destination=destination, review=review, error=None))
 
     @app.post('/api/releases/{run_id}/edit')
     def edit_preview(run_id: str, draft: ReviewId):
