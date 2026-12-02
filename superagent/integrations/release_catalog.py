@@ -34,7 +34,7 @@ def _next_offset(page, items, offset, *, total_key='total', has_next=False):
     return str(following) if more else ''
 
 
-def _options(rows, key, *, tag=None):
+def _options(rows, key, *, tag=None, name_key='name'):
     result = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -43,7 +43,7 @@ def _options(rows, key, *, tag=None):
         if type(value) not in (int, str) or not str(value).strip():
             continue
         value = str(value)
-        name = row.get('name')
+        name = row.get(name_key)
         name = (name.strip() if isinstance(name, str) else '') or value
         result[value] = {'value': value, 'name': name, 'code': str(row.get(tag) or '') if tag else '',
                          'id': str(row.get('id') or '')}
@@ -77,14 +77,20 @@ def _redmine(hub, cfg, project, cursor):
     return rows, _next_offset(page, rows, offset, total_key='total_count')
 
 
-def _confluence(hub, cfg, cursor):
+def _space_key(space):
+    if not space or space in ('.', '..') or re.search(r'[/\\%?#\x00-\x1f]', space):
+        raise ValueError('Некорректный ключ пространства Confluence')
+    return quote(space, safe='')
+
+
+def _confluence(hub, cfg, cursor, *, space=None):
     base = hub._confluence_base(cfg)
-    cloud = cfg.edition == 'cloud'
-    if cloud:
+    if cfg.edition == 'cloud':
         params = {'limit': PAGE_SIZE, 'status': 'current'}
         if cursor:
             params['cursor'] = cursor
-        page = hub._work_request(cfg, '/api/v2/spaces', base=base, params=params)
+        path = '/api/v2/spaces' if space is None else '/api/v2/spaces/' + numeric(space) + '/pages'
+        page = hub._work_request(cfg, path, base=base, params=params)
         link = page.get('_links', {}).get('next')
         # A pagination link supplies a cursor only. Requests stay on the configured host and API path.
         next_cursor = parse_qs(urlsplit(link).query).get('cursor', [''])[0] if link else ''
@@ -92,9 +98,20 @@ def _confluence(hub, cfg, cursor):
             raise ValueError('Некорректная ссылка на следующую страницу Confluence')
         return _rows(page, 'results'), next_cursor
     offset = _offset(cursor)
-    page = hub._work_request(cfg, '/rest/api/space', base=base, params={'start': offset, 'limit': PAGE_SIZE})
+    path = '/rest/api/space'
+    params = {'start': offset, 'limit': PAGE_SIZE}
+    if space is not None:
+        path += '/' + _space_key(space) + '/content/page'
+        params['depth'] = 'all'
+    page = hub._work_request(cfg, path, base=base, params=params)
     rows = _rows(page, 'results')
-    return rows, _next_offset(page, rows, offset, total_key='totalCount', has_next=bool(page.get('_links', {}).get('next')))
+    link = page.get('next') or page.get('_links', {}).get('next')
+    next_start = parse_qs(urlsplit(link).query).get('start', [''])[0] if link else ''
+    if next_start:
+        if _offset(next_start) <= offset:
+            raise ValueError('Confluence повторил страницу списка')
+        return rows, next_start
+    return rows, _next_offset(page, rows, offset, total_key='totalCount', has_next=bool(link))
 
 
 def release_options(hub, source, project='', cursor=''):
@@ -116,14 +133,22 @@ def release_options(hub, source, project='', cursor=''):
     return {'options': options, 'next_cursor': next_cursor}
 
 
+def confluence_parent_options(hub, space, cursor):
+    cfg = hub.config.connections.confluence
+    if not cfg.enabled or not cfg.key():
+        raise ValueError('Настройте подключение Confluence')
+    rows, next_cursor = _confluence(hub, cfg, cursor, space=space)
+    options = _options((row for row in rows if isinstance(row, dict) and row.get('status') in (None, 'current')
+                        and re.fullmatch(r'[1-9][0-9]{0,19}', str(row.get('id', '')))), 'id', name_key='title')
+    return {'options': options, 'next_cursor': next_cursor}
+
+
 def space_details(hub, space):
     cfg = hub.config.connections.confluence
     if not cfg.enabled or not cfg.key():
         raise ValueError('Настройте подключение Confluence')
     cloud = cfg.edition == 'cloud'
-    if not cloud and (not space or space in ('.', '..') or re.search(r'[/\\%?#\x00-\x1f]', space)):
-        raise ValueError('Некорректный ключ пространства Confluence')
-    path = '/api/v2/spaces/' + numeric(space) if cloud else '/rest/api/space/' + quote(space, safe='')
+    path = '/api/v2/spaces/' + numeric(space) if cloud else '/rest/api/space/' + _space_key(space)
     row = hub._work_request(cfg, path, base=hub._confluence_base(cfg))
     if str(row.get('id' if cloud else 'key', '')) != space or row.get('status') not in (None, 'current'):
         raise ValueError('Выберите доступное пространство Confluence')

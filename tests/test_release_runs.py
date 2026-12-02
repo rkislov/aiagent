@@ -21,6 +21,7 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
     for service in ('jira', 'redmine', 'confluence'):
         connection(platform, service)
     platform.config.connections.confluence.edition = edition
+    parented = not uncertain
     requests = []
     writes = []
 
@@ -40,6 +41,9 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
             assert request.url.params['fixed_version_id'] == '42'
             return httpx.Response(200, json={'issues': [{'id': 64, 'subject': 'Добавлен отчёт'}], 'total_count': 1})
         if request.method == 'GET':
+            if request.url.path in ('/wiki/api/v2/pages/12', '/rest/api/content/12'):
+                return httpx.Response(200, json={'id': '12', 'title': 'Архив релизов', 'status': 'current',
+                                               'version': {'number': 2}, 'spaceId': '7', 'space': {'key': 'TEAM'}})
             assert request.url.path == ('/wiki/api/v2/spaces/7' if edition == 'cloud' else '/rest/api/space/TEAM')
             return httpx.Response(200, json={'id': '7', 'key': 'TEAM', 'name': 'Публикации команды', 'status': 'current'})
         assert request.method == 'POST'
@@ -62,13 +66,14 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
         assert not writes
 
         draft = {'revision': run['revision'], 'title': 'Approved release', 'space': '7' if edition == 'cloud' else 'TEAM',
-                 'markdown': run['markdown'] + '\n\n## Проверено\n\nПроверен экспорт.'}
+                 'markdown': run['markdown'] + '\n\n## Проверено\n\nПроверен экспорт.', 'parent_id': '12' if parented else ''}
         review = client.post(path + '/preview', json=draft)
         assert review.is_success, review.text
         preview = review.json()['review']
         assert review.json()['step'] == 'review'
         assert 'signature' not in preview and draft['space'] == preview['space']
         assert preview['space_details'] == {'name': 'Публикации команды', 'key': 'TEAM'}
+        assert preview['parent_title'] == ('Архив релизов' if parented else '')
         assert not writes
         assert client.post(path + '/publish', json={'preview_id': preview['id'], 'approved': False}).status_code == 400
         assert client.post(path + '/publish', json={'preview_id': preview['id'], 'approved': 'true'}).status_code == 422
@@ -79,9 +84,13 @@ def test_release_collects_both_sources_and_publishes_only_the_approved_draft(pla
         review = client.post(path + '/preview', json={**draft, 'revision': edited['revision']}).json()
         confirm = {'preview_id': review['review']['id'], 'approved': True}
         assert client.post(path + '/publish', json=confirm).json()['step'] == 'publishing'
-        assert len(writes) == 1 and len(requests) == 5
+        assert len(writes) == 1 and len(requests) == (9 if parented else 5)
         submitted = writes[0]
         assert submitted['title'] == draft['title']
+        if edition == 'cloud':
+            assert submitted.get('parentId', '') == draft['parent_id']
+        else:
+            assert submitted['ancestors'] == [{'id': '12'}]
         storage = submitted['body'] if edition == 'cloud' else submitted['body']['storage']
         assert all(text in storage['value'] for text in ('Проверен экспорт.', 'browse/APP-5', '/issues/64'))
         final = client.get(path).json()
@@ -108,6 +117,7 @@ def test_release_runs_and_previews_are_isolated_by_user(platform):
     with TestClient(create_app(platform), base_url='https://localhost') as client:
         assert client.get(path).status_code == 401
         assert client.get('/api/releases/options/jira').status_code == 401
+        assert client.get('/api/releases/options/confluence/pages', params={'space': '7'}).status_code == 401
         client.cookies.set('session', outsider_session, domain='localhost.local')
         assert client.get('/api/releases').json()['runs'] == []
         assert client.get(path).status_code == 404

@@ -78,3 +78,42 @@ def test_release_catalogs_use_project_versions_and_configured_connection(platfor
         assert next_page['options'][0]['name'] == 'Эксплуатация'
         assert next_page['next_cursor'] == ''
         assert client.get(root + 'jira', params={'project': '../other'}).status_code == 400
+
+
+@pytest.mark.parametrize('edition,space', [('cloud', '7'), ('server', 'TEAM')])
+def test_parent_page_options_are_paginated_inside_the_chosen_space(platform, monkeypatch, edition, space):
+    cfg = connection(platform, 'confluence', edition=edition)
+    cfg.url = 'https://service.example/confluence' if edition == 'server' else 'https://service.example/wiki'
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.method == 'GET' and request.url.host == 'service.example'
+        if edition == 'cloud':
+            assert request.url.path == '/wiki/api/v2/spaces/7/pages'
+            assert request.url.params['status'] == 'current'
+            if request.url.params.get('cursor') == 'after':
+                return httpx.Response(200, json={'results': [{'id': 14, 'title': 'Новые релизы'}]})
+            paging = {'_links': {'next': 'https://other.example/wiki/api/v2/spaces/9/pages?cursor=after'}}
+        else:
+            assert request.url.path == '/confluence/rest/api/space/TEAM/content/page'
+            assert request.url.params['depth'] == 'all'
+            if request.url.params['start'] == '50':
+                return httpx.Response(200, json={'results': [{'id': 14, 'title': 'Новые релизы'}]})
+            assert request.url.params['start'] == '0'
+            paging = {'next': '/rest/api/space/TEAM/content/page?start=50'}
+        return httpx.Response(200, json={**paging, 'results': [{'id': 12, 'title': 'Релизы', 'status': 'current'},
+                                                            {'id': 13, 'title': 'Архив', 'status': 'archived'}]})
+
+    mock_http(monkeypatch, handler)
+    route = '/api/releases/options/confluence/pages'
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        result = client.get(route, params={'space': space})
+        assert result.headers['Cache-Control'] == 'private, no-store'
+        first = result.json()
+        assert [(option['value'], option['name']) for option in first['options']] == [('12', 'Релизы')]
+        second = client.get(route, params={'space': space, 'cursor': first['next_cursor']}).json()
+        assert [(option['value'], option['name']) for option in second['options']] == [('14', 'Новые релизы')]
+        assert second['next_cursor'] == ''
+        assert client.get(route, params={'space': '..'}).status_code == 400
+        assert len(requests) == 2
