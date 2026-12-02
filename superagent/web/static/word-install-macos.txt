@@ -1,0 +1,12 @@
+aiagent для Word на macOS
+
+1. Распакуйте архив. В Finder нажмите ⌘⇧G и откройте
+   ~/Library/Containers/com.microsoft.Word/Data/Documents/
+2. Создайте папку wef, если её ещё нет, и скопируйте в неё aiagent-word.xml.
+3. Сохраните документы, полностью закройте Word (⌘Q) и запустите снова.
+   Откройте документ и выберите «Главная» → «Надстройки» → aiagent.
+4. В профиле aiagent откройте «Токены API и MCP» → «Создать подключение для
+   Word». Скопируйте одноразовый код и вставьте его в боковую панель Word.
+
+Инструкция Microsoft
+https://learn.microsoft.com/office/dev/add-ins/testing/sideload-an-office-add-in-on-mac

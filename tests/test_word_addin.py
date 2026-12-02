@@ -3,6 +3,7 @@ import json
 import shutil
 import time
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 from docx import Document
@@ -31,6 +32,20 @@ def test_word_manifest_uses_trusted_https_origin_and_narrows_frame_exception(pla
         assert 'officeapis.public.onecdn.static.microsoft' in panel.headers['content-security-policy']
         assert 'x-frame-options' not in panel.headers
         assert client.get('/').headers['x-frame-options'] == 'DENY'
+
+
+def test_word_install_pack_contains_manifest_and_both_guides(platform):
+    with TestClient(create_app(platform), base_url=ORIGIN) as client:
+        response = client.get('/word/aiagent-word.zip')
+        assert response.is_success
+        assert response.headers['content-type'] == 'application/zip'
+        assert 'filename="aiagent-word.zip"' in response.headers['content-disposition']
+        with ZipFile(io.BytesIO(response.content)) as archive:
+            assert set(archive.namelist()) == {'aiagent-word.xml', 'Windows.txt', 'macOS.txt'}
+            assert archive.read('aiagent-word.xml') == client.get('/word/manifest.xml').content
+            for name in ('Windows', 'macOS'):
+                guide = client.get(f'/static/word-install-{name.lower()}.txt')
+                assert guide.is_success and archive.read(name + '.txt') == guide.content
 
 
 def review_provider(messages, tools):
