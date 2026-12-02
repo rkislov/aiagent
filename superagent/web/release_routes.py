@@ -93,10 +93,10 @@ def register_release_routes(app, get_platform, auth):
 
     @app.get('/api/releases/options/{source}')
     def list_options(source: Literal['jira', 'redmine', 'confluence'], project: str = Query('', max_length=100),
-                     cursor: str = Query('', max_length=4000)):
+                     cursor: str = Query('', max_length=4000), q: str = Query('', max_length=120)):
         platform = get_platform()
         hub = Hub(platform.config.model_copy(deep=True))
-        return JSONResponse(release_options(hub, source, project, cursor), headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(release_options(hub, source, project, cursor, query=q), headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/api/releases/options/confluence/pages')
     def list_parent_pages(space: str = Query(min_length=1, max_length=255), cursor: str = Query('', max_length=4000),

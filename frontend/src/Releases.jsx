@@ -1,14 +1,21 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Check, Circle, ExternalLink, Loader2, Rocket, TriangleAlert} from 'lucide-react';
 import Markdown from './Markdown';
-import {ReleaseSelect, useReleaseOptions} from './ReleaseOptions';
+import {ReleaseCatalogSelect} from './ReleaseOptions';
 
-const emptyLaunch = {name: '', jira_project: '', jira_version: '', jira_version_id: null, redmine_project: '', redmine_version: ''};
+const emptyLaunch = {name: '', jiraProject: null, jiraVersion: null, redmineProject: null, redmineVersion: null};
 const stages = [['jira', 'Jira'], ['redmine', 'Redmine'], ['draft', 'Черновик'], ['review', 'Подтверждение'], ['publishing', 'Confluence']];
 const activeSteps = ['jira', 'redmine', 'publishing'];
 const stageLabels = {jira: 'Собираю задачи Jira', redmine: 'Собираю задачи Redmine', draft: 'Черновик готов',
   review: 'Ожидает подтверждения', publishing: 'Публикация в Confluence', published: 'Опубликовано',
   failed: 'Сбор остановлен', verify_publication: 'Проверьте публикацию'};
+
+function savedLaunch(launch) {
+  return {name: launch.name, jiraProject: {value: launch.jira_project, name: launch.jira_project},
+    jiraVersion: {value: launch.jira_version_id || launch.jira_version, id: launch.jira_version_id, name: launch.jira_version},
+    redmineProject: {value: launch.redmine_project, name: launch.redmine_project},
+    redmineVersion: {value: launch.redmine_version, name: launch.redmine_version_name || launch.redmine_version}};
+}
 
 function ProgressSteps({run}) {
   const failed = run.step === 'failed' || run.step === 'verify_publication';
@@ -32,22 +39,17 @@ function ProgressSteps({run}) {
 function DraftEditor({api, run, configured, busy, onPreview}) {
   const [title, setTitle] = useState(run.title);
   const [markdown, setMarkdown] = useState(run.markdown);
-  const [space, setSpace] = useState(run.destination?.space || '');
+  const [space, setSpace] = useState(() => run.destination?.space ? {
+    value: run.destination.space, name: run.destination.space_details?.name || 'Ранее выбранное пространство',
+    code: run.destination.space_details?.key,
+  } : null);
   const [parent, setParent] = useState(() => run.destination?.parent_id ? {
     value: run.destination.parent_id, name: run.destination.parent_title || 'Ранее выбранная страница',
   } : null);
-  const [parentSearch, setParentSearch] = useState('');
   const [editing, setEditing] = useState(false);
-  const spaces = useReleaseOptions(api, 'confluence', configured);
-  const savedSpace = run.destination?.space_details && {value: run.destination.space,
-    name: run.destination.space_details.name, code: run.destination.space_details.key};
-  const validSpace = spaces.options.some(item => item.value === space) || savedSpace?.value === space;
-  const search = parentSearch.trim();
-  const parents = useReleaseOptions(api, 'confluence/pages', configured && validSpace, {space, q: search}, search ? 300 : 0);
-  const noMatches = search && parents.enabled && !parents.loading && !parents.error && !parents.options.length && !parents.next_cursor;
   return <form className="release-editor" onSubmit={event => {
     event.preventDefault();
-    onPreview({revision: run.revision, title, markdown, space, parent_id: parent?.value || ''});
+    if (space) onPreview({revision: run.revision, title, markdown, space: space.value, parent_id: parent?.value || ''});
   }}>
     <h3>Черновик release notes</h3>
     <fieldset disabled={busy}>
@@ -59,20 +61,15 @@ function DraftEditor({api, run, configured, busy, onPreview}) {
       {editing ? <label>Текст release notes · Markdown<textarea rows={13} required maxLength={100000} value={markdown} onChange={event => setMarkdown(event.target.value)}/></label> :
         <div className="release-preview" aria-label="Черновик release notes"><Markdown text={markdown}/></div>}
       <div className="release-fields">
-        <ReleaseSelect label="Пространство Confluence" placeholder="Выберите пространство" empty="Нет доступных пространств"
-          catalog={spaces} value={space} saved={savedSpace} onChange={item => {setSpace(item.value); setParent(null); setParentSearch('');}}/>
-        <div>
-          {validSpace && <label>Поиск родительской страницы
-            <input type="search" value={parentSearch} maxLength={120} placeholder="Часть названия"
-              onChange={event => setParentSearch(event.target.value)} onKeyDown={event => {if (event.key === 'Enter') event.preventDefault();}}/>
-          </label>}
-          <ReleaseSelect label="Родительская страница" placeholder={validSpace ? 'Без родительской страницы' : 'Сначала выберите пространство'}
-            empty="Без родительской страницы" catalog={parents} value={parent?.value} saved={parent} required={false}
-            onChange={item => setParent(item || null)}/>
-          {noMatches && <p className="muted" role="status">Страницы с таким названием не найдены.</p>}
-        </div>
+        <ReleaseCatalogSelect api={api} source="confluence" enabled={configured} searchLabel="Поиск пространства Confluence"
+          label="Пространство Confluence" placeholder="Выберите пространство" empty="Нет доступных пространств"
+          selected={space} onChange={item => {setSpace(item); setParent(null);}}/>
+        <ReleaseCatalogSelect key={space?.value || ''} api={api} source="confluence/pages" enabled={configured && !!space}
+          filters={{space: space?.value}} searchLabel="Поиск родительской страницы" label="Родительская страница"
+          placeholder={space ? 'Без родительской страницы' : 'Сначала выберите пространство'} empty="Без родительской страницы"
+          selected={parent} required={false} onChange={item => setParent(item || null)}/>
       </div>
-      <button className="button primary" disabled={!configured || !title.trim() || !markdown.trim() || markdown.length > 100000 || !validSpace}>
+      <button className="button primary" disabled={!configured || !title.trim() || !markdown.trim() || markdown.length > 100000 || !space}>
         {busy ? 'Проверяю место публикации…' : 'Предпросмотр публикации'}
       </button>
     </fieldset>
@@ -90,14 +87,7 @@ export default function Releases({api, onConnections}) {
   const view = run?.id === selected ? run : null;
   const tracking = activeSteps.includes(view?.step);
   const connection = overview?.connections || {};
-  const jiraProjects = useReleaseOptions(api, 'jira', connection.jira);
-  const redmineProjects = useReleaseOptions(api, 'redmine', connection.redmine);
-  const jiraProject = jiraProjects.options.find(item => item.value === launch.jira_project || item.id === launch.jira_project);
-  const redmineProject = redmineProjects.options.find(item => item.value === launch.redmine_project || item.id === launch.redmine_project);
-  const jiraVersions = useReleaseOptions(api, 'jira', !!jiraProject, {project: jiraProject?.value});
-  const redmineVersions = useReleaseOptions(api, 'redmine', !!redmineProject, {project: redmineProject?.value});
-  const jiraVersion = jiraVersions.options.find(item => launch.jira_version_id ? item.value === launch.jira_version_id : item.name === launch.jira_version);
-  const redmineVersion = redmineVersions.options.find(item => item.value === launch.redmine_version);
+  const {jiraProject, jiraVersion, redmineProject, redmineVersion} = launch;
   const canCollect = jiraProject && jiraVersion && redmineProject && redmineVersion;
 
   useEffect(() => {
@@ -163,7 +153,7 @@ export default function Releases({api, onConnections}) {
     event.preventDefault();
     if (!canCollect) return;
     submit('/releases', {name: launch.name.trim(), jira_project: jiraProject.value, jira_version: jiraVersion.name,
-      jira_version_id: jiraVersion.value, redmine_project: redmineProject.value, redmine_version: redmineVersion.value,
+      jira_version_id: jiraVersion.id || null, redmine_project: redmineProject.value, redmine_version: redmineVersion.value,
       redmine_version_name: redmineVersion.name});
   }
 
@@ -183,17 +173,20 @@ export default function Releases({api, onConnections}) {
           <fieldset disabled={busy || !ready}>
             <label>Название релиза<input required maxLength={200} placeholder="1.8.0" value={launch.name}
               onChange={event => setLaunch(current => ({...current, name: event.target.value}))}/></label>
-            <ReleaseSelect label="Проект Jira" placeholder="Выберите проект" empty="Нет доступных проектов Jira"
-              catalog={jiraProjects} value={jiraProject?.value} onChange={item => setLaunch(current => ({...current,
-                jira_project: item.value, jira_version: '', jira_version_id: null}))}/>
-            <ReleaseSelect label="Версия Jira" placeholder={jiraProject ? 'Выберите версию' : 'Сначала выберите проект'} empty="В проекте нет версий"
-              catalog={jiraVersions} value={jiraVersion?.value} onChange={item => setLaunch(current => ({...current,
-                jira_version: item.name, jira_version_id: item.value}))}/>
-            <ReleaseSelect label="Проект Redmine" placeholder="Выберите проект" empty="Нет доступных проектов Redmine"
-              catalog={redmineProjects} value={redmineProject?.value} onChange={item => setLaunch(current => ({...current,
-                redmine_project: item.value, redmine_version: ''}))}/>
-            <ReleaseSelect label="Версия Redmine" placeholder={redmineProject ? 'Выберите версию' : 'Сначала выберите проект'} empty="В проекте нет версий"
-              catalog={redmineVersions} value={redmineVersion?.value} onChange={item => setLaunch(current => ({...current, redmine_version: item.value}))}/>
+            <ReleaseCatalogSelect api={api} source="jira" enabled={connection.jira} searchLabel="Поиск проекта Jira"
+              label="Проект Jira" placeholder="Выберите проект" empty="Нет доступных проектов Jira"
+              selected={jiraProject} onChange={item => setLaunch(current => ({...current, jiraProject: item, jiraVersion: null}))}/>
+            <ReleaseCatalogSelect key={'jira:' + (jiraProject?.value || '')} api={api} source="jira" enabled={connection.jira && !!jiraProject}
+              filters={{project: jiraProject?.value}} searchLabel="Поиск версии Jira" label="Версия Jira"
+              placeholder={jiraProject ? 'Выберите версию' : 'Сначала выберите проект'} empty="В проекте нет версий"
+              selected={jiraVersion} onChange={item => setLaunch(current => ({...current, jiraVersion: item}))}/>
+            <ReleaseCatalogSelect api={api} source="redmine" enabled={connection.redmine} searchLabel="Поиск проекта Redmine"
+              label="Проект Redmine" placeholder="Выберите проект" empty="Нет доступных проектов Redmine"
+              selected={redmineProject} onChange={item => setLaunch(current => ({...current, redmineProject: item, redmineVersion: null}))}/>
+            <ReleaseCatalogSelect key={'redmine:' + (redmineProject?.value || '')} api={api} source="redmine" enabled={connection.redmine && !!redmineProject}
+              filters={{project: redmineProject?.value}} searchLabel="Поиск версии Redmine" label="Версия Redmine"
+              placeholder={redmineProject ? 'Выберите версию' : 'Сначала выберите проект'} empty="В проекте нет версий"
+              selected={redmineVersion} onChange={item => setLaunch(current => ({...current, redmineVersion: item}))}/>
             <button className="button primary" disabled={tracking || !canCollect}><Rocket size={16}/>Собрать задачи</button>
           </fieldset>
         </form>
@@ -210,7 +203,7 @@ export default function Releases({api, onConnections}) {
           <div className="release-title"><h2>{view.title}</h2><p role="status">{stageLabels[view.step]}</p></div>
           <ProgressSteps run={view}/>
           {view.error && <p className="release-error" role="alert">{view.error}</p>}
-          {view.step === 'failed' && <button className="button secondary" disabled={busy} onClick={() => setLaunch(view.launch)}>Перенести параметры в новый запуск</button>}
+          {view.step === 'failed' && <button className="button secondary" disabled={busy} onClick={() => setLaunch(savedLaunch(view.launch))}>Перенести параметры в новый запуск</button>}
           {view.step === 'draft' && <DraftEditor key={view.id + ':' + view.revision} api={api} run={view} configured={connection.confluence}
             busy={busy} onPreview={draft => submit(path + '/preview', draft)}/>}
           {['review', 'publishing', 'published', 'verify_publication'].includes(view.step) && <>

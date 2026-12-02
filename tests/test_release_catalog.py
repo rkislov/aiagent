@@ -154,3 +154,59 @@ def test_parent_page_search_queries_titles_across_the_chosen_space(platform, mon
         assert second['next_cursor'] == ''
         assert client.get(url, params={'space': space, 'q': '*?'}).json() == {'options': [], 'next_cursor': ''}
         assert len(searches) == 2
+
+
+@pytest.mark.parametrize('edition', ['cloud', 'server'])
+def test_search_release_projects_versions_and_spaces(platform, monkeypatch, edition):
+    for service in ('jira', 'redmine', 'confluence'):
+        cfg = connection(platform, service)
+        cfg.url = 'https://' + service + '.example'
+    platform.config.connections.jira.edition = edition
+    platform.config.connections.confluence.edition = edition
+
+    def handler(request):
+        assert request.method == 'GET'
+        host, path, params = request.url.host, request.url.path, request.url.params
+        if host == 'jira.example':
+            if edition == 'cloud':
+                if path == '/rest/api/3/project/search':
+                    assert params['query'] == 'архив'
+                    rows = [{'id': '11', 'key': 'APP', 'name': 'Архив проектов'}]
+                else:
+                    assert path == '/rest/api/3/project/APP/version' and params['query'] == 'зим'
+                    rows = [{'id': '10001', 'name': 'Зимняя версия'}]
+                return httpx.Response(200, json={'values': rows, 'isLast': True})
+            assert 'query' not in params
+            if path == '/rest/api/2/project':
+                rows = [{'id': '11', 'key': 'APP', 'name': 'Архив проектов'}, {'id': '12', 'key': 'WEB', 'name': 'Сайт'}]
+            else:
+                assert path == '/rest/api/2/project/APP/versions'
+                rows = [{'id': '10001', 'name': 'Зимняя версия'}, {'id': '10002', 'name': 'Весенняя версия'}]
+            return httpx.Response(200, json=rows)
+        if host == 'redmine.example':
+            if path == '/projects/product/versions.json':
+                return httpx.Response(200, json={'versions': [{'id': 42, 'name': 'Зимняя версия'}, {'id': 43, 'name': 'Весенняя'}]})
+            assert path == '/projects.json'
+            project = {'id': 1, 'identifier': 'site', 'name': 'Сайт'} if params['offset'] == '0' else {'id': 2, 'identifier': 'product', 'name': 'Архив продукта'}
+            return httpx.Response(200, json={'projects': [project], 'total_count': 2})
+        assert host == 'confluence.example'
+        assert path == ('/wiki/api/v2/spaces' if edition == 'cloud' else '/rest/api/space')
+        return httpx.Response(200, json={'results': [{'id': '7', 'key': 'TEAM', 'name': 'Архив релизов'},
+                                                    {'id': '8', 'key': 'WIKI', 'name': 'База знаний'}]})
+
+    mock_http(monkeypatch, handler)
+    base = '/api/releases/options/'
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        for source, params, value in [
+            ('jira', {'q': 'архив'}, 'APP'), ('jira', {'q': 'зим', 'project': 'APP'}, '10001'),
+            ('redmine', {'q': 'ЗИмняя', 'project': 'product'}, '42'),
+            ('confluence', {'q': 'архив'}, '7' if edition == 'cloud' else 'TEAM'),
+        ]:
+            result = client.get(base + source, params=params).json()
+            assert [item['value'] for item in result['options']] == [value]
+        params = {'q': 'Архив'}
+        first = client.get(base + 'redmine', params=params).json()
+        assert first == {'options': [], 'next_cursor': '1'}
+        second = client.get(base + 'redmine', params={**params, 'cursor': first['next_cursor']}).json()
+        assert [item['value'] for item in second['options']] == ['product']
+        assert second['next_cursor'] == ''
