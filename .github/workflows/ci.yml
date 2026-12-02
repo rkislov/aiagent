@@ -30,3 +30,4 @@ jobs:
         working-directory: frontend
       - run: node --test src/*.test.js
         working-directory: frontend
+      - run: node --test extensions/vscode/test/*.test.js

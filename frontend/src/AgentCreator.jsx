@@ -2,6 +2,7 @@ import React,{useRef} from 'react';
 import {Plus} from 'lucide-react';
 
 const templates=[
+ ['software_developer','Разработчик','Ревью кода, исправления и тесты'],
  ['lawyer_rf','Юрист РФ','Российское право и работа с договорами'],
  ['work_manager','Диспетчер задач','Задачи, сроки и подготовка релиза'],
  ['accountant_1c','Бухгалтер 1С','Чтение и проверка данных через OData'],
