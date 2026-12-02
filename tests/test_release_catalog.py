@@ -117,3 +117,40 @@ def test_parent_page_options_are_paginated_inside_the_chosen_space(platform, mon
         assert second['next_cursor'] == ''
         assert client.get(route, params={'space': '..'}).status_code == 400
         assert len(requests) == 2
+
+
+@pytest.mark.parametrize('edition,space', [('cloud', '7'), ('server', 'TEAM')])
+def test_parent_page_search_queries_titles_across_the_chosen_space(platform, monkeypatch, edition, space):
+    cfg = connection(platform, 'confluence', edition=edition)
+    cfg.url = 'https://service.example/confluence' if edition == 'server' else 'https://service.example/wiki'
+    searches = []
+
+    def handler(request):
+        assert request.method == 'GET' and request.url.host == 'service.example'
+        if request.url.path == '/wiki/api/v2/spaces/7':
+            assert edition == 'cloud'
+            return httpx.Response(200, json={'id': '7', 'key': 'TEAM', 'status': 'current'})
+        assert request.url.path == ('/wiki' if edition == 'cloud' else '/confluence') + '/rest/api/search'
+        searches.append(request)
+        params = request.url.params
+        assert params['cql'] == 'type = page AND space = "TEAM" AND title ~ "архив*" AND title ~ "рел*"'
+        if (edition == 'cloud' and params.get('cursor') == 'after') or (edition == 'server' and params['start'] == '50'):
+            return httpx.Response(200, json={'results': [{'content': {'id': '21', 'title': 'Архив релизов за ноябрь'}}]})
+        next_query = 'cursor=after' if edition == 'cloud' else 'start=50'
+        return httpx.Response(200, json={
+            'results': [{'content': {'id': '20', 'title': 'Архив релизов', 'type': 'page'}},
+                        {'content': {'id': '22', 'title': 'Старый архив релизов', 'status': 'archived'}}],
+            '_links': {'next': 'https://other.example/search?' + next_query},
+        })
+
+    mock_http(monkeypatch, handler)
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        url = '/api/releases/options/confluence/pages'
+        params = {'space': space, 'q': 'Архив рел'}
+        first = client.get(url, params=params).json()
+        assert [(option['value'], option['name']) for option in first['options']] == [('20', 'Архив релизов')]
+        second = client.get(url, params={**params, 'cursor': first['next_cursor']}).json()
+        assert [option['value'] for option in second['options']] == ['21']
+        assert second['next_cursor'] == ''
+        assert client.get(url, params={'space': space, 'q': '*?'}).json() == {'options': [], 'next_cursor': ''}
+        assert len(searches) == 2

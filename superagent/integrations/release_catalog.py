@@ -1,5 +1,6 @@
 """Read-only selectors for projects, versions, and spaces used by a release."""
 
+import json
 import re
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -83,6 +84,25 @@ def _space_key(space):
     return quote(space, safe='')
 
 
+def _confluence_cursor(page, cursor):
+    # Read only the cursor. Requests stay on the configured host and API path.
+    link = page.get('_links', {}).get('next')
+    next_cursor = parse_qs(urlsplit(link).query).get('cursor', [''])[0] if link else ''
+    if link and (not next_cursor or next_cursor == cursor or len(next_cursor) > 4000):
+        raise ValueError('Некорректная ссылка на следующую страницу Confluence')
+    return next_cursor
+
+
+def _confluence_offset(page, rows, offset):
+    link = page.get('next') or page.get('_links', {}).get('next')
+    next_start = parse_qs(urlsplit(link).query).get('start', [''])[0] if link else ''
+    if next_start:
+        if _offset(next_start) <= offset:
+            raise ValueError('Confluence повторил страницу списка')
+        return next_start
+    return _next_offset(page, rows, offset, total_key='totalCount', has_next=bool(link))
+
+
 def _confluence(hub, cfg, cursor, *, space=None):
     base = hub._confluence_base(cfg)
     if cfg.edition == 'cloud':
@@ -91,12 +111,7 @@ def _confluence(hub, cfg, cursor, *, space=None):
             params['cursor'] = cursor
         path = '/api/v2/spaces' if space is None else '/api/v2/spaces/' + numeric(space) + '/pages'
         page = hub._work_request(cfg, path, base=base, params=params)
-        link = page.get('_links', {}).get('next')
-        # A pagination link supplies a cursor only. Requests stay on the configured host and API path.
-        next_cursor = parse_qs(urlsplit(link).query).get('cursor', [''])[0] if link else ''
-        if link and (not next_cursor or next_cursor == cursor or len(next_cursor) > 4000):
-            raise ValueError('Некорректная ссылка на следующую страницу Confluence')
-        return _rows(page, 'results'), next_cursor
+        return _rows(page, 'results'), _confluence_cursor(page, cursor)
     offset = _offset(cursor)
     path = '/rest/api/space'
     params = {'start': offset, 'limit': PAGE_SIZE}
@@ -105,13 +120,7 @@ def _confluence(hub, cfg, cursor, *, space=None):
         params['depth'] = 'all'
     page = hub._work_request(cfg, path, base=base, params=params)
     rows = _rows(page, 'results')
-    link = page.get('next') or page.get('_links', {}).get('next')
-    next_start = parse_qs(urlsplit(link).query).get('start', [''])[0] if link else ''
-    if next_start:
-        if _offset(next_start) <= offset:
-            raise ValueError('Confluence повторил страницу списка')
-        return rows, next_start
-    return rows, _next_offset(page, rows, offset, total_key='totalCount', has_next=bool(link))
+    return rows, _confluence_offset(page, rows, offset)
 
 
 def release_options(hub, source, project='', cursor=''):
@@ -133,12 +142,45 @@ def release_options(hub, source, project='', cursor=''):
     return {'options': options, 'next_cursor': next_cursor}
 
 
-def confluence_parent_options(hub, space, cursor):
+def _search_confluence_titles(hub, cfg, space, cursor, title):
+    terms = re.findall(r'[^\W_]+', title.lower())
+    if not terms:
+        return [], ''
+    cloud = cfg.edition == 'cloud'
+    if cloud:
+        key = space_details(hub, space)['key']
+        if not key:
+            raise ValueError('Confluence не вернул ключ пространства для поиска')
+    else:
+        _space_key(space)
+        key = space
+    cql = f'type = page AND space = {json.dumps(key, ensure_ascii=False)}'
+    cql += ''.join(f' AND title ~ {json.dumps(term + "*", ensure_ascii=False)}' for term in dict.fromkeys(terms))
+    params = {'cql': cql, 'limit': PAGE_SIZE}
+    offset = 0
+    if cloud:
+        if cursor:
+            params['cursor'] = cursor
+    else:
+        offset = _offset(cursor)
+        params['start'] = offset
+    page = hub._work_request(cfg, '/rest/api/search', base=hub._confluence_base(cfg), params=params)
+    hits = _rows(page, 'results')
+    rows = [hit.get('content') for hit in hits if isinstance(hit, dict)]
+    next_cursor = _confluence_cursor(page, cursor) if cloud else _confluence_offset(page, hits, offset)
+    return rows, next_cursor
+
+
+def confluence_parent_options(hub, space, cursor, *, title=''):
     cfg = hub.config.connections.confluence
     if not cfg.enabled or not cfg.key():
         raise ValueError('Настройте подключение Confluence')
-    rows, next_cursor = _confluence(hub, cfg, cursor, space=space)
+    if title.strip():
+        rows, next_cursor = _search_confluence_titles(hub, cfg, space, cursor, title)
+    else:
+        rows, next_cursor = _confluence(hub, cfg, cursor, space=space)
     options = _options((row for row in rows if isinstance(row, dict) and row.get('status') in (None, 'current')
+                        and row.get('type') in (None, 'page')
                         and re.fullmatch(r'[1-9][0-9]{0,19}', str(row.get('id', '')))), 'id', name_key='title')
     return {'options': options, 'next_cursor': next_cursor}
 

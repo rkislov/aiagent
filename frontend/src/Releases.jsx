@@ -33,19 +33,21 @@ function DraftEditor({api, run, configured, busy, onPreview}) {
   const [title, setTitle] = useState(run.title);
   const [markdown, setMarkdown] = useState(run.markdown);
   const [space, setSpace] = useState(run.destination?.space || '');
-  const [parent, setParent] = useState(run.destination?.parent_id || '');
+  const [parent, setParent] = useState(() => run.destination?.parent_id ? {
+    value: run.destination.parent_id, name: run.destination.parent_title || 'Ранее выбранная страница',
+  } : null);
+  const [parentSearch, setParentSearch] = useState('');
   const [editing, setEditing] = useState(false);
   const spaces = useReleaseOptions(api, 'confluence', configured);
   const savedSpace = run.destination?.space_details && {value: run.destination.space,
     name: run.destination.space_details.name, code: run.destination.space_details.key};
   const validSpace = spaces.options.some(item => item.value === space) || savedSpace?.value === space;
-  const parents = useReleaseOptions(api, 'confluence/pages', configured && validSpace, {space});
-  const savedParent = space === run.destination?.space && run.destination?.parent_id && {
-    value: run.destination.parent_id, name: run.destination.parent_title || 'Ранее выбранная страница',
-  };
+  const search = parentSearch.trim();
+  const parents = useReleaseOptions(api, 'confluence/pages', configured && validSpace, {space, q: search}, search ? 300 : 0);
+  const noMatches = search && parents.enabled && !parents.loading && !parents.error && !parents.options.length && !parents.next_cursor;
   return <form className="release-editor" onSubmit={event => {
     event.preventDefault();
-    onPreview({revision: run.revision, title, markdown, space, parent_id: parent});
+    onPreview({revision: run.revision, title, markdown, space, parent_id: parent?.value || ''});
   }}>
     <h3>Черновик release notes</h3>
     <fieldset disabled={busy}>
@@ -58,10 +60,17 @@ function DraftEditor({api, run, configured, busy, onPreview}) {
         <div className="release-preview" aria-label="Черновик release notes"><Markdown text={markdown}/></div>}
       <div className="release-fields">
         <ReleaseSelect label="Пространство Confluence" placeholder="Выберите пространство" empty="Нет доступных пространств"
-          catalog={spaces} value={space} saved={savedSpace} onChange={item => {setSpace(item.value); setParent('');}}/>
-        <ReleaseSelect label="Родительская страница" placeholder={validSpace ? 'Без родительской страницы' : 'Сначала выберите пространство'}
-          empty="Без родительской страницы" catalog={parents} value={parent} saved={savedParent} required={false}
-          onChange={item => setParent(item?.value || '')}/>
+          catalog={spaces} value={space} saved={savedSpace} onChange={item => {setSpace(item.value); setParent(null); setParentSearch('');}}/>
+        <div>
+          {validSpace && <label>Поиск родительской страницы
+            <input type="search" value={parentSearch} maxLength={120} placeholder="Часть названия"
+              onChange={event => setParentSearch(event.target.value)} onKeyDown={event => {if (event.key === 'Enter') event.preventDefault();}}/>
+          </label>}
+          <ReleaseSelect label="Родительская страница" placeholder={validSpace ? 'Без родительской страницы' : 'Сначала выберите пространство'}
+            empty="Без родительской страницы" catalog={parents} value={parent?.value} saved={parent} required={false}
+            onChange={item => setParent(item || null)}/>
+          {noMatches && <p className="muted" role="status">Страницы с таким названием не найдены.</p>}
+        </div>
       </div>
       <button className="button primary" disabled={!configured || !title.trim() || !markdown.trim() || markdown.length > 100000 || !validSpace}>
         {busy ? 'Проверяю место публикации…' : 'Предпросмотр публикации'}
