@@ -382,6 +382,25 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def download_file(file_id: str):
         return office_download(file_id)
 
+    @app.get('/api/files/{file_id}/fragments/{index}')
+    def file_fragment(file_id: str, index: int):
+        from superagent.integrations.document_sources import location_label
+        from superagent.integrations.office import extract
+
+        if not 1 <= index <= 20_000:
+            raise HTTPException(404, 'Фрагмент исходника не найден')
+        store = OfficeFiles(service.root)
+        try:
+            with store.open(file_id) as (file, stream):
+                fragments = extract(file['extension'], stream)
+                entry = fragments[index - 1]
+        except (ValueError, IndexError):
+            raise HTTPException(404, 'Фрагмент исходника недоступен в вашем пространстве') from None
+        return JSONResponse({'name': file['name'], 'download': file['url'],
+                             'location': location_label(file['extension'], entry),
+                             'text': '' if entry['value'] is None else str(entry['value'])},
+                            headers={'Cache-Control': 'private, no-store'})
+
     @app.post(WORD_FILES_PATH, status_code=201)
     async def upload_word_file(request: Request):
         require_word(request)
@@ -815,19 +834,19 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def conversation_feedback(session_id: str, message_id: int, draft: Feedback):
         return save_response_feedback(service.runner.conversation_memory(), '__conversation__', session_id, message_id, draft)
 
-    def download_answer(memory, agent, session_id, message_id):
+    def download_answer(memory, agent, session_id, message_id, request):
         from superagent.integrations.word_report import report_bytes
         content = memory.answer(session_id, agent, message_id) if 1 <= message_id <= 2**63 - 1 else None
         if not content or not content.strip():
             raise HTTPException(404, 'Ответ в этом диалоге не найден')
         filename = quote(f'Отчёт aiagent — {message_id}.docx')
-        return Response(report_bytes(content), media_type=MIME['docx'], headers={
+        return Response(report_bytes(content, source_origin=str(request.base_url).rstrip('/')), media_type=MIME['docx'], headers={
             'Content-Disposition': f"attachment; filename*=UTF-8''{filename}", 'Cache-Control': 'no-store',
         })
 
     @app.get('/api/conversations/{session_id}/messages/{message_id}/word')
-    def conversation_report(session_id: str, message_id: int):
-        return download_answer(service.runner.conversation_memory(), '__conversation__', session_id, message_id)
+    def conversation_report(session_id: str, message_id: int, request: Request):
+        return download_answer(service.runner.conversation_memory(), '__conversation__', session_id, message_id, request)
 
     @app.get("/api/sessions/{agent}")
     def sessions(agent: str):
@@ -847,9 +866,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return save_response_feedback(service.runner.memory(entity), agent, session_id, message_id, draft)
 
     @app.get('/api/sessions/{agent}/{session_id}/messages/{message_id}/word')
-    def agent_report(agent: str, session_id: str, message_id: int):
+    def agent_report(agent: str, session_id: str, message_id: int, request: Request):
         entity = service.registry.build(agent)
-        return download_answer(service.runner.memory(entity), agent, session_id, message_id)
+        return download_answer(service.runner.memory(entity), agent, session_id, message_id, request)
 
     def approval_open(item):
         return not item.event.is_set() and time.monotonic() < item.deadline and not item.cancelled.is_set()
