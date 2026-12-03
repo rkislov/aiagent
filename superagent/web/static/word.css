@@ -64,7 +64,12 @@ button, select, textarea, input[type="password"] {
   padding: 8px 10px;
 }
 input[type="password"], select, textarea { width: 100%; }
-textarea { resize: vertical; }
+#message {
+  max-height: min(45vh, 22rem);
+  max-height: min(45dvh, 22rem);
+  overflow-y: auto;
+  resize: none;
+}
 a { color: var(--ink); text-underline-offset: 3px; }
 button { cursor: pointer; font-weight: 600; }
 button.primary { background: var(--accent); color: #fff; border-color: transparent; }

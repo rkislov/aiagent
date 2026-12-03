@@ -165,7 +165,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-workspace .user-bubble{font-size:14px;max-width:min(90%,820px)}
 .chat-workspace .composer-wrap{max-width:1120px;padding:8px clamp(0px,2.3vw,30px) 0}
 .chat-workspace .composer{padding:12px 14px 8px}
-.chat-workspace .composer textarea{font-size:14px;min-height:44px}
+.chat-workspace .composer textarea{font-size:14px;min-height:44px;max-height:min(32vh,18rem);max-height:min(32dvh,18rem);overflow-y:auto}
 .chat-workspace .composer-note{margin-top:6px;line-height:1.3}
 .chat-workspace .run-activity{max-width:1060px;width:calc(100% - clamp(0px,4.6vw,60px));margin:4px auto 0;padding:10px 13px;gap:11px}
 .run-activity .run-activity-status{min-width:0;overflow-wrap:anywhere}

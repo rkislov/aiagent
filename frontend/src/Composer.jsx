@@ -1,7 +1,8 @@
-import React,{useState,useRef,useEffect} from 'react';
+import React,{useState,useRef,useEffect,useLayoutEffect} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle} from 'lucide-react';
 import {OFFICE_FILE_LIMIT_MIB, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
+import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
 
 const dictationStatus = {
  starting:'Подключаю микрофон…',
@@ -27,6 +28,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null),messageField=useRef(null);
  const dictating=voice!=='idle';
+ const draft=appendDictation(input,preview);
  useEffect(()=>{
   const controller=new AbortController();
   lifetime.current=controller;
@@ -45,10 +47,12 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
  }
  useEffect(()=>{setImages([]);setFiles([]);setWordReport(true);cancelDictation();},[agent?.name]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
- useEffect(()=>{
+ useEffect(()=>watchPromptWidth(messageField.current),[]);
+ useLayoutEffect(()=>{
   const field=messageField.current;
-  if(dictating&&field)field.scrollTop=field.scrollHeight;
- },[dictating,input,preview]);
+  fitPromptHeight(field);
+  if(dictating)field.scrollTop=field.scrollHeight;
+ },[dictating,draft]);
  async function choose(e){const files=Array.from(e.target.files||[]);e.target.value='';if(!files.length)return;
   if(images.length+files.length>4){reportError(Error('Можно прикрепить до четырёх фотографий'));return;}
   const signal=lifetime.current.signal;
@@ -90,7 +94,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   </div>}
   {!!images.length&&<div className="photo-previews">{images.map((image,i)=><div className="photo-preview" key={i}><img src={image.url} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter((_,j)=>j!==i))}><X size={14}/></button></div>)}</div>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
-   value={appendDictation(input,preview)} readOnly={dictating} onChange={e=>setInput(e.target.value)}
+   value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept=".docx,.xlsx,.pptx" multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить Word, Excel или PowerPoint (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
