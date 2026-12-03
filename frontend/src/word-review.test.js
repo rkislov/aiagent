@@ -149,7 +149,9 @@ test('applies only the approved ending at the specified paragraph', async () => 
   const snapshot = await readWordSnapshot('full');
   await applyWordEdits(snapshot, [{
     path: 'paragraph/2', old: clause, new: clause.replace('договора', 'договоров'), comment: 'Уточнено число.',
-  }], [[[offset, offset + 1, 'ов']]]);
+  }, {
+    path: 'paragraph/2', old: clause, new: clause,
+  }], [[[offset, offset + 1, 'ов']], []]);
   assert.deepEqual(writes, [['а', 'ов', 'Replace', clause.length + 1 + position], 'Уточнено число.']);
   assert.equal(document.changeTrackingMode, 'Off');
 });

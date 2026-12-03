@@ -21,15 +21,17 @@ export function planWordEdits(snapshot, edits, patches) {
   if (snapshot.scope === 'selection' && !uniqueText(snapshot.body, snapshot.text)) {
     throw new Error('В документе есть одинаковые выделения. Откройте копию с правками.');
   }
-  const plan = edits.map((edit, index) => {
+  const plan = edits.flatMap((edit, index) => {
+    const patch = patches?.[index];
+    if (patch?.length === 0 && edit.old === edit.new && !edit.comment) return [];
     const old = normalize(edit.old);
     const start = snapshot.text.indexOf(old);
     const unique = uniqueText(snapshot.text, old);
     if (!unique && (start === -1 || snapshot.scope !== 'full' || !/^(paragraph\/\d+|table\/\d+\/\d+\/\d+)$/.test(edit.path))) {
       throw new Error('Word не может однозначно определить место одной из правок. Откройте копию с правками.');
     }
-    const changes = patches ? reviewChanges(edit, old, patches[index]) : [[0, old.length, edit.new]];
-    return {...edit, old, start: unique ? start : null, changes};
+    const changes = patches ? reviewChanges(edit, old, patch) : [[0, old.length, edit.new]];
+    return [{...edit, old, start: unique ? start : null, changes}];
   });
   checkOverlap(plan.filter(edit => edit.start !== null));
   return plan;

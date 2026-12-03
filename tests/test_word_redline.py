@@ -212,6 +212,10 @@ def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(pla
         run_office(platform.root, 'office_redline', {'file_id': stored['id'], 'name': 'Правки.docx',
             'edits': [{'old': 'Условие', 'new': 'Иное условие'}]})
     assert len(files.list()) == 1
+    with pytest.raises(ValueError, match='В списке нет изменений текста'):
+        run_office(platform.root, 'office_redline', {'file_id': stored['id'], 'name': 'Правки.docx',
+            'edits': [{'old': 'Условие', 'new': 'Условие', 'path': 'paragraph/1'}]})
+    assert len(files.list()) == 1
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         template = client.get('/api/agent-templates/lawyer_rf').json()
         for skill in ('office_redline', 'office_compare_redline'):
