@@ -188,13 +188,21 @@ def redline(stream, edits, *, patches=None):
     document = Document(stream)
     paragraphs = list(targets(document))
     ids, stamp = revision_context(document)
+    applied = 0
     for edit in edits:
         fields(edit, {'old', 'new', 'path', 'comment'})
         old, new = text(edit.get('old', '')), text(edit.get('new', ''))
         reason = text(edit.get('comment', ''))
         path = edit.get('path', '')
-        if not old or old == new or not isinstance(path, str):
+        if not old or not isinstance(path, str):
             raise ValueError('Укажите уникальный исходный фрагмент old и новое значение new')
+        if old == new:
+            if reason:
+                raise ValueError('Комментарий к правке требует изменения текста: old и new совпадают')
+            if patches is not None:
+                patches.append([])
+            continue
+        applied += 1
         matches = list(dict.fromkeys(paragraph for location, paragraph in paragraphs if not path or location == path))
         if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
             replace_cell(document, matches, new, reason, ids, stamp)
@@ -211,6 +219,8 @@ def redline(stream, edits, *, patches=None):
             add_comment(document, revisions, reason)
         if patches is not None:
             patches.append([list(change) for change in changes])
+    if not applied:
+        raise ValueError('В списке нет изменений текста: во всех правках old и new совпадают')
     return save_redline(document)
 
 

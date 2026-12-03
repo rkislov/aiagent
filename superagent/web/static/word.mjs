@@ -1,4 +1,4 @@
-import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=3';
+import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=4';
 
 const element = id => document.getElementById(id);
 const filesPath = '/api/v1/word/files';
