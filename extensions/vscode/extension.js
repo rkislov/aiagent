@@ -232,11 +232,10 @@ function activate(context) {
             if (replacement !== file.input.code) changes.push({file, replacement});
         }
         if (!changes.length) return showAnswer(result.summary || 'Агент не предложил изменений.');
-        await currentDocuments(files);
         const resources = changes.map(({file, replacement}) => [
             file.uri, preview(file.input.path, file.input.code), preview(file.input.path, replacement),
         ]);
-        const offer = {kind: 'project', files, changes, resources};
+        const offer = {kind: 'project', changes, resources};
         try {
             await openProjectPreview(offer);
         } catch (error) {
@@ -247,9 +246,9 @@ function activate(context) {
             throw error;
         }
         await setProposal(offer);
-        void window.showInformationMessage('Открыто сравнение. Проверьте изменения во всех файлах.',
-            'Применить набор…', ...(result.summary ? ['Пояснение'] : [])).then(choice => {
-            if (choice === 'Применить набор…' && proposal === offer) void vscode.commands.executeCommand('aiagent.applyProject');
+        void window.showInformationMessage('Открыто сравнение. После просмотра выберите файлы для применения.',
+            'Выбрать файлы…', ...(result.summary ? ['Пояснение'] : [])).then(choice => {
+            if (choice === 'Выбрать файлы…' && proposal === offer) void vscode.commands.executeCommand('aiagent.applyProject');
             if (choice === 'Пояснение') void showAnswer(result.summary).catch(showError);
         });
     }
@@ -257,28 +256,33 @@ function activate(context) {
     async function applyProject() {
         const offer = proposal;
         if (offer?.kind !== 'project') return;
-        const action = 'Применить все правки';
-        try {
-            await currentDocuments(offer.files);
-            const choice = await window.showWarningMessage('Применить правки к файлам (' + offer.changes.length + ')?',
-                {modal: true, detail: offer.changes.map(({file}) => file.input.path).join('\n')}, action);
-            if (choice !== action) return;
-            const documents = await currentDocuments(offer.files);
-            const edit = new vscode.WorkspaceEdit();
-            for (const {file, replacement} of offer.changes) {
-                const doc = documents.get(file.input.id);
-                edit.replace(doc.uri, new vscode.Range(new vscode.Position(0, 0),
-                    doc.positionAt(file.input.code.length)), replacement);
-            }
-            if (!await vscode.workspace.applyEdit(edit)) {
-                throw new Error('VS Code отклонил набор. Проверьте состояние файлов и запросите правки заново.');
-            }
-        } catch (error) {
-            await setProposal(undefined);
-            throw error;
+        const selected = await window.showQuickPick(offer.changes.map(change => ({
+            label: change.file.input.path, picked: true, change,
+        })), {
+            title: 'aiagent · Какие правки применить?',
+            placeHolder: 'Оставьте галочки у нужных файлов и нажмите Enter',
+            canPickMany: true,
+        });
+        if (!selected?.length) return;
+
+        const action = 'Применить выбранные';
+        const choice = await window.showWarningMessage('Применить правки к выбранным файлам (' + selected.length + ')?',
+            {modal: true, detail: selected.map(item => item.label).join('\n')}, action);
+        if (choice !== action) return;
+
+        const selectedFiles = selected.map(({change}) => change.file);
+        const documents = await currentDocuments(selectedFiles, 'Снимите с него галочку или запросите новые правки.');
+        const edit = new vscode.WorkspaceEdit();
+        for (const {change: {file, replacement}} of selected) {
+            const doc = documents.get(file.input.id);
+            edit.replace(doc.uri, new vscode.Range(new vscode.Position(0, 0),
+                doc.positionAt(file.input.code.length)), replacement);
+        }
+        if (!await vscode.workspace.applyEdit(edit)) {
+            throw new Error('VS Code отклонил правки. Проверьте состояние выбранных файлов.');
         }
         await setProposal(undefined);
-        void window.showInformationMessage('Набор правок применён. Проверьте изменения и сохраните файлы.');
+        void window.showInformationMessage('Правки применены к выбранным файлам. Проверьте и сохраните изменения.');
     }
 
     function showError(error) {
