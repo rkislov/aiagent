@@ -57,7 +57,7 @@ def test_native_word_revisions_and_comments_preserve_document(platform):
     assert revised._p.xpath('./w:del/w:r/w:delText')
     assert effective_text(document.tables[0].cell(0, 0).paragraphs[0]._p, accept=True) == 'Оплата по счёту после приёмки.'
     identifiers = [node.get(qn('w:id')) for node in document.element.xpath('.//w:ins | .//w:del')]
-    assert len(identifiers) == len(set(identifiers)) == 3
+    assert len(identifiers) == len(set(identifiers)) == 5
     assert document.settings.element.xpath('./w:trackRevisions')
     comments = list(document.comments)
     assert 'покупателя' in comments[0].text
@@ -67,6 +67,35 @@ def test_native_word_revisions_and_comments_preserve_document(platform):
         assert 'word/comments.xml' in archive.namelist()
         assert b'/comments' in archive.read('word/_rels/document.xml.rels')
         assert b'/word/comments.xml' in archive.read('[Content_Types].xml')
+
+
+@pytest.mark.parametrize('operation', ['office_redline', 'office_compare_redline'])
+def test_sentence_context_preserves_unchanged_words_and_marks_endings(platform, operation):
+    before = 'Стороны согласовали условия договора, срок пять дней.'
+    after = 'Стороны согласовали условия договоров, срок семь дней.'
+    source, revised = Document(), Document()
+    source.add_paragraph('Стороны согласовали условия ')
+    original = source.paragraphs[0]
+    original.add_run('договор').bold = True
+    original.add_run('а, срок пять дней.')
+    revised.add_paragraph(after)
+    files = OfficeFiles(platform.root)
+    stored = save_docx(files, 'Исходник.docx', source)
+    if operation == 'office_redline':
+        params = {'edits': [{'old': before, 'new': after, 'path': 'paragraph/1', 'comment': 'Уточнены условия.'}]}
+    else:
+        params = {'other_id': save_docx(files, 'Редакция.docx', revised)['id']}
+    result = run_office(platform.root, operation, {**params, 'file_id': stored['id'], 'name': 'Правки.docx'})
+    document = Document(io.BytesIO(files.read(result['file']['id'])[1]))
+    body = document.paragraphs[0]._p
+    assert effective_text(body, accept=False) == before
+    assert effective_text(body, accept=True) == after
+    assert [node.text for node in body.xpath('./w:del/w:r/w:delText')] == ['а', 'пять']
+    assert [node.text for node in body.xpath('./w:ins/w:r/w:t')] == ['ов', 'семь']
+    assert body.xpath('./w:r[w:rPr/w:b]/w:t')[0].text == 'договор'
+    if operation == 'office_redline':
+        assert len(document.comments) == 1
+        assert [before[start:end] for start, end, _ in result['word_patch'][0]] == ['а', 'пять']
 
 
 def test_redline_preserves_bookmarks_and_proofing_between_text_runs(platform):
@@ -100,7 +129,8 @@ def test_redline_preserves_bookmarks_and_proofing_between_text_runs(platform):
     assert effective_text(revised, accept=True) == 'Покупатель оплачивает после поставки по договору.'
     assert [node.get(qn('w:id')) for node in revised.xpath('./w:bookmarkStart | ./w:bookmarkEnd')] == ['17', '17']
     assert [node.get(qn('w:type')) for node in revised.xpath('./w:proofErr')] == ['spellStart', 'spellEnd']
-    assert revised.xpath('./w:proofErr/following-sibling::*[1][self::w:del]')
+    assert revised.xpath('./w:proofErr[@w:type="spellStart"]/following-sibling::w:del'
+                         '[following-sibling::w:proofErr[@w:type="spellEnd"]]')
 
 
 def test_redline_matches_text_across_existing_comment_anchors(platform):

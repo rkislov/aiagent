@@ -1,4 +1,4 @@
-import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=2';
+import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=3';
 
 const element = id => document.getElementById(id);
 const filesPath = '/api/v1/word/files';
@@ -152,9 +152,9 @@ function displayAnswer(text) {
   element('result').hidden = !text && !resultFile;
 }
 
-function displayFile(file, {snapshot, edits}) {
+function displayFile(file, {snapshot, edits}, patches) {
   resultFile = file;
-  applicable = snapshot && edits?.length ? {snapshot, edits} : null;
+  applicable = snapshot && edits?.length && patches?.length === edits.length ? {snapshot, edits, patches} : null;
   element('apply').hidden = !applicable;
   element('file-name').textContent = file.name;
   element('file-name').hidden = false;
@@ -183,7 +183,7 @@ async function poll(current) {
           break;
         case 'skill_result':
           if (event.status === 'ok' && event.skill === 'office_redline' && event.output.file?.source === current.source) {
-            displayFile(event.output.file, current);
+            displayFile(event.output.file, current, event.output.word_patch);
             showError();
           } else if (event.status === 'error') {
             showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
@@ -409,11 +409,11 @@ element('download').addEventListener('click', () => openResult(false));
 
 element('apply').addEventListener('click', async () => {
   if (!applicable) return;
-  const {snapshot, edits} = applicable;
+  const {snapshot, edits, patches} = applicable;
   element('apply').disabled = true;
   showError();
   try {
-    await applyWordEdits(snapshot, edits);
+    await applyWordEdits(snapshot, edits, patches);
     applicable = null;
     element('apply').hidden = true;
     status('Правки внесены в открытый документ. Проверьте их на вкладке «Рецензирование».');
