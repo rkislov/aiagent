@@ -6,7 +6,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 from superagent.integrations.office import create_bytes,edit_bytes,extract,run_office
-from superagent.integrations.office_files import MAX_FILE,OfficeFiles,check_package
+from superagent.integrations.office_files import MAX_FILE,OfficeFileError,OfficeFiles,check_package
 from superagent.integrations.knowledge import Knowledge
 from superagent.web.app import create_app
 
@@ -49,6 +49,32 @@ def test_word_replacement_preserves_runs_and_replaces_all_matches():
  d=Document();p=d.add_paragraph();p.add_run('При').bold=True;p.add_run('вет мир, Привет мир')
  assert replace_text(p,'Привет','Приветствую')==2
  assert p.text=='Приветствую мир, Приветствую мир' and p.runs[0].bold
+
+
+@pytest.mark.parametrize(('kind', 'address', 'error'), [
+    ('hyperlink', 'consultantplus://example/document', None),
+    ('hyperlink', 'HTTPS://example.test/document', None),
+    ('hyperlink', 'file:///local/document.docx', 'Документ содержит гиперссылку с неподдерживаемым протоколом'),
+    ('hyperlink', 'javascript:void(0)', 'Документ содержит гиперссылку с неподдерживаемым протоколом'),
+    ('attachedTemplate', 'consultantplus://example/document', 'Документ содержит внешние подключения'),
+    ('image', 'https://example.test/document.png', 'Документ содержит внешние подключения'),
+])
+def test_office_external_relationships(kind, address, error):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as package:
+        package.writestr('[Content_Types].xml', '<Types/>')
+        package.writestr('word/document.xml', '<document/>')
+        package.writestr('word/_rels/document.xml.rels', (
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" TargetMode="External" '
+            f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" '
+            f'Target="{address}"/></Relationships>'
+        ))
+    if error:
+        with pytest.raises(OfficeFileError, match=error):
+            check_package(buffer.getvalue(), 'docx')
+    else:
+        check_package(buffer.getvalue(), 'docx')
 
 
 def test_upload_download_and_chat_rejects_missing_attachment(platform):
