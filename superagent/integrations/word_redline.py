@@ -17,7 +17,11 @@ from .office import bounded, fields, text
 
 AUTHOR = 'aiagent'
 TEXT_RUN_CHILDREN = {qn('w:' + child) for child in ('rPr', 't', 'tab', 'cr', 'lastRenderedPageBreak')}
-TRANSPARENT_MARKS = {qn('w:' + child) for child in ('bookmarkStart', 'bookmarkEnd', 'proofErr')}
+TRANSPARENT_MARKS = {qn('w:' + child) for child in (
+    'bookmarkStart', 'bookmarkEnd', 'proofErr', 'commentRangeStart', 'commentRangeEnd',
+)}
+COMMENT_REFERENCE = qn('w:commentReference')
+COMMENT_RUN_CHILDREN = {qn('w:rPr'), COMMENT_REFERENCE}
 
 
 def plain_run(element):
@@ -29,6 +33,15 @@ def plain_run(element):
 
 def editable_run(element):
     return plain_run(element) and bool(element.text)
+
+
+def transparent_marker(element):
+    if element.tag in TRANSPARENT_MARKS:
+        return True
+    # Word can put the reference in its own styled run, between two text runs.
+    return (element.tag == qn('w:r')
+            and element.find(COMMENT_REFERENCE) is not None
+            and all(child.tag in COMMENT_RUN_CHILDREN for child in element))
 
 
 def targets(document):
@@ -44,7 +57,7 @@ def targets(document):
 def find_text(paragraphs, old):
     found = None
     for paragraph in paragraphs:
-        children = (node for node in paragraph if node.tag not in TRANSPARENT_MARKS)
+        children = (node for node in paragraph if not transparent_marker(node))
         for editable, group in groupby(children, editable_run):
             if not editable:
                 continue
@@ -198,7 +211,7 @@ INLINE_REVISIONS = {qn('w:' + tag) for tag in ('ins', 'del', 'moveFrom', 'moveTo
 
 
 def plain_text(paragraph):
-    if any(node.tag != PROPERTIES and node.tag not in TRANSPARENT_MARKS and not plain_run(node) for node in paragraph):
+    if any(node.tag != PROPERTIES and not transparent_marker(node) and not plain_run(node) for node in paragraph):
         raise ValueError('Изменённый абзац содержит поле, ссылку, рисунок или специальную разметку. Используйте точечные правки DOCX.')
     return paragraph.text
 
