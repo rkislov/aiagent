@@ -18,6 +18,7 @@ MAX_FILE_MIB = 100
 MAX_FILE = MAX_FILE_MIB * 1024 * 1024
 MAX_EXPANDED_MIB = 200
 COPY_CHUNK_SIZE = 1024 * 1024
+HYPERLINK_PREFIXES = ('https://', 'http://', 'mailto:', 'consultantplus://')
 MIME = {'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
@@ -67,8 +68,12 @@ def _check_package(stream, size, extension):
                     node=ElementTree.fromstring(archive.read(entry))
                     if name.endswith('.rels'):
                         for rel in node:
-                            if rel.get('TargetMode')=='External' and not (rel.get('Type','').endswith('/hyperlink') and rel.get('Target','').startswith(('https://','http://','mailto:'))):
+                            if rel.get('TargetMode') != 'External':
+                                continue
+                            if not rel.get('Type', '').endswith('/hyperlink'):
                                 raise OfficeFileError('Документ содержит внешние подключения')
+                            if not rel.get('Target', '').lower().startswith(HYPERLINK_PREFIXES):
+                                raise OfficeFileError('Документ содержит гиперссылку с неподдерживаемым протоколом')
                     if name=='[content_types].xml' and any('macroenabled' in x.get('ContentType','').lower() for x in node):
                         raise OfficeFileError('Документ содержит макросы')
     except DefusedXmlException as exc:
