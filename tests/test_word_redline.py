@@ -103,11 +103,52 @@ def test_redline_preserves_bookmarks_and_proofing_between_text_runs(platform):
     assert revised.xpath('./w:proofErr/following-sibling::*[1][self::w:del]')
 
 
+def test_redline_matches_text_across_existing_comment_anchors(platform):
+    source = Document()
+    paragraph = source.add_paragraph('Срок: ')
+    quantity = paragraph.add_run('5')
+    paragraph.add_run(' рабочих ')
+    unit = paragraph.add_run('дней')
+    paragraph.add_run(' после передачи.')
+    ranged = source.add_comment(quantity, 'Уточнить число.', author='Юлия')
+    point = source.add_comment(unit, 'Уточнить единицу.', author='Юлия')
+    for tag in ('commentRangeStart', 'commentRangeEnd'):
+        marker, = [node for node in paragraph._p.xpath(f'./w:{tag}') if node.get(qn('w:id')) == str(point.comment_id)]
+        paragraph._p.remove(marker)
+
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    entry, = run_office(platform.root, 'office_read', {'file_id': original['id'], 'limit': 1, 'offset': 0})['entries']
+    replacement = 'Срок: 2 календарные недели после приёмки.'
+    saved = run_office(platform.root, 'office_redline', {
+        'file_id': original['id'], 'name': 'Правки.docx', 'edits': [
+            {'path': entry['path'], 'old': entry['value'], 'new': replacement, 'comment': 'Новый срок.'},
+        ],
+    })['file']
+    revised = Document(io.BytesIO(files.read(saved['id'])[1]))
+    body = revised.paragraphs[0]._p
+    assert effective_text(body, accept=False) == paragraph.text
+    assert effective_text(body, accept=True) == replacement
+    assert [(comment.comment_id, comment.author, comment.text) for comment in revised.comments] == [
+        (ranged.comment_id, 'Юлия', 'Уточнить число.'),
+        (point.comment_id, 'Юлия', 'Уточнить единицу.'),
+        (point.comment_id + 1, 'aiagent', 'Новый срок.'),
+    ]
+    assert {node.get(qn('w:id')) for node in body.xpath('./w:r/w:commentReference')} == {
+        str(comment.comment_id) for comment in revised.comments
+    }
+    for tag in ('commentRangeStart', 'commentRangeEnd'):
+        ids = [node.get(qn('w:id')) for node in body.xpath(f'./w:{tag}')]
+        assert ids.count(str(ranged.comment_id)) == 1
+        assert str(point.comment_id) not in ids
+
+
 def test_redline_replaces_the_full_text_reported_for_a_table_cell(platform):
     source = Document()
     table = source.add_table(rows=1, cols=2)
     cell = table.cell(0, 0)
     cell.text = 'Арендодатель'
+    source.add_comment(cell.paragraphs[0].runs, 'Исходный комментарий.', author='Юлия')
     cell.add_paragraph('Подпись: _______')
     table.cell(0, 1).text = 'Наниматель'
     files = OfficeFiles(platform.root)
@@ -126,7 +167,7 @@ def test_redline_replaces_the_full_text_reported_for_a_table_cell(platform):
         assert [effective_text(p._p, accept=accept) for p in paragraphs
                 if not p._p.xpath(f'./w:pPr/w:rPr/w:{discarded}')] == expected
     assert revised.tables[0].cell(0, 1).text == 'Наниматель'
-    assert list(revised.comments)[0].text == 'Уточнены реквизиты.'
+    assert [comment.text for comment in revised.comments] == ['Исходный комментарий.', 'Уточнены реквизиты.']
 
 
 def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(platform):
