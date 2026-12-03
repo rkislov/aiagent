@@ -58,7 +58,7 @@ async function readProject(uris) {
     return files;
 }
 
-async function currentDocuments(files) {
+async function currentDocuments(files, nextStep = 'Запустите запрос заново.') {
     const current = await Promise.all(files.map(async file => {
         try {
             const stat = await vscode.workspace.fs.stat(file.uri);
@@ -71,7 +71,7 @@ async function currentDocuments(files) {
         const file = files[index];
         if (!document || document.isClosed || document.getText() !== file.input.code
                 || (document === file.document && document.version !== file.version)) {
-            throw new Error('Файл «' + file.input.path + '» изменился или недоступен. Запросите правки заново.');
+            throw new Error('Файл «' + file.input.path + '» изменился или недоступен. ' + nextStep);
         }
     }
     return new Map(current.map((document, index) => [files[index].input.id, document]));
