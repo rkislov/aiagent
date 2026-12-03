@@ -15,6 +15,7 @@ const statuses = {
 };
 const eventLabel = row => row.skill ? skillLabel(row.skill) : ({
   model: 'Ответ модели', schedule: 'Запуск по расписанию', run: 'Запуск',
+  office_upload: (row.upload_channel ?? row.output?.channel) === 'word' ? 'Загрузка файла из Word' : 'Загрузка файла',
 })[row.kind] || row.kind;
 const actor = row => row.user || (row.account ? 'Пространство ' + row.account : 'Не указан');
 const dateTime = value => new Date(value).toLocaleString('ru-RU', {
@@ -125,8 +126,10 @@ export default function Audit({api, isAdmin, workspace, reportError}) {
       {data?.events.map((row, index) => {
         const key = all ? row.account + '-' + row.guest + '-' + row.id : row.time + '-' + index;
         const expandable = !all || (row.kind === 'model' && row.skill == null);
-        const content = <><span>{dateTime(row.time)}</span><span>{actor(row)}</span><span className="audit-agent">{row.agent}</span>
-          <span>{eventLabel(row)}</span><span><span className={'status-pill ' + row.status}>{statuses[row.status] || row.status}</span></span>
+        const uploadError = row.kind === 'office_upload' && (row.upload_error ?? row.output?.error);
+        const content = <><span>{dateTime(row.time)}</span><span>{actor(row)}</span><span className="audit-agent">{row.agent || '—'}</span>
+          <span>{eventLabel(row)}{uploadError && <span className="audit-upload-error">{uploadError}</span>}</span>
+          <span><span className={'status-pill ' + row.status}>{statuses[row.status] || row.status}</span></span>
           <span className="audit-duration">{row.duration_ms == null ? '—' : row.duration_ms + ' мс'}{expandable && <ChevronDown size={13}/>}</span></>;
         return !expandable ? <div className="audit-row" key={key}>{content}</div> :
           <React.Fragment key={key}><button className="audit-row" aria-expanded={expanded === key} onClick={() => setExpanded(expanded === key ? null : key)}>{content}</button>

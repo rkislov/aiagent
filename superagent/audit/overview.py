@@ -31,7 +31,15 @@ def _metadata(path, account, guest, agent, skill, status, date, count):
                    CASE WHEN json_valid(payload) THEN
                        CASE WHEN json_type(payload, '$.duration_ms') IN ('integer', 'real')
                             THEN json_extract(payload, '$.duration_ms') END
-                   END AS duration_ms
+                   END AS duration_ms,
+                   CASE WHEN kind = 'office_upload' AND json_valid(payload) THEN
+                       CASE WHEN json_type(payload, '$.output.error') = 'text'
+                            THEN substr(json_extract(payload, '$.output.error'), 1, 320) END
+                   END AS upload_error,
+                   CASE WHEN kind = 'office_upload' AND json_valid(payload) THEN
+                       CASE WHEN json_extract(payload, '$.output.channel') IN ('web', 'word')
+                            THEN json_extract(payload, '$.output.channel') END
+                   END AS upload_channel
             FROM events
             ''' + where + ' ORDER BY time DESC, id DESC LIMIT ?', [*parameters, count]).fetchall()
     return [{**row, 'account': account, 'guest': guest} for row in rows]

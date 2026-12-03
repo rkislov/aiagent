@@ -79,6 +79,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .audit-request{padding:12px 20px;background:var(--input);border-bottom:1px solid var(--border)}
 .audit-request pre{margin:8px 0 0;max-height:320px;overflow:auto;color:var(--text);white-space:pre-wrap}
 .audit-request .indeterminate-progress{max-width:180px;margin-top:12px}
+.audit-upload-error{display:block;margin-top:5px;color:var(--text);line-height:1.45}
 
 .schedule-progress{display:flex;align-items:center;gap:12px;margin:10px 0}
 .schedule-progress .indeterminate-progress{flex:1}

@@ -1,10 +1,14 @@
+import io
 import json
 import threading
 import time
 from contextlib import ExitStack
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from superagent.auth import Auth
+from superagent.client_tokens import issue_token
+from superagent.integrations.office_files import MAX_FILE
 from superagent.web.app import create_app
 from test_auth import login
 
@@ -122,3 +126,63 @@ def test_admin_audit_and_pending_approval_are_scoped_to_the_right_people(platfor
         assert bob.get(path).status_code == 403
         assert bob.get('/api/audit/overview').json()['events'] == []
         assert alice.get('/api/audit/overview').json()['events']
+
+
+def test_office_upload_failures_show_safe_reasons_in_owner_and_admin_audit(platform):
+    auth = Auth(platform.root)
+    auth.create('admin', 'admin-long-password', bootstrap=True)
+    auth.create('alice', 'alice-long-password')
+    auth.create('bobby', 'bobby-long-password')
+    app = create_app(platform)
+    web = '/api/files'
+    word = '/api/v1/word/files'
+    headers = {'Content-Type': 'application/octet-stream', 'X-Office-Filename': 'private-name.docx'}
+    invalid = b'private document content'
+    buffer = io.BytesIO()
+    with ZipFile(buffer, 'w') as archive:
+        archive.writestr('[Content_Types].xml', '<Types/>')
+        archive.writestr('word/document.xml', '<document/>')
+        archive.writestr('word/_rels/document.xml.rels', '<Relationships>'
+                         '<Relationship TargetMode="External" Target="https://private.example/document"/>'
+                         '</Relationships>')
+
+    with ExitStack() as stack:
+        admin, alice, bob, guest = [stack.enter_context(TestClient(app, base_url='http://localhost')) for _ in range(4)]
+        login(admin, 'admin', 'admin-long-password')
+        login(alice, 'alice', 'alice-long-password')
+        login(bob, 'bobby', 'bobby-long-password')
+        with auth.connect() as db:
+            uid, = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()
+            token = issue_token(auth, db, uid, 'Word', False, 1, word=True)['token']
+        word_headers = {**headers, 'Authorization': f'Bearer {token}'}
+        assert guest.post(web, headers=headers, content=invalid).status_code == 401
+        assert guest.post(word, headers=headers, content=invalid).status_code == 401
+
+        rejected = [
+            (alice.post(web, headers=headers, content=invalid), 400, 'Повреждённый Office-документ', 'web'),
+            (alice.post(web, headers={**headers, 'Content-Length': str(MAX_FILE + 1)}, content=b''),
+             413, 'Документ превышает лимит загрузки. Загружайте файлы до 100 МиБ.', 'web'),
+            (guest.post(word, headers=word_headers, content=buffer.getvalue()),
+             400, 'Документ содержит внешние подключения', 'word'),
+            (alice.post(web, json={'name': 'private-name.docx', 'data': 'invalid'}), 400,
+             'Нужны имя файла и содержимое base64', 'web'),
+        ]
+        for response, code, reason, _ in rejected:
+            assert response.status_code == code, response.text
+            assert response.json() == {'detail': reason}
+        assert alice.get('/api/files').json() == []
+        assert bob.get('/api/audit/overview').json()['events'] == []
+        assert alice.get('/api/audit/overview?scope=all').status_code == 403
+        expected = [(code, reason, channel) for _, code, reason, channel in reversed(rejected)]
+        local = alice.get('/api/audit/overview?status=error').json()['events']
+        assert all(row['kind'] == 'office_upload' and row['user'] == 'alice' and row['input'] is None for row in local)
+        assert [(row['output']['http_status'], row['output']['error'], row['output']['channel']) for row in local] == expected
+
+        report = admin.get('/api/audit/overview?scope=all&account=alice&status=error')
+        rows = report.json()['events']
+        assert [(row['upload_error'], row['upload_channel']) for row in rows] == [(reason, channel)
+                                                                               for _, reason, channel in expected]
+        assert all(row['account'] == 'alice' and 'input' not in row and 'output' not in row for row in rows)
+        for secret in ('private-name', 'private document content', 'private.example', token):
+            assert secret not in report.text
+            assert secret not in json.dumps(local)

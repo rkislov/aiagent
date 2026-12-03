@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 import zipfile
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -22,42 +23,62 @@ MIME = {'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.d
         'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 
 
+class OfficeFileError(ValueError):
+    """A validation error whose message is safe to show in the upload audit."""
+
+
 def check_package(data, extension):
     _check_package(io.BytesIO(data), len(data), extension)
 
 
 def _check_package(stream, size, extension):
     if extension not in MIME:
-        raise ValueError('Поддерживаются только DOCX, XLSX и PPTX')
+        raise OfficeFileError('Поддерживаются только DOCX, XLSX и PPTX')
     if not 0 < size <= MAX_FILE:
-        raise ValueError(f'Нужен непустой файл размером до {MAX_FILE_MIB} МиБ')
+        raise OfficeFileError(f'Нужен непустой файл размером до {MAX_FILE_MIB} МиБ')
     try:
         with zipfile.ZipFile(stream) as archive:
             entries=archive.infolist()
-            if len(entries) > 2000 or sum(x.file_size for x in entries) > MAX_EXPANDED_MIB * 1024 * 1024:
-                raise ValueError(f'Распакованный документ превышает {MAX_EXPANDED_MIB} МиБ или содержит больше 2000 частей')
+            if len(entries) > 2000:
+                raise OfficeFileError('Внутри Office-документа больше 2000 частей')
+            if sum(x.file_size for x in entries) > MAX_EXPANDED_MIB * 1024 * 1024:
+                raise OfficeFileError(f'Распакованный документ превышает {MAX_EXPANDED_MIB} МиБ')
             names=[x.filename for x in entries]
             required={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}[extension]
-            if required not in names or '[Content_Types].xml' not in names or len(set(names))!=len(names):
-                raise ValueError('Формат содержимого не соответствует расширению')
+            if required not in names or '[Content_Types].xml' not in names:
+                raise OfficeFileError('Формат содержимого не соответствует расширению файла')
+            if len(set(names)) != len(names):
+                raise OfficeFileError('Внутри Office-документа есть части с одинаковыми именами')
             for entry in entries:
                 name=entry.filename.lower()
-                if entry.flag_bits & 1 or any(x in name for x in ('vbaproject','/embeddings/','/externallinks/')):
-                    raise ValueError('Зашифрованные файлы, макросы и встроенные объекты не поддерживаются')
+                if entry.flag_bits & 1:
+                    raise OfficeFileError('В Office-документе есть зашифрованная часть')
+                if 'vbaproject' in name:
+                    raise OfficeFileError('Документ содержит макросы')
+                if '/embeddings/' in name:
+                    raise OfficeFileError('Документ содержит встроенный объект')
+                if '/externallinks/' in name:
+                    raise OfficeFileError('Документ содержит внешние связи')
                 if entry.file_size > MAX_FILE:
-                    raise ValueError('В документе слишком большой вложенный файл')
+                    raise OfficeFileError('В документе слишком большой вложенный файл')
                 if name.endswith(('.xml','.rels')):
                     if entry.file_size > 10_000_000:
-                        raise ValueError('В документе слишком большой раздел XML. Разделите документ на несколько файлов.')
+                        raise OfficeFileError('В документе слишком большой раздел XML. Разделите документ на несколько файлов.')
                     node=ElementTree.fromstring(archive.read(entry))
                     if name.endswith('.rels'):
                         for rel in node:
                             if rel.get('TargetMode')=='External' and not (rel.get('Type','').endswith('/hyperlink') and rel.get('Target','').startswith(('https://','http://','mailto:'))):
-                                raise ValueError('Документ содержит внешние подключения')
+                                raise OfficeFileError('Документ содержит внешние подключения')
                     if name=='[content_types].xml' and any('macroenabled' in x.get('ContentType','').lower() for x in node):
-                        raise ValueError('Документы с макросами не поддерживаются')
-    except (zipfile.BadZipFile,ElementTree.ParseError,DefusedXmlException,KeyError) as exc:
-        raise ValueError('Повреждённый Office-документ') from exc
+                        raise OfficeFileError('Документ содержит макросы')
+    except DefusedXmlException as exc:
+        raise OfficeFileError('Документ содержит запрещённую разметку XML') from exc
+    except ElementTree.ParseError as exc:
+        raise OfficeFileError('Повреждён XML внутри Office-документа') from exc
+    except (zipfile.BadZipFile, KeyError, UnicodeError, zlib.error) as exc:
+        raise OfficeFileError('Повреждённый Office-документ') from exc
+    except NotImplementedError as exc:
+        raise OfficeFileError('В документе используется неподдерживаемый метод сжатия') from exc
 
 
 class OfficeFiles:
@@ -119,7 +140,7 @@ class OfficeFiles:
 
     def save_stream(self,name,stream,source=''):
         if not isinstance(name,str) or len(name)>180 or any(c in name for c in '/\\\r\n\x00') or not name.strip():
-            raise ValueError('Укажите имя файла без каталогов (до 180 символов)')
+            raise OfficeFileError('Укажите имя файла без каталогов (до 180 символов)')
         extension=Path(name).suffix.lstrip('.').lower()
         size = stream.seek(0, io.SEEK_END)
         stream.seek(0)
@@ -132,7 +153,10 @@ class OfficeFiles:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 count,used=db.execute('SELECT count(*),coalesce(sum(size),0) FROM files').fetchone()
-                if count>=500 or used+size>250_000_000:raise ValueError('Хранилище документов заполнено (500 файлов / 250 МБ)')
+                if count >= 500:
+                    raise OfficeFileError('В хранилище уже 500 документов')
+                if used + size > 250_000_000:
+                    raise OfficeFileError('При загрузке будет превышен объём хранилища в 250 МБ')
                 with path.open('xb') as handle:
                     path.chmod(0o600)
                     while chunk := stream.read(COPY_CHUNK_SIZE):
