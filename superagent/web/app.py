@@ -21,11 +21,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import ClientDisconnect
 
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
-from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFiles
+from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
 from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
@@ -33,6 +34,7 @@ from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH,
 OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
 OFFICE_BODY_ERROR = f'Документ превышает лимит загрузки. Загружайте файлы до {MAX_FILE_MIB} МиБ.'
+LEGACY_OFFICE_BODY_ERROR = 'JSON-загрузка файла превышает лимит. Прикрепите файл через интерфейс aiagent.'
 
 
 class SkillDraft(StrictModel):
@@ -162,19 +164,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
         if origin and origin != expected:
             return JSONResponse({"detail": "Cross-origin requests are forbidden"}, status_code=403)
-        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        office_upload = request.method == 'POST' and path in ('/api/files', WORD_FILES_PATH)
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and not office_upload:
             media_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
-            office_upload = request.method == 'POST' and path in ('/api/files', WORD_FILES_PATH)
-            if office_upload and media_type == OFFICE_BODY_TYPE:
-                maximum = MAX_FILE
-            elif media_type.startswith('application/json'):
-                maximum = LEGACY_OFFICE_BODY_LIMIT if office_upload else 2_000_000
-            else:
+            if not media_type.startswith('application/json'):
                 return JSONResponse({"detail": "application/json required"}, status_code=415)
             length = request.headers.get("content-length")
-            if length and int(length) > maximum:
-                detail = OFFICE_BODY_ERROR if office_upload and media_type == OFFICE_BODY_TYPE else 'Request too large'
-                return JSONResponse({'detail': detail}, status_code=413)
+            if length and int(length) > 2_000_000:
+                return JSONResponse({'detail': 'Request too large'}, status_code=413)
         context_token = None
         if client_api:
             if request.url.scheme != 'https' and request.url.hostname not in ('localhost', '127.0.0.1', '::1'):
@@ -353,25 +350,65 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 store = await run_in_threadpool(OfficeFiles, service.root)
                 return await run_in_threadpool(store.save_stream, name, upload)
 
-    @app.post('/api/files')
-    async def upload_file(request: Request):
-        media_type = request.headers['content-type'].split(';', 1)[0].strip().lower()
-        if media_type == OFFICE_BODY_TYPE:
-            name = unquote(request.headers.get('x-office-filename', ''), errors='strict')
-            return await upload_office_binary(request, name)
+    async def upload_office_json(request):
         body = bytearray()
         async for chunk in request.stream():
             if len(chunk) > LEGACY_OFFICE_BODY_LIMIT - len(body):
-                raise HTTPException(413, 'Request too large')
+                raise HTTPException(413, LEGACY_OFFICE_BODY_ERROR)
             body.extend(chunk)
         try:
             draft = json.loads(body)
             data = base64.b64decode(draft['data'], validate=True)
             name = draft['name']
         except (ValueError, KeyError, TypeError):
-            raise ValueError('Нужны имя файла и содержимое base64') from None
+            raise OfficeFileError('Нужны имя файла и содержимое base64') from None
         # ZIP/XML parsing runs outside the event loop.
         return await asyncio.to_thread(OfficeFiles(service.root).save,name,data)
+
+    async def receive_office_upload(request, *, word=False):
+        started = time.monotonic()
+        try:
+            if word:
+                require_word(request)
+            media_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
+            binary = media_type == OFFICE_BODY_TYPE
+            if word and not binary:
+                raise HTTPException(415, 'Требуется файл DOCX')
+            if not binary and not media_type.startswith('application/json'):
+                raise HTTPException(415, 'Нужен файл Office или JSON с содержимым файла в base64')
+            try:
+                length = int(request.headers.get('content-length', '0'))
+            except ValueError:
+                raise OfficeFileError('Указан неверный размер запроса') from None
+            if length < 0:
+                raise OfficeFileError('Указан неверный размер запроса')
+            if length > (MAX_FILE if binary else LEGACY_OFFICE_BODY_LIMIT):
+                raise HTTPException(413, OFFICE_BODY_ERROR if binary else LEGACY_OFFICE_BODY_ERROR)
+            if binary:
+                try:
+                    name = unquote(request.headers.get('x-office-filename', ''), errors='strict')
+                except UnicodeDecodeError:
+                    raise OfficeFileError('Имя файла передано в неверной кодировке') from None
+                if word and not name.lower().endswith('.docx'):
+                    raise OfficeFileError('Требуется файл DOCX')
+                return await upload_office_binary(request, name)
+            return await upload_office_json(request)
+        except OfficeFileError as exc:
+            status, reason = 400, str(exc)
+        except HTTPException as exc:
+            status, reason = exc.status_code, exc.detail
+        except ClientDisconnect:
+            status, reason = 400, 'Передача файла прервана до завершения загрузки'
+        await run_in_threadpool(
+            service.audit.record, agent='', kind='office_upload', status='error',
+            output={'error': reason, 'http_status': status, 'channel': 'word' if word else 'web'},
+            duration_ms=(time.monotonic() - started) * 1000,
+        )
+        raise HTTPException(status, reason)
+
+    @app.post('/api/files')
+    async def upload_file(request: Request):
+        return await receive_office_upload(request)
 
     def office_download(file_id, *, word=False):
         from superagent.integrations.office_files import MIME
@@ -406,13 +443,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post(WORD_FILES_PATH, status_code=201)
     async def upload_word_file(request: Request):
-        require_word(request)
-        if request.headers['content-type'].split(';', 1)[0].strip().lower() != OFFICE_BODY_TYPE:
-            raise HTTPException(415, 'Требуется файл DOCX')
-        name = unquote(request.headers.get('x-office-filename', ''), errors='strict')
-        if not name.lower().endswith('.docx'):
-            raise HTTPException(400, 'Требуется файл DOCX')
-        return await upload_office_binary(request, name)
+        return await receive_office_upload(request, word=True)
 
     @app.post(WORD_FILES_PATH + '/selection', status_code=201)
     def upload_word_selection(draft: WordSelection, request: Request):
