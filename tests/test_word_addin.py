@@ -172,7 +172,9 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
         assert client.post(route, json={'approved': True}, headers=headers).is_success
         poll(lambda result: result['done'])
 
-        output = next(event['output']['file'] for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_redline')
+        output = next(event['output'] for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_redline')
+        assert output['word_patch'] == [[[0, 4, 'семь рабочих']]]
+        output = output['file']
         assert output['source'] == source and len(store.list()) == 2
         result = client.get(f"{files}/{output['id']}/download", headers=headers)
         assert result.is_success

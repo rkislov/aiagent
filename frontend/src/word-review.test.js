@@ -111,6 +111,49 @@ test('applies the approved edit with tracking and restores the previous Word mod
   assert.equal(document.changeTrackingMode, 'Off');
 });
 
+test('applies only the approved ending at the specified paragraph', async () => {
+  const clause = '😀 Сторона согласовала условия договора.';
+  const full = clause + '\n' + clause;
+  const {body, document, writes} = fakeOffice(full);
+  function range(start, end) {
+    return {
+      start, end, text: full.slice(start, end),
+      load() { return this; },
+      getRange(where) { return where === 'Start' ? range(start, start) : range(end, end); },
+      expandTo(other) { return range(Math.min(start, other.start), Math.max(end, other.end)); },
+      search(needle) {
+        const items = [];
+        for (let match = full.indexOf(needle, start); match >= 0 && match + needle.length <= end;
+          match = full.indexOf(needle, match + needle.length)) {
+          items.push(range(match, match + needle.length));
+        }
+        return {items, load() { return this; }};
+      },
+      insertText(value, location) {
+        assert.equal(document.changeTrackingMode, 'TrackAll');
+        writes.push([this.text, value, location, start]);
+        return {insertComment(comment) { writes.push(comment); }};
+      },
+    };
+  }
+  body.getRange = () => range(0, full.length);
+  body.paragraphs = {
+    items: [0, clause.length + 1].map(start => ({
+      tableNestingLevel: 0,
+      getRange: () => range(start, start + clause.length),
+    })),
+    load() { return this; },
+  };
+  const position = clause.lastIndexOf('а');
+  const offset = [...clause.slice(0, position)].length;
+  const snapshot = await readWordSnapshot('full');
+  await applyWordEdits(snapshot, [{
+    path: 'paragraph/2', old: clause, new: clause.replace('договора', 'договоров'), comment: 'Уточнено число.',
+  }], [[[offset, offset + 1, 'ов']]]);
+  assert.deepEqual(writes, [['а', 'ов', 'Replace', clause.length + 1 + position], 'Уточнено число.']);
+  assert.equal(document.changeTrackingMode, 'Off');
+});
+
 test('a document change aborts before starting any edits', async () => {
   const {body, document, writes} = fakeOffice(original);
   const snapshot = await readWordSnapshot('selection');

@@ -281,7 +281,9 @@ def run_office(root,name,payload):
             if row['extension'] != 'docx' or not payload['name'].lower().endswith('.docx'):
                 raise ValueError('Рецензирование Word требует исходный и выходной DOCX')
             from .word_redline import redline
-            return {'file':store.save(payload['name'], redline(stream, payload['edits']), row['id'])}
+            patches = []
+            revised = redline(stream, payload['edits'], patches=patches)
+            return {'file':store.save(payload['name'], revised, row['id']), 'word_patch':patches}
         if name=='office_edit':
             if not payload['name'].lower().endswith('.'+row['extension']):return _bad_extension()
             return {'file':store.save(payload['name'],edit_bytes(row['extension'],stream,payload['changes']),row['id'])}

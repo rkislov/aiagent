@@ -94,26 +94,31 @@ def revision(tag, ids, stamp):
 def apply_edit(runs, begin, end, new, ids, stamp):
     affected = []
     offset = 0
-    for run in runs:
+    for index, run in enumerate(runs):
         right = offset + len(run.text)
         if begin == end and offset <= begin <= right:
-            affected.append((run, begin - offset, begin - offset))
+            affected.append((index, begin - offset, begin - offset))
             break
         if begin < right and end > offset:
-            affected.append((run, max(0, begin - offset), min(end, right) - offset))
+            affected.append((index, max(0, begin - offset), min(end, right) - offset))
         offset = right
 
-    first, start, _ = affected[0]
-    last, _, stop = affected[-1]
+    first_index, start, _ = affected[0]
+    last_index, _, stop = affected[-1]
+    first, last = runs[first_index], runs[last_index]
     prefix, suffix = first.text[:start], last.text[stop:]
+    retained = []
     if prefix:
-        first.addprevious(fragment(first, prefix))
+        retained.append(fragment(first, prefix))
+        first.addprevious(retained[-1])
     if suffix:
-        last.addnext(fragment(last, suffix))
+        retained.append(fragment(last, suffix))
+        last.addnext(retained[-1])
     revisions = []
     if begin != end:
         previous = None
-        for run, left, right in affected:
+        for index, left, right in affected:
+            run = runs[index]
             if previous is None or previous.getnext() is not run:
                 deletion = revision('w:del', ids, stamp)
                 run.addprevious(deletion)
@@ -126,8 +131,9 @@ def apply_edit(runs, begin, end, new, ids, stamp):
         first.addprevious(insertion)
         revisions.insert(1 if revisions else 0, insertion)
     parent = first.getparent()
-    for run, _, _ in affected:
+    for run in runs[first_index:last_index + 1]:
         parent.remove(run)
+    runs[first_index:last_index + 1] = retained
     return revisions
 
 
@@ -175,7 +181,7 @@ def save_redline(document):
     return output.getvalue()
 
 
-def redline(stream, edits):
+def redline(stream, edits, *, patches=None):
     bounded(edits)
     if not isinstance(edits, list) or not 1 <= len(edits) <= 100:
         raise ValueError('Укажите от 1 до 100 правок')
@@ -192,14 +198,19 @@ def redline(stream, edits):
         matches = list(dict.fromkeys(paragraph for location, paragraph in paragraphs if not path or location == path))
         if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
             replace_cell(document, matches, new, reason, ids, stamp)
+            if patches is not None:
+                # Word can apply a cell structure change as a whole-cell operation.
+                patches.append([[0, len(old), new]])
             continue
         runs, start = find_text(matches, old)
-        prefix = len(commonprefix([old, new]))
-        suffix = len(commonprefix([old[prefix:][::-1], new[prefix:][::-1]]))
-        revisions = apply_edit(runs, start + prefix, start + len(old) - suffix,
-                               new[prefix:len(new) - suffix], ids, stamp)
+        changes = list(word_changes(old, new))
+        revisions = []
+        for begin, end, replacement in reversed(changes):
+            revisions[:0] = apply_edit(runs, start + begin, start + end, replacement, ids, stamp)
         if reason:
             add_comment(document, revisions, reason)
+        if patches is not None:
+            patches.append([list(change) for change in changes])
     return save_redline(document)
 
 
@@ -233,8 +244,21 @@ def word_changes(old, new):
     for token in before:
         offsets.append(offsets[-1] + len(token))
     for kind, a, b, c, d in SequenceMatcher(None, before, after).get_opcodes():
-        if kind != 'equal':
-            yield offsets[a], offsets[b], ''.join(after[c:d])
+        if kind == 'equal':
+            continue
+        start, end = offsets[a], offsets[b]
+        replacement = ''.join(after[c:d])
+        if kind == 'replace' and b - a == d - c == 1 and before[a].isalpha() and replacement.isalpha():
+            original = before[a]
+            prefix = len(commonprefix([original, replacement]))
+            # A common stem is useful context. Shared letters at the end of
+            # unrelated words should not turn a word replacement into a typo.
+            if prefix >= 2 and prefix * 2 >= min(len(original), len(replacement)):
+                suffix = len(commonprefix([original[prefix:][::-1], replacement[prefix:][::-1]]))
+                start += prefix
+                end -= suffix
+                replacement = replacement[prefix:len(replacement) - suffix]
+        yield start, end, replacement
 
 
 def replace_cell(document, paragraphs, new, reason, ids, stamp):
@@ -271,9 +295,8 @@ def compare_paragraphs(container, left, right, boundary, ids, stamp):
                 continue
             if not old:
                 original.append(OxmlElement('w:r'))
+            runs = [r for r in original if plain_run(r) and (r.text or not old)]
             for start, end, new_text in reversed(list(word_changes(old, new))):
-                # The earlier, still unchanged prefix retains its original offsets.
-                runs = [r for r in original if plain_run(r) and (r.text or not old)]
                 apply_edit(runs, start, end, new_text, ids, stamp)
         for paragraph in left[a + paired:b]:
             old = plain_text(paragraph)
