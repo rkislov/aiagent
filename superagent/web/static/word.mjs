@@ -1,4 +1,5 @@
 import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=4';
+import {fitPromptHeight, watchPromptWidth} from './prompt-height.mjs?v=1';
 
 const element = id => document.getElementById(id);
 const filesPath = '/api/v1/word/files';
@@ -246,6 +247,7 @@ async function connect() {
   element('token').value = '';
   element('connect').hidden = true;
   element('review').hidden = false;
+  fitPromptHeight(element('message'));
   element('disconnect').hidden = false;
   setBusy(false);
   status(agents.length ? '' : 'Добавьте агента в aiagent, затем подключитесь снова.');
@@ -305,6 +307,10 @@ function describeScope() {
 }
 element('scope').addEventListener('change', describeScope);
 describeScope();
+
+const prompt = element('message');
+prompt.addEventListener('input', () => fitPromptHeight(prompt));
+watchPromptWidth(prompt);
 
 element('review').addEventListener('submit', async event => {
   event.preventDefault();
