@@ -4,7 +4,8 @@ import json
 import math
 import re
 
-from .office_files import OfficeFiles
+from .document_import import CONVERT_FORMATS, TEXT_MIME, convert_document, pdf_entries, text_entries
+from .office_files import OfficeFiles, check_package
 
 OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline','office_compare_redline'}
 
@@ -217,6 +218,10 @@ def edit_bytes(extension,data,changes):
 
 def extract(extension,data):
     stream = io.BytesIO(data) if isinstance(data, (bytes, bytearray, memoryview)) else data
+    if extension in CONVERT_FORMATS:
+        target, converted = convert_document(extension, stream)
+        check_package(converted, target)
+        return extract(target, converted)
     entries=[];size=0
     def add(path,value,*,kind=None):
         nonlocal size
@@ -226,7 +231,13 @@ def extract(extension,data):
         entry = {'path':path,'value':value}
         if kind: entry['kind'] = kind
         entries.append(entry)
-    if extension=='docx':
+    if extension == 'pdf':
+        for path, value, kind in pdf_entries(stream):
+            add(path, value, kind=kind)
+    elif extension in TEXT_MIME:
+        for path, value, kind in text_entries(extension, stream):
+            add(path, value, kind=kind)
+    elif extension=='docx':
         from docx import Document
         document=Document(stream)
         for i,p in enumerate(document.paragraphs):add(f'paragraph/{i+1}',p.text)
@@ -285,17 +296,39 @@ def run_office(root,name,payload):
             revised = redline(stream, payload['edits'], patches=patches)
             return {'file':store.save(payload['name'], revised, row['id']), 'word_patch':patches}
         if name=='office_edit':
-            if not payload['name'].lower().endswith('.'+row['extension']):return _bad_extension()
-            return {'file':store.save(payload['name'],edit_bytes(row['extension'],stream,payload['changes']),row['id'])}
-        entries=extract(row['extension'],stream)
+            target = CONVERT_FORMATS.get(row['extension'], row['extension'])
+            if target not in {'docx', 'xlsx', 'pptx'}:
+                raise ValueError('Для результата анализа создайте новый документ через office_create')
+            if not payload['name'].lower().endswith('.' + target):
+                raise ValueError(f'Имя изменённой копии должно заканчиваться на .{target}')
+            if row['extension'] in CONVERT_FORMATS:
+                target, converted = convert_document(row['extension'], stream)
+                check_package(converted, target)
+                stream = io.BytesIO(converted)
+            return {'file':store.save(payload['name'],edit_bytes(target,stream,payload['changes']),row['id'])}
+        entries=store.extract(row,stream)
     if name=='office_read':
         start,limit=payload['offset'],payload['limit']
         if not 0<=start<=20000 or not 1<=limit<=500:raise ValueError('offset: 0–20000; limit: 1–500')
-        return {'file':row,'entries':entries[start:start+limit],'total':len(entries),'next_offset':start+limit if start+limit<len(entries) else None,'scope':'Текст, таблицы и формулы; без OCR, расчёта формул и анализа оформления.'}
+        if row['extension'] == 'pdf':
+            # Keep each model response within a predictable size even with a large limit.
+            stop = start
+            characters = 0
+            while stop < min(len(entries), start + limit):
+                length = len(entries[stop]['value'])
+                if characters + length > 36_000:
+                    break
+                characters += length
+                stop += 1
+            scope = 'PDF по страницам. pdf_ocr — результат распознавания, pdf_empty — страница без распознанного текста.'
+        else:
+            stop = start + limit
+            scope = 'Текст, таблицы и формулы. Формулы не пересчитываются.'
+        return {'file':row,'entries':entries[start:stop],'total':len(entries),'next_offset':stop if stop<len(entries) else None,'scope':scope}
     left={e['path']:e['value'] for e in entries}
     with store.open(payload['other_id']) as (other, stream):
         if row['extension']!=other['extension']:raise ValueError('Сравнивайте документы одного формата')
-        right={e['path']:e['value'] for e in extract(other['extension'],stream)}
+        right={e['path']:e['value'] for e in store.extract(other,stream)}
     changed=[{'path':key,'before':left.get(key),'after':right.get(key),'kind':'added' if key not in left else 'removed' if key not in right else 'changed'} for key in sorted(left.keys()|right.keys()) if key not in left or key not in right or left[key]!=right[key]]
     return {'equal':not changed,'total_changes':len(changed),'changes':changed[:500],'truncated':len(changed)>500,'scope':'Сравнение текста, таблиц и формул по позиции; оформление, изображения и вычисленные значения формул не сравниваются.'}
 

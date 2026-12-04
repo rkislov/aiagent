@@ -9,7 +9,6 @@ from uuid import uuid4
 from pathlib import Path
 
 from .model_media import model_post
-from .office import extract
 from .office_files import OfficeFiles
 
 KNOWLEDGE_TOOLS={'knowledge_list','knowledge_index','knowledge_search','knowledge_forget'}
@@ -102,9 +101,11 @@ class Knowledge:
 
     def index(self,config,file_id,collection_id='default'):
         self.validate_collections([collection_id])
-        with OfficeFiles(self.root).open(file_id) as (row, stream):
-            entries=extract(row['extension'],stream)
-        content='\n'.join(str(e['path'])+': '+str(e['value']) for e in entries)
+        store = OfficeFiles(self.root)
+        with store.open(file_id) as (row, stream):
+            entries = store.extract(row, stream)
+        content='\n'.join(str(e['path'])+': '+str(e['value']) for e in entries
+                          if e['value'] is not None and str(e['value']).strip())
         chunks=[content[i:i+2000] for i in range(0,len(content),1800)]
         if not chunks:
             raise ValueError('В документе не найден текст для индексации')

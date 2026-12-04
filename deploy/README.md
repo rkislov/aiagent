@@ -37,6 +37,16 @@ site и включите auto-renew. Проверьте HTTP-переадрес�
 Linux требует Python >=3.11, bubblewrap, libseccomp.so.2 и доступные user namespaces.
 Проверяйте выполнение навыка внутри sandbox, а не только открытие страницы.
 
+Для анализа PDF, сканов и импорта офисных форматов установите компоненты:
+
+```sh
+sudo apt-get install --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation
+```
+
+Для локального запуска на macOS доступны Poppler и Tesseract с языками `rus`
+и `eng`. Для конвертации старых офисных форматов и OpenDocument установите
+LibreOffice. Обработка выполняется без сетевого доступа во временном каталоге.
+
 ## Отдельный Nginx
 
 Шаблоны `nginx/` и системный `aiagent.service` предназначены для отдельного
