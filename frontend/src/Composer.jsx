@@ -1,6 +1,6 @@
 import React,{useState,useRef,useEffect,useLayoutEffect} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle} from 'lucide-react';
-import {OFFICE_FILE_LIMIT_MIB, uploadOfficeFile, validateOfficeFile} from './officeUpload';
+import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
 
@@ -97,7 +97,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={choose}/>
-   <input hidden ref={filePicker} type="file" accept=".docx,.xlsx,.pptx" multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить Word, Excel или PowerPoint (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
+   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
    <button type="button" className="composer-tool" title="Прикрепить фото (до 4). После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>

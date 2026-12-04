@@ -425,14 +425,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/files/{file_id}/fragments/{index}')
     def file_fragment(file_id: str, index: int):
         from superagent.integrations.document_sources import location_label
-        from superagent.integrations.office import extract
 
         if not 1 <= index <= 20_000:
             raise HTTPException(404, 'Фрагмент исходника не найден')
         store = OfficeFiles(service.root)
         try:
             with store.open(file_id) as (file, stream):
-                fragments = extract(file['extension'], stream)
+                fragments = store.extract(file, stream)
                 entry = fragments[index - 1]
         except (ValueError, IndexError):
             raise HTTPException(404, 'Фрагмент исходника недоступен в вашем пространстве') from None

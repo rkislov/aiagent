@@ -3,6 +3,8 @@
 import json
 import re
 
+from .document_import import CONVERT_FORMATS
+
 
 MARKER = re.compile(r'\[\[D([1-9][0-9]{0,5})\]\]')
 SOURCE_URL = re.compile(r'/\?source=[a-f0-9]{32}&fragment=[1-9][0-9]{0,4}')
@@ -12,6 +14,13 @@ def location_label(extension, entry):
     path = entry['path']
     parts = path.split('/')
     kind, *indices = parts
+    if extension == 'pdf':
+        return f'страница {indices[0]}'
+    if extension == 'txt':
+        return f'строка {indices[0]}'
+    if extension in {'csv', 'tsv'}:
+        return f'строка {indices[0]}, столбец {indices[1]}'
+    extension = CONVERT_FORMATS.get(extension, extension)
     if extension == 'docx':
         if kind == 'paragraph':
             return f'абзац {indices[0]}'

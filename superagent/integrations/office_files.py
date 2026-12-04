@@ -1,6 +1,7 @@
 """Private, immutable Office attachments. No caller-supplied filesystem paths."""
 import hashlib
 import io
+import json
 import os
 import re
 import sqlite3
@@ -9,10 +10,13 @@ import zipfile
 import zlib
 from contextlib import contextmanager
 from pathlib import Path
+from threading import BoundedSemaphore
 from uuid import uuid4
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
+
+from .document_import import CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, ODF_MIME, OOXML_IMPORT_PARTS, TEXT_MIME, decode_text
 
 MAX_FILE_MIB = 100
 MAX_FILE = MAX_FILE_MIB * 1024 * 1024
@@ -21,7 +25,11 @@ COPY_CHUNK_SIZE = 1024 * 1024
 HYPERLINK_PREFIXES = ('https://', 'http://', 'mailto:', 'consultantplus://')
 MIME = {'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
+        'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'} | IMPORT_MIME
+OOXML_PARTS = {'docx': 'word/document.xml', 'xlsx': 'xl/workbook.xml',
+               'pptx': 'ppt/presentation.xml'} | OOXML_IMPORT_PARTS
+ANALYSIS_VERSION = 1
+DOCUMENT_ANALYSIS = BoundedSemaphore(1)
 
 
 class OfficeFileError(ValueError):
@@ -34,10 +42,13 @@ def check_package(data, extension):
 
 def _check_package(stream, size, extension):
     if extension not in MIME:
-        raise OfficeFileError('Поддерживаются только DOCX, XLSX и PPTX')
+        raise OfficeFileError('Неподдерживаемый формат документа')
     if not 0 < size <= MAX_FILE:
         raise OfficeFileError(f'Нужен непустой файл размером до {MAX_FILE_MIB} МиБ')
     try:
+        if extension not in OOXML_PARTS and extension not in ODF_MIME:
+            _check_non_zip(stream, extension)
+            return
         with zipfile.ZipFile(stream) as archive:
             entries=archive.infolist()
             if len(entries) > 2000:
@@ -45,16 +56,20 @@ def _check_package(stream, size, extension):
             if sum(x.file_size for x in entries) > MAX_EXPANDED_MIB * 1024 * 1024:
                 raise OfficeFileError(f'Распакованный документ превышает {MAX_EXPANDED_MIB} МиБ')
             names=[x.filename for x in entries]
-            required={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}[extension]
-            if required not in names or '[Content_Types].xml' not in names:
-                raise OfficeFileError('Формат содержимого не соответствует расширению файла')
             if len(set(names)) != len(names):
                 raise OfficeFileError('Внутри Office-документа есть части с одинаковыми именами')
+            if extension in ODF_MIME:
+                if ('content.xml' not in names or 'mimetype' not in names
+                        or archive.getinfo('mimetype').file_size > 256
+                        or archive.read('mimetype') != ODF_MIME[extension].encode('ascii')):
+                    raise OfficeFileError('Формат содержимого не соответствует расширению файла')
+            elif OOXML_PARTS[extension] not in names or '[Content_Types].xml' not in names:
+                raise OfficeFileError('Формат содержимого не соответствует расширению файла')
             for entry in entries:
                 name=entry.filename.lower()
                 if entry.flag_bits & 1:
                     raise OfficeFileError('В Office-документе есть зашифрованная часть')
-                if 'vbaproject' in name:
+                if 'vbaproject' in name or (extension in ODF_MIME and name.startswith(('basic/', 'scripts/'))):
                     raise OfficeFileError('Документ содержит макросы')
                 if '/embeddings/' in name:
                     raise OfficeFileError('Документ содержит встроенный объект')
@@ -66,6 +81,10 @@ def _check_package(stream, size, extension):
                     if entry.file_size > 10_000_000:
                         raise OfficeFileError('В документе слишком большой раздел XML. Разделите документ на несколько файлов.')
                     node=ElementTree.fromstring(archive.read(entry))
+                    if extension in ODF_MIME and any(
+                        item.tag.endswith('}encryption-data') for item in node.iter()
+                    ):
+                        raise OfficeFileError('Документ защищён паролем')
                     if name.endswith('.rels'):
                         for rel in node:
                             if rel.get('TargetMode') != 'External':
@@ -86,6 +105,37 @@ def _check_package(stream, size, extension):
         raise OfficeFileError('В документе используется неподдерживаемый метод сжатия') from exc
 
 
+def _check_non_zip(stream, extension):
+    head = stream.read(1024)
+    if extension == 'pdf':
+        valid = b'%PDF-' in head
+    elif extension in LEGACY_MIME:
+        valid = head.startswith(bytes.fromhex('d0cf11e0a1b11ae1'))
+    elif extension == 'rtf':
+        valid = head.lstrip().startswith(b'{\\rtf')
+    elif extension in TEXT_MIME:
+        # Inspect a preview without treating a partial UTF-8/16 character as binary.
+        try:
+            decode_text(head, preview=True)
+        except ValueError as exc:
+            raise OfficeFileError(str(exc)) from None
+        valid = True
+    else:
+        stream.seek(0)
+        content = stream.read(10_000_001)
+        if len(content) > 10_000_000:
+            raise OfficeFileError('Раздел XML превышает 10 МБ')
+        node = ElementTree.fromstring(content)
+        namespace = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0'
+        expected = {'fodt': 'text', 'fods': 'spreadsheet', 'fodp': 'presentation'}[extension]
+        valid = node.tag == f'{{{namespace}}}document' and node.find(
+            f'{{{namespace}}}body/{{{namespace}}}{expected}') is not None
+        if node.find(f'{{{namespace}}}scripts') is not None:
+            raise OfficeFileError('Документ содержит скрипты')
+    if not valid:
+        raise OfficeFileError('Формат содержимого не соответствует расширению файла')
+
+
 class OfficeFiles:
     def __init__(self,root):
         root=Path(root).resolve()
@@ -97,6 +147,8 @@ class OfficeFiles:
         if self.db.is_symlink():raise ValueError('Недопустимая база документов')
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,name TEXT,extension TEXT,size INTEGER,sha256 TEXT,created REAL,source TEXT)')
+            db.execute('''CREATE TABLE IF NOT EXISTS analysis(
+                file TEXT PRIMARY KEY, sha256 TEXT NOT NULL, version INTEGER NOT NULL, entries TEXT NOT NULL)''')
         self.db.chmod(0o600)
 
     def connect(self):
@@ -135,6 +187,32 @@ class OfficeFiles:
     def read(self,file_id):
         with self.open(file_id) as (row, stream):
             return row, stream.read()
+
+    def extract(self, row, stream):
+        from .office import extract
+
+        extension = row['extension']
+        if extension != 'pdf' and extension not in CONVERT_FORMATS:
+            return extract(extension, stream)
+        key = (row['id'], row['sha256'], ANALYSIS_VERSION)
+        with self.connect() as db:
+            saved = db.execute('SELECT entries FROM analysis WHERE file=? AND sha256=? AND version=?', key).fetchone()
+        if saved is not None:
+            return json.loads(saved['entries'])
+        if not DOCUMENT_ANALYSIS.acquire(timeout=30):
+            raise ValueError('Сервер обрабатывает другой документ. Повторите попытку.')
+        try:
+            with self.connect() as db:
+                saved = db.execute('SELECT entries FROM analysis WHERE file=? AND sha256=? AND version=?', key).fetchone()
+            if saved is not None:
+                return json.loads(saved['entries'])
+            entries = extract(extension, stream)
+            with self.connect() as db:
+                db.execute('INSERT OR REPLACE INTO analysis VALUES (?,?,?,?)',
+                           (*key, json.dumps(entries, ensure_ascii=False)))
+        finally:
+            DOCUMENT_ANALYSIS.release()
+        return entries
 
     def list(self):
         with self.connect() as db:rows=db.execute('SELECT id FROM files ORDER BY created DESC LIMIT 100').fetchall()
