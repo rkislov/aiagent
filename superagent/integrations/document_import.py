@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 
 CONVERT_FORMATS = {
@@ -39,7 +39,11 @@ OOXML_IMPORT_PARTS = {
 TEXT_MIME = {'txt': 'text/plain', 'csv': 'text/csv', 'tsv': 'text/tab-separated-values'}
 IMPORT_MIME = ODF_MIME | LEGACY_MIME | TEXT_MIME | {
     **dict.fromkeys(('fodt', 'fods', 'fodp'), 'application/xml'),
-    **dict.fromkeys(OOXML_IMPORT_PARTS, 'application/octet-stream'),
+    'dotx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
+    'xltx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+    'xlsb': 'application/vnd.ms-excel.sheet.binary.macroenabled.12',
+    'ppsx': 'application/vnd.openxmlformats-officedocument.presentationml.slideshow',
+    'potx': 'application/vnd.openxmlformats-officedocument.presentationml.template',
     'rtf': 'application/rtf', 'pdf': 'application/pdf',
 }
 MAX_PDF_PAGES = 500
@@ -92,7 +96,7 @@ def _isolated_command(executable, args, work):
     if sys.platform.startswith('linux') and shutil.which('bwrap'):
         command = ['bwrap', '--unshare-all', '--die-with-parent', '--new-session',
                    '--clearenv', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp']
-        for directory in ('/usr', '/lib', '/lib64', '/etc/fonts', '/etc/libreoffice', '/var/cache/fontconfig'):
+        for directory in ('/usr', '/bin', '/lib', '/lib64', '/etc/fonts', '/etc/libreoffice', '/var/cache/fontconfig'):
             if Path(directory).exists():
                 command += ['--ro-bind', directory, directory]
         command += ['--bind', str(work), str(work), '--chdir', str(work)]
@@ -127,7 +131,7 @@ def _run(tool, args, work, timeout):
     environment = {'HOME': str(work), 'TMPDIR': str(work), 'PATH': '/usr/bin:/bin:/opt/homebrew/bin',
                    'LC_ALL': 'C', 'OMP_THREAD_LIMIT': '1'}
     try:
-        with (work / 'stdout').open('w+b') as output, (work / 'stderr').open('w+b') as errors:
+        with TemporaryFile(dir=work) as output, TemporaryFile(dir=work) as errors:
             result = subprocess.run(command, cwd=work, env=environment, stdin=subprocess.DEVNULL,
                                     stdout=output, stderr=errors, timeout=timeout, check=False)
             if result.returncode:

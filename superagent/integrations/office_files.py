@@ -93,8 +93,13 @@ def _check_package(stream, size, extension):
                                 raise OfficeFileError('Документ содержит внешние подключения')
                             if not rel.get('Target', '').lower().startswith(HYPERLINK_PREFIXES):
                                 raise OfficeFileError('Документ содержит гиперссылку с неподдерживаемым протоколом')
-                    if name=='[content_types].xml' and any('macroenabled' in x.get('ContentType','').lower() for x in node):
-                        raise OfficeFileError('Документ содержит макросы')
+                    if name == '[content_types].xml':
+                        for item in node:
+                            content_type = item.get('ContentType', '').lower()
+                            if extension == 'xlsb' and content_type == 'application/vnd.ms-excel.sheet.binary.macroenabled.main':
+                                continue
+                            if 'macroenabled' in content_type:
+                                raise OfficeFileError('Документ содержит макросы')
     except DefusedXmlException as exc:
         raise OfficeFileError('Документ содержит запрещённую разметку XML') from exc
     except ElementTree.ParseError as exc:

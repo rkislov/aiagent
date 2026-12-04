@@ -45,7 +45,7 @@ def test_pdf_upload_ocr_citations_and_knowledge_share_page_results(platform, mon
         assert 'contract.pdf, страница 2' in citations.resolve(entry['citation'])
         fragment = client.get(f"/api/files/{file['id']}/fragments/2").json()
         assert fragment['location'] == 'страница 2' and '15000' in fragment['text']
-        assert Knowledge(platform.root).index(platform.config.embeddings, file['id'])['indexed']
+        assert Knowledge(platform.root).index(platform.config, file['id'])['indexed']
         assert calls == ['pdfinfo', 'pdftotext', 'pdftoppm', 'tesseract']
 
 
