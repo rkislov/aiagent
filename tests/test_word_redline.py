@@ -4,6 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from fastapi.testclient import TestClient
@@ -85,6 +86,39 @@ def test_native_word_revisions_and_comments_preserve_document(platform):
         assert 'word/comments.xml' in archive.namelist()
         assert b'/comments' in archive.read('word/_rels/document.xml.rels')
         assert b'/word/comments.xml' in archive.read('[Content_Types].xml')
+
+
+@pytest.mark.parametrize(('old', 'new', 'accepted', 'linked_text'), [
+    ('поставки в договоре', 'поставок в договоре', 'Указаны старые сроки поставок в договоре.', 'старые сроки поставок'),
+    ('Указаны старые ', '', 'сроки поставки в договоре.', 'сроки поставки'),
+])
+def test_redline_preserves_hyperlink_destinations_and_tracks_text(platform, old, new, accepted, linked_text):
+    source = Document()
+    paragraph = source.add_paragraph('Указаны ')
+    hyperlink = OxmlElement('w:hyperlink')
+    url = 'https://example.test/contract'
+    hyperlink.set(qn('r:id'), paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+    for chunk in ('старые ', 'сроки ', 'поставки'):
+        run = paragraph.add_run(chunk)
+        run.underline = True
+        hyperlink.append(run._r)
+    paragraph._p.append(hyperlink)
+    paragraph.add_run(' в договоре.')
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    result = run_office(platform.root, 'office_redline', {
+        'file_id': original['id'], 'name': 'Исправления.docx',
+        'edits': [{'old': old, 'new': new, 'path': 'paragraph/1', 'comment': 'Уточнена формулировка.'}],
+    })
+    revised = Document(io.BytesIO(files.read(result['file']['id'])[1]))
+    revised_paragraph = revised.paragraphs[0]
+    saved_link, = revised_paragraph.hyperlinks
+    assert saved_link.url == url
+    assert effective_text(revised_paragraph._p, accept=False) == paragraph.text
+    assert effective_text(revised_paragraph._p, accept=True) == accepted
+    assert effective_text(saved_link._element, accept=True) == linked_text
+    assert saved_link._element.xpath('./w:del/w:r/w:rPr/w:u')
+    assert list(revised.comments)[0].text == 'Уточнена формулировка.'
 
 
 @pytest.mark.parametrize('operation', ['office_redline', 'office_compare_redline'])
