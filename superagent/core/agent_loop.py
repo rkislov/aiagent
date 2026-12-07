@@ -261,6 +261,7 @@ class AgentRunner:
                 fn = call.get("function", {})
                 skill_name = fn.get("name", "")
                 payload, status, output = None, "ok", None
+                word_review = save_word = None
                 try:
                     if stopped():
                         status = "denied"
@@ -289,6 +290,17 @@ class AgentRunner:
                     if self.builtins and skill_name in KNOWLEDGE_TOOLS|{'image_generate'}:
                         from superagent.integrations.hub import Hub
                         media_hub=Hub(self.builtins.config.model_copy(deep=True),root=self.builtins.root,registry=self.registry,knowledge_scope=knowledge)
+                    if skill_name == 'office_redline' and self.builtins:
+                        from superagent.integrations.office import prepare_office_redline
+                        yield {'type': 'word_preflight'}
+                        checks, save_word = prepare_office_redline(self.builtins.root, payload)
+                        word_review = {'checks': checks, 'name': payload['name'], 'edits': payload['edits']}
+                        ready_edits = [edit for edit, check in zip(payload['edits'], checks) if check['status'] == 'ready']
+                        issues = [{'number': check['number'], 'reason': self.audit.redact(check['reason'])}
+                                  for check in checks if check['status'] == 'invalid']
+                        if not ready_edits:
+                            output = {'error': 'В пакете нет готовых к сохранению правок.', 'issues': issues}
+                            raise ValueError(output['error'])
                     needs_confirmation = skill_name in __import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS or skill.irreversible or skill.permissions.subprocess or bool(skill.permissions.filesystem or skill.permissions.network) or skill_name in agent.confirmation_required
                     if skill_name in ('schedule_list','office_list','knowledge_list') and skill_name not in agent.confirmation_required:
                         needs_confirmation = False
@@ -298,6 +310,11 @@ class AgentRunner:
                         approval = {"type": "confirmation", "id": uuid4().hex, "skill": skill_name, "input": payload,
                                     "permissions": skill.permissions.model_dump()}
                         if write_plan is not None: approval['preview'] = write_plan.preview
+                        if word_review is not None:
+                            approval['word_review'] = word_review
+                            approval['preview'] = {'name': payload['name'], 'ready': len(ready_edits),
+                                                   'invalid': len(issues), 'unchanged': len(checks) - len(ready_edits) - len(issues),
+                                                   'notice': 'Подтверждение сохраняет только готовые правки. Полный список доступен в aiagent.'}
                         if shodan_config is not None: approval['preview'] = shodan_preview
                         if skill_name == 'security_osint':
                             if payload['mode'] == 'advisories':
@@ -314,16 +331,27 @@ class AgentRunner:
                             approval['preview']={'operation':skill_name,'input':payload,'provider':cfg.provider,'model':cfg.model,'api_url':provider_cfg.base_url if provider_cfg else '', 'notice':notice}
                         progress('confirmation', skill_name)
                         yield approval
-                        if confirm is None or not confirm(approval) or stopped():
+                        decision = confirm(approval) if confirm is not None else False
+                        if decision == 'repair' and word_review is not None and issues and not stopped():
+                            output = {'error': 'Пользователь просит исправить проблемные правки и повторно представить весь пакет для подтверждения. Готовые правки сохрани в предложении. Файл ещё не сохранён.',
+                                      'issues': issues, 'repair_requested': True}
+                            raise ValueError(output['error'])
+                        if not decision or decision == 'repair' or stopped():
                             status = "denied"
                             raise PermissionError("Action denied: explicit confirmation was not received")
                     progress('skill', skill_name)
-                    yield {"type": "skill_start", "skill": skill_name, "input": payload}
+                    executable = {**payload, 'edits': ready_edits} if word_review is not None else payload
+                    yield {"type": "skill_start", "skill": skill_name, "input": executable}
                     from superagent.integrations.catalog import BUILTINS
                     if shodan_config is not None:
                         if shodan_config != self.builtins.config.connections.shodan:
                             raise ValueError('Подключение Shodan изменилось. Запустите проверку ещё раз.')
                         output = {'shodan': check_inventory(shodan_config)}
+                    elif word_review is not None:
+                        output = {**save_word(), 'skipped_edits': [issue['number'] for issue in issues],
+                                  'unchanged_edits': [check['number'] for check in checks if check['status'] == 'unchanged']}
+                        if issues:
+                            output['notice'] = 'По решению пользователя проблемные правки пропущены. Укажи их номера в ответе.'
                     else:
                         output = write_plan.execute(confirmed=True) if write_plan is not None else media_hub.run(skill_name,payload) if media_hub is not None else self.builtins.run(skill_name, payload) if skill_name in BUILTINS and self.builtins else self.executor.run(skill, payload, code)
                     if skill_name in agent.skill_models and write_plan is None:
@@ -340,7 +368,10 @@ class AgentRunner:
                         output = {**output, "model_analysis": response.get("content"), "analysis_model": ref}
                 except Exception as exc:
                     status = status if status == "denied" else "error"
-                    output = {"error": self.audit.redact(str(exc))}
+                    if not output or 'issues' not in output:
+                        output = {"error": self.audit.redact(str(exc))}
+                finally:
+                    save_word = None
                 if word_file:
                     word_read |= skill_name == 'office_read' and status == 'ok'
                     word_saved |= skill_name == 'office_redline' and status == 'ok' and bool(output.get('file'))
@@ -352,6 +383,9 @@ class AgentRunner:
                 self.audit.record(agent=name, kind="skill", skill=skill_name, input=payload, output=output, status=status,
                                   duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
                 append({"role": "tool", "tool_call_id": call.get("id", ""), "name": skill_name, "content": json.dumps(output, ensure_ascii=False)})
-                yield {"type": "skill_result", "skill": skill_name, "output": output, "status": status}
+                event = {"type": "skill_result", "skill": skill_name, "output": output, "status": status}
+                if word_review is not None and status == 'error' and 'issues' in output:
+                    event['word_review'] = word_review
+                yield event
         self.audit.record(agent=name, kind="run", status="limit", output={"error": "max_steps reached"}, session_id=session_id)
         yield {"type": "error", "error": f"Agent stopped after max_steps={agent.max_steps}"}

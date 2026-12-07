@@ -82,3 +82,11 @@ details summary { cursor: pointer; }
 .change del { color: var(--deletion); }
 .change ins { color: var(--addition); }
 .answer { white-space: pre-wrap; }
+#approval-changes:not(:empty), #preflight-errors {
+  max-height: min(45vh, 23rem);
+  overflow: auto;
+  padding-inline-end: 4px;
+}
+#approval-changes > details > summary, #preflight-errors > details > summary { font-weight: 600; }
+.review-edit { margin-inline-start: 12px; }
+.review-issue { color: var(--error); margin: 5px 0; }

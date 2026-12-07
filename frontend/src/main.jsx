@@ -2,6 +2,7 @@ import ChatToolbar, {NavigationToggle} from './ChatToolbar';
 import WorkspaceSidebar from './WorkspaceSidebar';
 import Audit from './Audit';
 import PendingApprovals from './PendingApprovals';
+import WordReview from './WordReview';
 import Schedules from './Schedules';
 import Releases from './Releases';
 import {readEvents, readPollingEvents} from './stream';
@@ -225,8 +226,8 @@ function App({accountMenu}) {
       setMessages(current => current.map(message => message.messageId === messageId ? {...message, rating: result.rating} : message));
     }
   }
-  function markDecision(id, approved, expired = false) {
-    setMessages(current => current.map(m => m.id === id ? {...m, decision: expired ? 'expired' : approved ? 'approved' : 'denied'} : m));
+  function markDecision(id, approved, expired = false, repair = false) {
+    setMessages(current => current.map(m => m.id === id ? {...m, decision: expired ? 'expired' : approved ? 'approved' : repair ? 'repair' : 'denied'} : m));
     setApprovalRevision(value => value + 1);
   }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false) {
@@ -239,13 +240,14 @@ function App({accountMenu}) {
       const currentReply = activeReply;
       if(event.type==='session')setRunStatus('Модель готовит ответ…');
       if(event.type==='delta')setRunStatus('Получаю ответ…');
+      if(event.type==='word_preflight'){setActiveSkill('office_redline');setRunStatus('Проверяю все правки Word…');}
       if(event.type==='confirmation') {
         setRunStatus('Требуется ваше подтверждение в панели над диалогом');
         setApprovalRevision(value => value + 1);
       }
       if(event.type==='confirmation_result') {
-        markDecision(event.id, event.approved, event.expired);
-        setRunStatus(event.approved ? 'Разрешение получено…' : 'Модель обрабатывает результат…');
+        markDecision(event.id, event.approved, event.expired, event.repair);
+        setRunStatus(event.approved ? 'Разрешение получено…' : event.repair ? 'Агент уточняет правки…' : 'Модель обрабатывает результат…');
       }
       if(event.type==='skill_start'){setActiveSkill(event.skill);setRunStatus('Выполняется: '+event.skill)}
       if(event.type==='confirmation')setActiveSkill(null);
@@ -254,7 +256,7 @@ function App({accountMenu}) {
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') setMessages(current => [...current.filter(m => m.id !== currentReply || m.text), {role: event.type === 'confirmation' ? 'confirmation' : 'tool', ...event, status: 'running'}]);
       if (event.type === 'skill_result') {
-        setActiveSkill(null);setRunStatus('Модель обрабатывает результат…');
+        setActiveSkill(null);setRunStatus(event.output?.repair_requested ? 'Агент уточняет правки…' : 'Модель обрабатывает результат…');
         const nextReply = crypto.randomUUID(); activeReply = nextReply;
         setMessages(current => {
           const index = current.findLastIndex(m => m.role === 'tool' && m.skill === event.skill && m.status === 'running');
@@ -325,7 +327,7 @@ function App({accountMenu}) {
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}/>
         <div className="chat-scroll">
           {!messages.length ? <div className="welcome chat-welcome"><div className="hero-mark"><Workflow size={32} strokeWidth={1.4}/><span className="sparkle"><Sparkles size={14}/></span></div><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><div className="suggestion-grid">{[{icon: FileText, title: 'Разобрать входящие', text: 'Классифицировать письма и собрать отчёт', prompt: '{"messages":[{"subject":"Счёт на оплату","body":"Срочно оплатить до пятницы"},{"subject":"Стоимость внедрения","body":"Хотим купить решение для команды"},{"subject":"Встреча команды","body":"В четверг в 11:00"}]}'}, {icon: ShieldCheck, title: 'Сохранить результат', text: 'Попробовать действие с подтверждением', prompt: 'Сохрани отчёт: входящие письма обработаны, два запроса переданы в работу.'}].map((item, i) => <button className="suggestion floating-tile rounded-2xl" key={i} onClick={() => send(item.prompt)} disabled={!agent}><span className={'suggestion-icon color-' + i}><item.icon size={19}/></span><strong>{item.title}<ArrowRight size={15}/></strong><small>{item.text}</small></button>)}</div><div className="trust-line"><ShieldCheck size={14}/>Навыки изолированы<span>·</span>Действия под вашим контролем</div></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text}/>}
-{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : 'Ошибка'}</span><ChevronDown size={13}/></summary><pre>{pretty(m.output || m.input)}</pre></details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
+{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         {busy&&<SkillActivity skill={activeSkill} statusText={runStatus} started={runStarted}/>}
         <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy} input={input} setInput={setInput} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>

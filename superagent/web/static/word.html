@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>aiagent для Word</title>
-  <link rel="stylesheet" href="/static/word.css?v=3">
+  <link rel="stylesheet" href="/static/word.css?v=4">
   <script src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
-  <script type="module" src="/static/word.mjs?v=7"></script>
+  <script type="module" src="/static/word.mjs?v=8"></script>
 </head>
 <body>
   <main>
@@ -46,8 +46,13 @@
       <div id="approval-changes"></div>
       <div class="actions">
         <button id="approve" type="button" class="primary">Разрешить</button>
+        <button id="repair" type="button" hidden>Вернуть агенту на исправление</button>
         <button id="reject" type="button">Отклонить</button>
       </div>
+    </section>
+    <section id="preflight-failure" class="card" aria-labelledby="preflight-title" hidden>
+      <h2 id="preflight-title">Проверка правок</h2>
+      <div id="preflight-errors"></div>
     </section>
     <section id="result" class="card" aria-labelledby="result-title" hidden>
       <h2 id="result-title">Результат</h2>

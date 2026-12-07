@@ -212,7 +212,42 @@ def save_redline(document):
     return output.getvalue()
 
 
-def redline(stream, edits, *, patches=None, corrected_anchors=None):
+def apply_redline_edit(document, edit, all_paragraphs, by_path, ids, stamp):
+    fields(edit, {'old', 'new', 'path', 'comment'})
+    old, new = text(edit.get('old', '')), text(edit.get('new', ''))
+    reason = text(edit.get('comment', ''))
+    path = edit.get('path', '')
+    if not old or not isinstance(path, str):
+        raise ValueError('Укажите уникальный исходный фрагмент old и новое значение new')
+    if re.search(r'[\ud800-\udfff\ufffe\uffff]', new + reason):
+        raise ValueError('Правка или комментарий содержит недопустимые символы Word')
+    if old == new:
+        if reason:
+            raise ValueError('Комментарий к правке требует изменения текста: old и new совпадают')
+        return [], None
+    matches = list(by_path.get(path, ())) if path else all_paragraphs
+    if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
+        replace_cell(document, matches, new, reason, ids, stamp)
+        return [[0, len(old), new]], None
+    original = None
+    try:
+        runs, start = find_text(matches, old)
+    except FragmentNotFound:
+        original = None if new or not path.startswith('paragraph/') else original_paragraph_for_deletion(matches, old)
+        if original is None:
+            raise
+        runs, start = find_text(matches, original)
+        old = original
+    changes = list(word_changes(old, new))
+    revisions = []
+    for begin, end, replacement in reversed(changes):
+        revisions[:0] = apply_edit(runs, start + begin, start + end, replacement, ids, stamp)
+    if reason:
+        add_comment(document, revisions, reason)
+    return [list(change) for change in changes], original
+
+
+def prepare_redline(stream, edits, *, patches=None, corrected_anchors=None, checks=None):
     if not isinstance(edits, list) or not edits:
         raise ValueError('Укажите непустой список правок')
     bounded(edits)
@@ -225,47 +260,32 @@ def redline(stream, edits, *, patches=None, corrected_anchors=None):
     ids, stamp = revision_context(document)
     applied = 0
     for index, edit in enumerate(edits):
-        fields(edit, {'old', 'new', 'path', 'comment'})
-        old, new = text(edit.get('old', '')), text(edit.get('new', ''))
-        reason = text(edit.get('comment', ''))
-        path = edit.get('path', '')
-        if not old or not isinstance(path, str):
-            raise ValueError('Укажите уникальный исходный фрагмент old и новое значение new')
-        if old == new:
-            if reason:
-                raise ValueError('Комментарий к правке требует изменения текста: old и new совпадают')
-            if patches is not None:
-                patches.append([])
-            continue
-        applied += 1
-        matches = list(by_path.get(path, ())) if path else all_paragraphs
-        if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
-            replace_cell(document, matches, new, reason, ids, stamp)
-            if patches is not None:
-                # Word can apply a cell structure change as a whole-cell operation.
-                patches.append([[0, len(old), new]])
-            continue
         try:
-            runs, start = find_text(matches, old)
-        except FragmentNotFound:
-            original = None if new or not path.startswith('paragraph/') else original_paragraph_for_deletion(matches, old)
-            if original is None:
+            patch, original = apply_redline_edit(document, edit, all_paragraphs, by_path, ids, stamp)
+        except ValueError as exc:
+            if checks is None:
                 raise
-            runs, start = find_text(matches, original)
-            old = original
-            if corrected_anchors is not None:
-                corrected_anchors[str(index)] = original
-        changes = list(word_changes(old, new))
-        revisions = []
-        for begin, end, replacement in reversed(changes):
-            revisions[:0] = apply_edit(runs, start + begin, start + end, replacement, ids, stamp)
-        if reason:
-            add_comment(document, revisions, reason)
+            checks.append({'number': index + 1, 'status': 'invalid', 'reason': str(exc)})
+            continue
+        if checks is not None:
+            check = {'number': index + 1, 'status': 'ready' if patch else 'unchanged'}
+            if original is not None:
+                check['matched_old'] = original
+            checks.append(check)
+            if not patch:
+                continue
+        if original is not None and corrected_anchors is not None:
+            corrected_anchors[str(applied if checks is not None else index)] = original
         if patches is not None:
-            patches.append([list(change) for change in changes])
-    if not applied:
+            patches.append(patch)
+        applied += bool(patch)
+    if not applied and checks is None:
         raise ValueError('В списке нет изменений текста: во всех правках old и new совпадают')
-    return save_redline(document)
+    return document
+
+
+def redline(stream, edits, *, patches=None, corrected_anchors=None):
+    return save_redline(prepare_redline(stream, edits, patches=patches, corrected_anchors=corrected_anchors))
 
 
 PARAGRAPH = qn('w:p')
@@ -339,12 +359,23 @@ def replace_cell(document, paragraphs, new, reason, ids, stamp):
 
 def compare_paragraphs(container, left, right, boundary, ids, stamp):
     before, after = [p.text for p in left], [p.text for p in right]
-    for kind, a, b, c, d in SequenceMatcher(None, before, after).get_opcodes():
+    operations = SequenceMatcher(None, before, after).get_opcodes()
+    # Check every changed paragraph before mutating a cell. A rejected cell
+    # replacement must leave the working document intact for subsequent edits.
+    for kind, a, b, c, d in operations:
+        if kind == 'equal':
+            continue
+        for paragraph in [*left[a:b], *right[c:d]]:
+            plain_text(paragraph)
+        for paragraph in left[a + min(b - a, d - c):b]:
+            if paragraph.find(f"{PROPERTIES}/{qn('w:sectPr')}") is not None:
+                raise ValueError('Изменена граница раздела Word. Используйте точечные правки DOCX.')
+    for kind, a, b, c, d in operations:
         if kind == 'equal':
             continue
         paired = min(b - a, d - c)
         for original, revised in zip(left[a:a + paired], right[c:c + paired]):
-            old, new = plain_text(original), plain_text(revised)
+            old, new = original.text, revised.text
             if old == new:
                 continue
             if not old:
@@ -353,12 +384,12 @@ def compare_paragraphs(container, left, right, boundary, ids, stamp):
             for start, end, new_text in reversed(list(word_changes(old, new))):
                 apply_edit(runs, start, end, new_text, ids, stamp)
         for paragraph in left[a + paired:b]:
-            old = plain_text(paragraph)
+            old = paragraph.text
             mark_paragraph(paragraph, 'w:del', ids, stamp)
             if old:
                 apply_edit([r for r in paragraph if editable_run(r)], 0, len(old), '', ids, stamp)
         for revised in right[c + paired:d]:
-            value = plain_text(revised)
+            value = revised.text
             inserted = OxmlElement('w:p')
             mark_paragraph(inserted, 'w:ins', ids, stamp)
             if value:

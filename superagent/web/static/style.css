@@ -289,3 +289,13 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .voice-live[data-state="listening"] .voice-wave i:nth-child(4){animation-delay:-.18s}
 @keyframes voice-wave{from{transform:scaleY(.28)}to{transform:scaleY(1)}}
 @media(prefers-reduced-motion:reduce){.voice-live[data-state="listening"] .voice-wave i{animation:none;transform:scaleY(.72)}}
+.word-preflight{display:grid;gap:4px;padding-block:6px;min-width:0}
+.word-preflight-file,.word-preflight-edit p{overflow-wrap:anywhere}
+.word-preflight-group>summary,.word-preflight-edit>summary{cursor:pointer;color:var(--text)}
+.word-preflight-group>summary{font-weight:600}
+.word-preflight-group ol{padding:0 0 0 14px;margin:6px 0;list-style:none}
+.word-preflight-edit{padding:4px 0}
+.word-preflight-edit p{margin:4px 0;white-space:pre-wrap}
+.word-preflight-issue,.word-preflight-edit del{color:var(--review-issue,#ffaaa0)}
+.word-preflight-edit ins{color:var(--review-ready,#9ce0b8)}
+[data-theme="light"] .word-preflight{--review-issue:#a12c23;--review-ready:#176447}
