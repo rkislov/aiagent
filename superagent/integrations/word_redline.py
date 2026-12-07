@@ -182,11 +182,15 @@ def save_redline(document):
 
 
 def redline(stream, edits, *, patches=None):
+    if not isinstance(edits, list) or not edits:
+        raise ValueError('Укажите непустой список правок')
     bounded(edits)
-    if not isinstance(edits, list) or not 1 <= len(edits) <= 100:
-        raise ValueError('Укажите от 1 до 100 правок')
     document = Document(stream)
     paragraphs = list(targets(document))
+    all_paragraphs = list(dict.fromkeys(paragraph for _, paragraph in paragraphs))
+    by_path = {}
+    for location, paragraph in paragraphs:
+        by_path.setdefault(location, {})[paragraph] = None
     ids, stamp = revision_context(document)
     applied = 0
     for edit in edits:
@@ -203,7 +207,7 @@ def redline(stream, edits, *, patches=None):
                 patches.append([])
             continue
         applied += 1
-        matches = list(dict.fromkeys(paragraph for location, paragraph in paragraphs if not path or location == path))
+        matches = list(by_path.get(path, ())) if path else all_paragraphs
         if path.startswith('table/') and len(matches) > 1 and old == '\n'.join(p.text for p in matches):
             replace_cell(document, matches, new, reason, ids, stamp)
             if patches is not None:
