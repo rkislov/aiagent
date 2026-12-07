@@ -170,3 +170,12 @@ test('ambiguous and overlapping plan items are not applied directly', () => {
   assert.throws(() => planWordEdits({scope:'full', text:original, body:original},
     [edit, {old:' — пять', new:' — семь'}]), /пересекающиеся/);
 });
+
+test('matches a corrected paragraph deletion against the actual Word text', () => {
+  const text = 'Порядок поставки предусмотрен пунктом 104.';
+  const snapshot = {scope: 'full', text, body: text};
+  const edits = [{path: 'paragraph/1', old: text.replace('поставки', 'поствки'), new: ''}];
+  const [edit] = planWordEdits(snapshot, edits, [[[0, text.length, '']]], {'0': text});
+  assert.equal(edit.old, text);
+  assert.deepEqual(edit.changes, [[0, text.length, '']]);
+});

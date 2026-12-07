@@ -17,11 +17,12 @@ export async function readWordSnapshot(scope) {
   });
 }
 
-export function planWordEdits(snapshot, edits, patches) {
+export function planWordEdits(snapshot, edits, patches, correctedAnchors = {}) {
   if (snapshot.scope === 'selection' && !uniqueText(snapshot.body, snapshot.text)) {
     throw new Error('В документе есть одинаковые выделения. Откройте копию с правками.');
   }
-  const plan = edits.flatMap((edit, index) => {
+  const plan = edits.flatMap((item, index) => {
+    const edit = {...item, old: correctedAnchors[index] ?? item.old};
     const patch = patches?.[index];
     if (patch?.length === 0 && edit.old === edit.new && !edit.comment) return [];
     const old = normalize(edit.old);
@@ -175,8 +176,8 @@ async function revisionRanges(context, entries) {
   return operations;
 }
 
-export async function applyWordEdits(snapshot, edits, patches) {
-  const plan = planWordEdits(snapshot, edits, patches);
+export async function applyWordEdits(snapshot, edits, patches, correctedAnchors) {
+  const plan = planWordEdits(snapshot, edits, patches, correctedAnchors);
   return Word.run(async context => {
     const document = context.document;
     const body = document.body;
