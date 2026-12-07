@@ -26,6 +26,24 @@ def save_docx(files, name, document):
     return files.save(name, buffer.getvalue())
 
 
+def test_redline_accepts_more_than_one_hundred_edits(platform):
+    source = Document()
+    edits = []
+    for number in range(1, 105):
+        source.add_paragraph('Срок: пять дней.')
+        edits.append({'old': 'пять', 'new': 'семь', 'path': f'paragraph/{number}'})
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    result = run_office(platform.root, 'office_redline', {
+        'file_id': original['id'], 'name': 'Исправления.docx', 'edits': edits,
+    })
+    revised = Document(io.BytesIO(files.read(result['file']['id'])[1]))
+    assert len(result['word_patch']) == len(revised.paragraphs) == 104
+    for paragraph in revised.paragraphs:
+        assert effective_text(paragraph._p, accept=True) == 'Срок: семь дней.'
+        assert effective_text(paragraph._p, accept=False) == 'Срок: пять дней.'
+
+
 def test_native_word_revisions_and_comments_preserve_document(platform):
     source = Document()
     paragraph = source.add_paragraph('Срок: ', style='List Number')
