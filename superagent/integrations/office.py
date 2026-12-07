@@ -273,6 +273,26 @@ def extract(extension,data):
     return entries
 
 
+def prepare_office_redline(root, payload):
+    from .word_redline import prepare_redline, save_redline
+
+    store = OfficeFiles(root)
+    name = payload['name']
+    if len(name) > 180 or any(c in name for c in '/\\\r\n\x00'):
+        raise ValueError('Укажите имя файла без каталогов (до 180 символов)')
+    checks, patches, anchors = [], [], {}
+    with store.open(payload['file_id']) as (row, stream):
+        if row['extension'] != 'docx' or not name.lower().endswith('.docx'):
+            raise ValueError('Рецензирование Word требует исходный и выходной DOCX')
+        document = prepare_redline(stream, payload['edits'], patches=patches, corrected_anchors=anchors, checks=checks)
+
+    def save():
+        return {'file': store.save(name, save_redline(document), row['id']),
+                'word_patch': patches, 'word_corrected_anchors': anchors}
+
+    return checks, save
+
+
 def run_office(root,name,payload):
     store=OfficeFiles(root)
     if name=='office_list':return {'files':store.list()}

@@ -82,6 +82,7 @@ class ImportConversation(StrictModel):
 
 class Decision(StrictModel):
     approved: bool
+    repair: bool = False
 
 
 class Feedback(StrictModel):
@@ -94,6 +95,7 @@ class Pending:
     deadline: float
     event: threading.Event = field(default_factory=threading.Event)
     approved: bool = False
+    repair: bool = False
     cancelled: threading.Event | None = None
     owner: str | None = None
     word_run: str | None = None
@@ -918,7 +920,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             approvals = [item.details for item in pending.values() if item.owner == requester and approval_open(item)]
         return JSONResponse(approvals, headers={'Cache-Control': 'no-store'})
 
-    def decide_confirmation(approval_id, approved, request, *, word_run=None):
+    def decide_confirmation(approval_id, decision, request, *, word_run=None):
         with pending_lock:
             item = pending.get(approval_id)
             if item is not None and auth and item.owner != request.state.user["id"]:
@@ -927,13 +929,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 raise HTTPException(404, "Confirmation expired or already resolved")
             if word_run is not None and (item.word_run != word_run or item.details['skill'] not in {'office_read', 'office_redline'}):
                 raise HTTPException(404, 'Подтверждение не относится к этому запросу Word')
-            item.approved = approved
+            if decision.repair and (decision.approved or not any(
+                check['status'] == 'invalid' for check in item.details.get('word_review', {}).get('checks', [])
+            )):
+                raise HTTPException(400, 'Запрос на исправление доступен для пакета с проблемными правками')
+            item.approved = decision.approved
+            item.repair = decision.repair
             item.event.set()
         return {"ok": True}
 
     @app.post("/api/confirmations/{approval_id}")
     def decide(approval_id: str, decision: Decision, request: Request):
-        return decide_confirmation(approval_id, decision.approved, request)
+        return decide_confirmation(approval_id, decision, request)
 
     def find_poll_run(run_id, request, *, word=False):
         with streams_lock:
@@ -948,7 +955,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def confirm_word_run(run_id: str, approval_id: str, decision: Decision, request: Request):
         require_word(request)
         find_poll_run(run_id, request, word=True)
-        return decide_confirmation(approval_id, decision.approved, request, word_run=run_id)
+        return decide_confirmation(approval_id, decision, request, word_run=run_id)
 
     @app.get('/api/chat/runs/{run_id}')
     def poll_chat(run_id: str, request: Request):
@@ -1052,8 +1059,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 pending.pop(event["id"], None)
             expired = not item.event.is_set()
             approved = not expired and item.approved and not cancellation.is_set()
-            emit({'type': 'confirmation_result', 'id': event['id'], 'approved': approved, 'expired': expired})
-            return approved
+            repair = not expired and item.repair and not cancellation.is_set()
+            emit({'type': 'confirmation_result', 'id': event['id'], 'approved': approved, 'expired': expired, 'repair': repair})
+            return 'repair' if repair else approved
 
         def worker():
             try:

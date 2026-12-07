@@ -1,6 +1,8 @@
 import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=5';
 import {fitPromptHeight, watchPromptWidth} from './prompt-height.mjs?v=1';
 
+import {wordApprovalLabel, wordReviewGroups} from './word-preflight.mjs?v=1';
+
 const element = id => document.getElementById(id);
 const filesPath = '/api/v1/word/files';
 const wordRunsPath = '/api/v1/word/runs';
@@ -118,29 +120,64 @@ function setBusy(busy) {
   element('stop').hidden = !busy;
 }
 
+function displayChecks(container, review) {
+  container.replaceChildren();
+  for (const group of wordReviewGroups(review)) {
+    if (!group.checks.length) continue;
+    const section = document.createElement('details');
+    section.open = group.status === 'invalid';
+    const heading = document.createElement('summary');
+    heading.textContent = `${group.title} · ${group.checks.length}`;
+    section.append(heading);
+    for (const check of group.checks) {
+      const edit = review.edits[check.number - 1];
+      const details = document.createElement('details');
+      details.className = 'review-edit';
+      details.open = Boolean(check.reason);
+      const summary = document.createElement('summary');
+      summary.textContent = `Правка №${check.number}`;
+      if (typeof edit?.path === 'string' && edit.path) summary.textContent += ` · ${edit.path}`;
+      details.append(summary);
+      if (check.reason) {
+        const reason = document.createElement('p');
+        reason.className = 'review-issue';
+        reason.textContent = check.reason;
+        details.append(reason);
+      }
+      for (const [tag, value] of [
+        ['span', check.matched_old && 'Исходный фрагмент уточнён по документу.'],
+        ['del', check.matched_old ?? edit?.old], ['ins', edit?.new], ['span', edit?.comment],
+      ]) {
+        if (typeof value !== 'string' || !value) continue;
+        const paragraph = document.createElement('p');
+        paragraph.className = 'change';
+        const content = document.createElement(tag);
+        content.textContent = value;
+        paragraph.append(content);
+        details.append(paragraph);
+      }
+      section.append(details);
+    }
+    container.append(section);
+  }
+}
+
 function displayApproval(event) {
   approval = event.id;
-  const edits = event.input?.edits || [];
-  element('approval-description').textContent = event.skill === 'office_redline'
-    ? `Сохранить отдельный DOCX с исправлениями Word (${edits.length})?`
-    : 'Разрешить агенту прочитать текст отправленного документа?';
+  const review = event.word_review;
   const list = element('approval-changes');
-  list.replaceChildren();
-  for (const [index, edit] of edits.entries()) {
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
-    summary.textContent = edit.path ? `Правка ${index + 1} · ${edit.path}` : `Правка ${index + 1}`;
-    details.append(summary);
-    for (const [tag, text] of [['del', edit.old], ['ins', edit.new], ['span', edit.comment]]) {
-      if (!text) continue;
-      const paragraph = document.createElement('p');
-      paragraph.className = 'change';
-      const value = document.createElement(tag);
-      value.textContent = text;
-      paragraph.append(value);
-      details.append(paragraph);
-    }
-    list.append(details);
+  element('approval-title').textContent = review ? 'Проверка правок' : 'Подтвердите действие';
+  element('approval-description').textContent = review
+    ? review.name
+    : 'Разрешить агенту прочитать текст отправленного документа?';
+  element('approve').textContent = review ? wordApprovalLabel(review) : 'Разрешить';
+  element('repair').hidden = !review?.checks.some(check => check.status === 'invalid');
+  if (review) {
+    displayChecks(list, review);
+    element('preflight-failure').hidden = true;
+    showError();
+  } else {
+    list.replaceChildren();
   }
   element('approval').hidden = false;
   element('approval').scrollIntoView({block: 'nearest'});
@@ -171,13 +208,16 @@ async function poll(current) {
     signal.throwIfAborted();
     for (const event of batch.events) {
       switch (event.type) {
+        case 'word_preflight':
+          status('Проверяю все правки Word…');
+          break;
         case 'confirmation':
           displayApproval(event);
           break;
         case 'confirmation_result':
           approval = null;
           element('approval').hidden = true;
-          status(event.expired ? 'Подтверждение истекло' : 'Агент продолжает работу…');
+          status(event.expired ? 'Подтверждение истекло' : event.repair ? 'Агент уточняет правки…' : 'Агент продолжает работу…');
           break;
         case 'skill_start':
           if (event.skill === 'office_redline') current.edits = event.input?.edits;
@@ -188,7 +228,11 @@ async function poll(current) {
             displayFile(event.output.file, current, event.output.word_patch, event.output.word_corrected_anchors);
             showError();
           } else if (event.status === 'error') {
-            showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
+            if (event.word_review && !event.output?.repair_requested) {
+              displayChecks(element('preflight-errors'), event.word_review);
+              element('preflight-failure').hidden = false;
+            }
+            if (!event.output?.repair_requested) showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
           }
           status('Агент готовит ответ…');
           break;
@@ -212,6 +256,8 @@ async function poll(current) {
 }
 
 function clearResult() {
+  element('preflight-failure').hidden = true;
+  element('preflight-errors').replaceChildren();
   resultFile = null;
   applicable = null;
   element('apply').hidden = true;
@@ -356,13 +402,13 @@ element('review').addEventListener('submit', async event => {
 
 element('stop').addEventListener('click', stop);
 
-async function decide(approved) {
+async function decide(approved, repair = false) {
   const current = operation;
   if (!current || !approval) return;
   const id = approval;
-  element('approve').disabled = element('reject').disabled = true;
+  element('approve').disabled = element('repair').disabled = element('reject').disabled = true;
   try {
-    await request(`${wordRunsPath}/${current.id}/confirmations/${id}`, {body: {approved}, signal: current.controller.signal});
+    await request(`${wordRunsPath}/${current.id}/confirmations/${id}`, {body: {approved, repair}, signal: current.controller.signal});
     if (approval === id) {
       element('approval').hidden = true;
       status('Агент продолжает работу…');
@@ -370,11 +416,12 @@ async function decide(approved) {
   } catch (error) {
     if (!current.controller.signal.aborted && approval === id) showError(error.message);
   } finally {
-    element('approve').disabled = element('reject').disabled = false;
+    element('approve').disabled = element('repair').disabled = element('reject').disabled = false;
   }
 }
 
 element('approve').addEventListener('click', () => decide(true));
+element('repair').addEventListener('click', () => decide(false, true));
 element('reject').addEventListener('click', () => decide(false));
 
 async function openResult(inWord) {

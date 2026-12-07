@@ -9,7 +9,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from fastapi.testclient import TestClient
 
-from superagent.integrations.office import run_office
+from superagent.integrations.office import prepare_office_redline, run_office
 from superagent.integrations.office_files import OfficeFiles
 from superagent.web.app import create_app
 
@@ -43,6 +43,65 @@ def test_redline_accepts_more_than_one_hundred_edits(platform):
     for paragraph in revised.paragraphs:
         assert effective_text(paragraph._p, accept=True) == 'Срок: семь дней.'
         assert effective_text(paragraph._p, accept=False) == 'Срок: пять дней.'
+
+
+def test_preflight_validates_entire_batch_and_invalid_cell_leaves_no_partial_changes(platform):
+    source = Document()
+    cell = source.add_table(rows=1, cols=1).cell(0, 0)
+    cell.text = 'AAA'
+    second = cell.add_paragraph('BBB')
+    field_run = second.add_run()
+    field_run._r.append(OxmlElement('w:fldChar'))
+    edits = [{'old': 'AAA\nBBB', 'new': 'CCC\nDDD', 'path': 'table/1/1/1'},
+             {'old': 'AAA', 'new': 'EEE', 'path': 'table/1/1/1'},
+             {'old': 'AAA', 'new': 'FFF', 'path': 'table/1/1/1'}]
+    for number in range(1, 104):
+        source.add_paragraph('Пять дней.')
+        edits.append({'old': 'Пять', 'new': 'Семь', 'path': f'paragraph/{number}'})
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    checks, save = prepare_office_redline(platform.root, {
+        'file_id': original['id'], 'name': 'Исправления.docx', 'edits': edits,
+    })
+    assert len(files.list()) == 1
+    assert len(checks) == 106
+    assert checks[0]['status'] == 'invalid' and 'поле' in checks[0]['reason']
+    assert checks[1]['status'] == 'ready' and checks[2]['status'] == 'invalid'
+    assert all(check['status'] == 'ready' for check in checks[3:])
+    result = save()
+    assert len(result['word_patch']) == 104
+    revised = Document(io.BytesIO(files.read(result['file']['id'])[1]))
+    paragraphs = revised.tables[0].cell(0, 0).paragraphs
+    assert [effective_text(p._p, accept=True) for p in paragraphs] == ['EEE', 'BBB']
+    assert [effective_text(p._p, accept=False) for p in paragraphs] == ['AAA', 'BBB']
+
+
+def test_chat_shows_all_invalid_word_edits_without_offering_to_save(platform):
+    source = Document()
+    source.add_paragraph('Срок: пять дней.')
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    payload = {'file_id': original['id'], 'name': 'Исправления.docx', 'edits': [
+        {'old': 'семь', 'new': 'десять', 'path': 'paragraph/1'},
+        {'old': 'пять', 'new': 'десять', 'path': 'paragraph/2'},
+    ]}
+
+    class Provider:
+        def chat(self, messages, tools):
+            if messages[-1]['role'] == 'tool':
+                assert len(json.loads(messages[-1]['content'])['issues']) == 2
+                return {'role': 'assistant', 'content': 'Проверка завершена.'}
+            return {'role': 'assistant', 'tool_calls': [{
+                'id': 'redline', 'type': 'function',
+                'function': {'name': 'office_redline', 'arguments': json.dumps(payload)},
+            }]}
+
+    events = list(platform.runner.run_conversation('Проверь правки Word', 'demo:office', provider=Provider()))
+    assert not any(event['type'] == 'confirmation' for event in events)
+    result = next(event for event in events if event['type'] == 'skill_result')
+    assert result['status'] == 'error'
+    assert [check['number'] for check in result['word_review']['checks'] if check['status'] == 'invalid'] == [1, 2]
+    assert len(files.list()) == 1
 
 
 @pytest.mark.parametrize(('old_suffix', 'new', 'path', 'recovers'), [

@@ -63,9 +63,16 @@ def review_provider(messages, tools):
         args = {'file_id': attached['file_id'], 'name': 'Правки.docx',
                 'edits': [
                     {'old': 'пять дней', 'new': 'пять дней', 'path': 'paragraph/1'},
+                    {'old': 'неверный фрагмент', 'new': 'новые условия', 'path': 'paragraph/1'},
                     {'old': 'пять дней', 'new': 'семь рабочих дней',
                      'path': 'paragraph/1', 'comment': 'Уточнён срок.'},
                 ]}
+    elif json.loads(results[-1]['content']).get('repair_requested'):
+        action = 'office_redline'
+        args = {'file_id': attached['file_id'], 'name': 'Правки.docx',
+                'edits': [{'old': 'Срок поставки', 'new': 'Срок доставки', 'path': 'paragraph/1'},
+                          {'old': 'пять дней', 'new': 'семь рабочих дней', 'path': 'paragraph/1',
+                           'comment': 'Уточнён срок.'}]}
     else:
         return {'role': 'assistant', 'content': 'Рецензирование завершено.'}
     return {
@@ -166,17 +173,32 @@ def test_word_review_requires_scope_and_bound_approval_and_downloads_native_chan
         poll(lambda _: any(event['type'] == 'confirmation' and event['skill'] == 'office_redline' for event in events))
         assert any(event['type'] == 'word_retry' for event in events)
         confirmation = next(event for event in events if event['type'] == 'confirmation' and event['skill'] == 'office_redline')
-        assert confirmation['skill'] == 'office_redline'
+        checks = confirmation['word_review']['checks']
+        assert [(check['number'], check['status']) for check in checks] == [(1, 'unchanged'), (2, 'invalid'), (3, 'ready')]
+        assert 'Фрагмент не найден' in checks[1]['reason']
         route = f"{runs}/{run_id}/confirmations/{confirmation['id']}"
         assert len(store.list()) == 1
         for credential in (same_owner, foreign):
             assert client.post(route, json={'approved': True}, headers=credential).status_code == 404
         assert client.post(route, json={'approved': True}, headers=read_token).status_code == 403
+        assert client.post(route, json={'approved': True, 'repair': True}, headers=headers).status_code == 400
+        if not selection:
+            assert client.post(route, json={'approved': False, 'repair': True}, headers=headers).is_success
+            poll(lambda _: sum(event['type'] == 'confirmation' and event['skill'] == 'office_redline' for event in events) == 2)
+            assert len(store.list()) == 1
+            confirmation = next(event for event in reversed(events) if event['type'] == 'confirmation')
+            assert [check['status'] for check in confirmation['word_review']['checks']] == ['ready', 'ready']
+            route = f"{runs}/{run_id}/confirmations/{confirmation['id']}"
+            assert client.post(route, json={'approved': False, 'repair': True}, headers=headers).status_code == 400
         assert client.post(route, json={'approved': True}, headers=headers).is_success
         poll(lambda result: result['done'])
 
-        output = next(event['output'] for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_redline')
-        assert output['word_patch'] == [[], [[0, 4, 'семь рабочих']]]
+        output = next(event['output'] for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_redline' and event['status'] == 'ok')
+        started = next(event['input'] for event in events if event['type'] == 'skill_start' and event['skill'] == 'office_redline')
+        assert output['skipped_edits'] == ([2] if selection else [])
+        assert output['unchanged_edits'] == ([1] if selection else [])
+        assert len(started['edits']) == len(output['word_patch']) == (1 if selection else 2)
+        assert output['word_patch'][-1] == [[0, 4, 'семь рабочих']]
         output = output['file']
         assert output['source'] == source and len(store.list()) == 2
         result = client.get(f"{files}/{output['id']}/download", headers=headers)
