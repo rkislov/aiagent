@@ -45,6 +45,34 @@ def test_redline_accepts_more_than_one_hundred_edits(platform):
         assert effective_text(paragraph._p, accept=False) == 'Срок: пять дней.'
 
 
+@pytest.mark.parametrize(('old_suffix', 'new', 'path', 'recovers'), [
+    ('поставк предусмотрен пунктом 104.', '', 'paragraph/1', True),
+    ('поставки предусмотрен пунктом 14.', '', 'paragraph/1', False),
+    ('поствки предусмотрен пунктом 104.', 'Новый текст.', 'paragraph/1', False),
+    ('поствки предусмотрен пунктом 104.', '', '', False),
+])
+def test_redline_reconciles_one_missing_letter_only_for_a_located_paragraph_deletion(platform, old_suffix, new, path, recovers):
+    source = Document()
+    prefix = 'Стороны согласовали порядок предоставления документов для приёмки товара. Порядок '
+    original_text = prefix + 'поставки предусмотрен пунктом 104.'
+    source.add_paragraph(original_text)
+    files = OfficeFiles(platform.root)
+    original = save_docx(files, 'Исходник.docx', source)
+    payload = {'file_id': original['id'], 'name': 'Исправления.docx',
+               'edits': [{'old': prefix + old_suffix, 'new': new, 'path': path}]}
+    if not recovers:
+        with pytest.raises(ValueError, match='Фрагмент не найден'):
+            run_office(platform.root, 'office_redline', payload)
+        assert len(files.list()) == 1
+        return
+    result = run_office(platform.root, 'office_redline', payload)
+    assert result['word_corrected_anchors'] == {'0': original_text}
+    assert result['word_patch'] == [[[0, len(original_text), '']]]
+    revised = Document(io.BytesIO(files.read(result['file']['id'])[1])).paragraphs[0]._p
+    assert effective_text(revised, accept=False) == original_text
+    assert effective_text(revised, accept=True) == ''
+
+
 def test_native_word_revisions_and_comments_preserve_document(platform):
     source = Document()
     paragraph = source.add_paragraph('Срок: ', style='List Number')

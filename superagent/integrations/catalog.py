@@ -86,7 +86,7 @@ BUILTINS['office_redline'] = Skill(
     name='office_redline',
     description='Создаёт копию DOCX с нативными исправлениями и комментариями Word. edits: непустой список объектов {old,new,path?,comment?}. Указывай минимальную правку: слово, окончание или знак. old — точный фрагмент из office_read. Для повторяющегося слова добавь ровно столько соседнего текста, сколько нужно для однозначного поиска, и сохрани этот контекст в new. Указывай path paragraph/N или table/T/R/C. Полный текст ячейки используй для изменения её структуры. new — замена или пустая строка для удаления. Для вставки включи в new исходный контекст из old и новый текст.',
     inputs={'file_id':'str','name':'str','edits':'list[dict]'},
-    outputs={'file':'dict','word_patch':'list[list[list[any]]]'},
+    outputs={'file':'dict','word_patch':'list[list[list[any]]]','word_corrected_anchors':'dict'},
     irreversible=True,
 )
 BUILTINS['office_compare_redline'] = Skill(

@@ -25,6 +25,10 @@ COMMENT_RUN_CHILDREN = {qn('w:rPr'), COMMENT_REFERENCE}
 HYPERLINK = qn('w:hyperlink')
 
 
+class FragmentNotFound(ValueError):
+    pass
+
+
 def plain_run(element):
     return element.tag == qn('w:r') and all(
         child.tag in TEXT_RUN_CHILDREN or
@@ -81,8 +85,25 @@ def find_text(paragraphs, old):
                 raise ValueError(f'Текст встречается несколько раз. Уточните path или добавьте контекст: {old[:80]}')
             found = runs, start
     if found is None:
-        raise ValueError(f'Фрагмент не найден в редактируемом тексте абзаца: {old[:80]}')
+        raise FragmentNotFound(f'Фрагмент не найден в редактируемом тексте абзаца: {old[:80]}')
     return found
+
+
+def original_paragraph_for_deletion(matches, quote):
+    # A full, explicitly located paragraph supplies the deletion target when
+    # the quote differs only by one omitted letter in a word.
+    if len(matches) != 1 or len(quote) < 80:
+        return None
+    paragraph = matches[0]
+    original = paragraph.text
+    if len(original) != len(quote) + 1 or any(node.tag in INLINE_REVISIONS for node in paragraph.iter()):
+        return None
+    offset = len(commonprefix([original, quote]))
+    if (0 < offset < len(quote) and original[offset].isalpha()
+            and (original[offset - 1].isalpha() or original[offset + 1].isalpha())
+            and original[offset + 1:] == quote[offset:]):
+        return original
+    return None
 
 
 def fragment(run, content, deleted=False):
@@ -191,7 +212,7 @@ def save_redline(document):
     return output.getvalue()
 
 
-def redline(stream, edits, *, patches=None):
+def redline(stream, edits, *, patches=None, corrected_anchors=None):
     if not isinstance(edits, list) or not edits:
         raise ValueError('Укажите непустой список правок')
     bounded(edits)
@@ -203,7 +224,7 @@ def redline(stream, edits, *, patches=None):
         by_path.setdefault(location, {})[paragraph] = None
     ids, stamp = revision_context(document)
     applied = 0
-    for edit in edits:
+    for index, edit in enumerate(edits):
         fields(edit, {'old', 'new', 'path', 'comment'})
         old, new = text(edit.get('old', '')), text(edit.get('new', ''))
         reason = text(edit.get('comment', ''))
@@ -224,7 +245,16 @@ def redline(stream, edits, *, patches=None):
                 # Word can apply a cell structure change as a whole-cell operation.
                 patches.append([[0, len(old), new]])
             continue
-        runs, start = find_text(matches, old)
+        try:
+            runs, start = find_text(matches, old)
+        except FragmentNotFound:
+            original = None if new or not path.startswith('paragraph/') else original_paragraph_for_deletion(matches, old)
+            if original is None:
+                raise
+            runs, start = find_text(matches, original)
+            old = original
+            if corrected_anchors is not None:
+                corrected_anchors[str(index)] = original
         changes = list(word_changes(old, new))
         revisions = []
         for begin, end, replacement in reversed(changes):

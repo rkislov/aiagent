@@ -1,4 +1,4 @@
-import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=4';
+import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=5';
 import {fitPromptHeight, watchPromptWidth} from './prompt-height.mjs?v=1';
 
 const element = id => document.getElementById(id);
@@ -153,9 +153,10 @@ function displayAnswer(text) {
   element('result').hidden = !text && !resultFile;
 }
 
-function displayFile(file, {snapshot, edits}, patches) {
+function displayFile(file, {snapshot, edits}, patches, correctedAnchors) {
   resultFile = file;
-  applicable = snapshot && edits?.length && patches?.length === edits.length ? {snapshot, edits, patches} : null;
+  applicable = snapshot && edits?.length && patches?.length === edits.length
+    ? {snapshot, edits, patches, correctedAnchors} : null;
   element('apply').hidden = !applicable;
   element('file-name').textContent = file.name;
   element('file-name').hidden = false;
@@ -184,7 +185,7 @@ async function poll(current) {
           break;
         case 'skill_result':
           if (event.status === 'ok' && event.skill === 'office_redline' && event.output.file?.source === current.source) {
-            displayFile(event.output.file, current, event.output.word_patch);
+            displayFile(event.output.file, current, event.output.word_patch, event.output.word_corrected_anchors);
             showError();
           } else if (event.status === 'error') {
             showError(event.output?.error || 'Операция с документом завершилась ошибкой.');
@@ -415,11 +416,11 @@ element('download').addEventListener('click', () => openResult(false));
 
 element('apply').addEventListener('click', async () => {
   if (!applicable) return;
-  const {snapshot, edits, patches} = applicable;
+  const {snapshot, edits, patches, correctedAnchors} = applicable;
   element('apply').disabled = true;
   showError();
   try {
-    await applyWordEdits(snapshot, edits, patches);
+    await applyWordEdits(snapshot, edits, patches, correctedAnchors);
     applicable = null;
     element('apply').hidden = true;
     status('Правки внесены в открытый документ. Проверьте их на вкладке «Рецензирование».');

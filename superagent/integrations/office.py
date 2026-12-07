@@ -293,8 +293,10 @@ def run_office(root,name,payload):
                 raise ValueError('Рецензирование Word требует исходный и выходной DOCX')
             from .word_redline import redline
             patches = []
-            revised = redline(stream, payload['edits'], patches=patches)
-            return {'file':store.save(payload['name'], revised, row['id']), 'word_patch':patches}
+            corrected_anchors = {}
+            revised = redline(stream, payload['edits'], patches=patches, corrected_anchors=corrected_anchors)
+            return {'file':store.save(payload['name'], revised, row['id']), 'word_patch':patches,
+                    'word_corrected_anchors': corrected_anchors}
         if name=='office_edit':
             target = CONVERT_FORMATS.get(row['extension'], row['extension'])
             if target not in {'docx', 'xlsx', 'pptx'}:
