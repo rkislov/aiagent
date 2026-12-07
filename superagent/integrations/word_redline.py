@@ -22,6 +22,7 @@ TRANSPARENT_MARKS = {qn('w:' + child) for child in (
 )}
 COMMENT_REFERENCE = qn('w:commentReference')
 COMMENT_RUN_CHILDREN = {qn('w:rPr'), COMMENT_REFERENCE}
+HYPERLINK = qn('w:hyperlink')
 
 
 def plain_run(element):
@@ -54,10 +55,20 @@ def targets(document):
                     yield f'table/{table_index}/{row_index}/{col_index}', paragraph._p
 
 
+def text_nodes(paragraph):
+    for node in paragraph:
+        # Expose hyperlinked runs to the text matcher while keeping them in
+        # their original container, with its relationship or local anchor.
+        if node.tag == HYPERLINK:
+            yield from node
+        else:
+            yield node
+
+
 def find_text(paragraphs, old):
     found = None
     for paragraph in paragraphs:
-        children = (node for node in paragraph if not transparent_marker(node))
+        children = (node for node in text_nodes(paragraph) if not transparent_marker(node))
         for editable, group in groupby(children, editable_run):
             if not editable:
                 continue
@@ -70,7 +81,7 @@ def find_text(paragraphs, old):
                 raise ValueError(f'Текст встречается несколько раз. Уточните path или добавьте контекст: {old[:80]}')
             found = runs, start
     if found is None:
-        raise ValueError(f'Фрагмент не найден в обычном тексте абзаца: {old[:80]}')
+        raise ValueError(f'Фрагмент не найден в редактируемом тексте абзаца: {old[:80]}')
     return found
 
 
@@ -130,9 +141,8 @@ def apply_edit(runs, begin, end, new, ids, stamp):
         insertion.append(fragment(first, new))
         first.addprevious(insertion)
         revisions.insert(1 if revisions else 0, insertion)
-    parent = first.getparent()
     for run in runs[first_index:last_index + 1]:
-        parent.remove(run)
+        run.getparent().remove(run)
     runs[first_index:last_index + 1] = retained
     return revisions
 
