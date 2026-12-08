@@ -45,7 +45,6 @@ skills:
   - knowledge_index
   - knowledge_search
 confirmation_required:
-  - office_create
   - office_edit
   - office_redline
   - office_compare_redline

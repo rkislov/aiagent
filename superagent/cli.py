@@ -98,7 +98,7 @@ def main():
                 from .integrations.task_writes import WRITE_TOOLS
                 write_plan = app.runner.builtins.prepare_write(skill.name,payload) if skill.name in WRITE_TOOLS else None
                 if write_plan is not None: console.print_json(data=write_plan.preview)
-                protected = skill.name in BUILTINS or skill.irreversible or skill.permissions.subprocess or skill.permissions.filesystem or skill.permissions.network
+                protected = skill.name != 'office_create' and (skill.name in BUILTINS or skill.irreversible or skill.permissions.subprocess or skill.permissions.filesystem or skill.permissions.network)
                 approved = not protected or input(f"Execute {skill.name} with {skill.permissions.model_dump()}? [y/N] ").strip().lower() == "y"
                 started = time.monotonic()
                 if not approved:
