@@ -262,6 +262,12 @@ python -m superagent --root /absolute/project/data/users/USER_ID channels run te
 нужно применить правки, и подтвердите выбор.
 [Инструкция для VS Code](extensions/vscode/README.md).
 
+### Надстройка Outlook
+
+Откройте письмо в Outlook и выберите «Разобрать письмо», чтобы получить сводку,
+выделить задачи со сроками или подготовить черновик ответа.
+[Установка и подключение Outlook](docs/outlook-addin.md).
+
 ### Новые навыки
 
 - `morning_digest`: агрегирует включённые IMAP, CalDAV и RSS в структурированную сводку. Вход: start/end с часовым поясом и limit.

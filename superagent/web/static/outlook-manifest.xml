@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xsi:type="MailApp">
+  <Id>82a405da-7946-4e56-8ae4-de7a9447ef24</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>aiagent</ProviderName>
+  <DefaultLocale>ru-RU</DefaultLocale>
+  <DisplayName DefaultValue="aiagent для Outlook"/>
+  <Description DefaultValue="Краткое содержание, задачи и черновики ответов по открытому письму."/>
+  <IconUrl DefaultValue="{{ICON64}}"/>
+  <HighResolutionIconUrl DefaultValue="{{ICON80}}"/>
+  <SupportUrl DefaultValue="{{ROOT}}"/>
+  <Hosts><Host Name="Mailbox"/></Hosts>
+  <Requirements><Sets><Set Name="Mailbox" MinVersion="1.1"/></Sets></Requirements>
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings>
+        <SourceLocation DefaultValue="{{PANEL}}"/>
+        <RequestedHeight>400</RequestedHeight>
+      </DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadItem</Permissions>
+  <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+  <DisableEntityHighlighting>false</DisableEntityHighlighting>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements>
+      <bt:Sets DefaultMinVersion="1.3"><bt:Set Name="Mailbox"/></bt:Sets>
+    </Requirements>
+    <Hosts>
+      <Host xsi:type="MailHost">
+        <DesktopFormFactor>
+          <FunctionFile resid="Mail.Panel"/>
+          <ExtensionPoint xsi:type="MessageReadCommandSurface">
+            <OfficeTab id="TabDefault">
+              <Group id="Mail.Group">
+                <Label resid="Mail.Group.Label"/>
+                <Control xsi:type="Button" id="Mail.Analyze">
+                  <Label resid="Mail.Button.Label"/>
+                  <Supertip>
+                    <Title resid="Mail.Button.Label"/>
+                    <Description resid="Mail.Button.Description"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Mail.Icon16"/>
+                    <bt:Image size="32" resid="Mail.Icon32"/>
+                    <bt:Image size="80" resid="Mail.Icon80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane"><SourceLocation resid="Mail.Panel"/></Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Mail.Icon16" DefaultValue="{{ICON16}}"/>
+        <bt:Image id="Mail.Icon32" DefaultValue="{{ICON32}}"/>
+        <bt:Image id="Mail.Icon80" DefaultValue="{{ICON80}}"/>
+      </bt:Images>
+      <bt:Urls><bt:Url id="Mail.Panel" DefaultValue="{{PANEL}}"/></bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Mail.Group.Label" DefaultValue="aiagent"/>
+        <bt:String id="Mail.Button.Label" DefaultValue="Разобрать письмо"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Mail.Button.Description" DefaultValue="Открыть панель анализа выбранного письма."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

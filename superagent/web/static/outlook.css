@@ -1,0 +1,22 @@
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preview-text {
+  white-space: pre-wrap;
+  max-height: 34vh;
+  overflow-y: auto;
+  margin-top: 6px;
+  padding: 8px;
+  background: var(--input);
+  border-radius: 8px;
+}
+
+#attachments {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+}

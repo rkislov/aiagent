@@ -30,6 +30,7 @@ from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, O
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
 from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
+from superagent.web.outlook_addin import OUTLOOK_PANEL, OUTLOOK_CSP, register_outlook_addin
 
 OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
@@ -188,7 +189,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     detail = 'Требуется действующее подключение Word' if path.startswith('/api/v1/word/') else 'Требуется личный токен API'
                     return JSONResponse({'detail': detail}, status_code=401,
                                         headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
-                if bool(user.get('vscode')) != path.startswith('/api/v1/vscode/'):
+                if (bool(user.get('vscode')) != path.startswith('/api/v1/vscode/')
+                        or bool(user.get('outlook')) != path.startswith('/api/v1/outlook/')):
                     return JSONResponse({'detail': 'Для этого подключения нужен токен соответствующего типа'},
                                         status_code=403, headers={'Cache-Control': 'no-store'})
                 request.state.user, request.state.client_token = user, token
@@ -209,6 +211,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         response.headers["Referrer-Policy"] = "no-referrer"
         if path == WORD_PANEL:
             response.headers["Content-Security-Policy"] = WORD_CSP
+        elif path == OUTLOOK_PANEL:
+            response.headers["Content-Security-Policy"] = OUTLOOK_CSP
         else:
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
@@ -1136,6 +1140,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.web.vscode import register_vscode
         app.include_router(access_routes(auth, owner.config.web_hosts))
         register_word_addin(app, static, auth)
+        register_outlook_addin(app, static, service)
         register_vscode(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
         build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
