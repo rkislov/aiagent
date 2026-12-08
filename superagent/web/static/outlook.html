@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aiagent для Outlook</title>
+  <link rel="stylesheet" href="/static/word.css?v=4">
+  <link rel="stylesheet" href="/static/outlook.css?v=1">
+  <script defer src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
+  <script defer src="/static/outlook.js?v=1"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/static/word-icon32.png" width="32" height="32" alt="">
+      <h1>aiagent для Outlook</h1>
+      <button id="disconnect" class="quiet" type="button" hidden>Отключить</button>
+    </header>
+    <p id="status" role="status">Открываю панель…</p>
+    <p id="error" role="alert" hidden></p>
+
+    <section class="card" id="mail-preview" aria-labelledby="mail-title" hidden>
+      <div class="section-header">
+        <h2 id="mail-title">Открытое письмо</h2>
+        <button id="refresh-message" class="quiet" type="button">Обновить</button>
+      </div>
+      <strong id="subject"></strong>
+      <p class="hint" id="sender"></p>
+      <details>
+        <summary>Текст письма</summary>
+        <p id="mail-body" class="preview-text" tabindex="0"></p>
+      </details>
+      <details id="attachment-preview" hidden>
+        <summary id="attachments-title">Вложения</summary>
+        <ul id="attachments"></ul>
+      </details>
+      <p class="hint" id="truncated" hidden>Данные длинного письма сокращены. Проверьте предпросмотр перед анализом.</p>
+    </section>
+
+    <section class="card" id="manual-mail" hidden>
+      <label for="pasted-mail">Текст письма</label>
+      <textarea id="pasted-mail" rows="8" maxlength="60000" placeholder="Вставьте письмо из Outlook или другой почты"></textarea>
+    </section>
+
+    <form class="card" id="connect" hidden>
+      <label for="token">Токен для Outlook</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+      <label class="remember"><input id="remember" type="checkbox"> Запомнить на этом устройстве</label>
+      <button class="primary">Подключить</button>
+      <p class="hint">В aiagent откройте «Профиль» → «Токены API и MCP» → «Создать токен для Outlook».</p>
+      <a href="/" target="_blank" rel="noopener noreferrer">Открыть aiagent</a>
+    </form>
+
+    <form class="card" id="analysis" hidden>
+      <label for="model">Модель для анализа</label>
+      <select id="model" required></select>
+      <label for="mode">Что сделать</label>
+      <select id="mode">
+        <option value="summary">Краткое содержание</option>
+        <option value="triage">Приоритет, задачи и сроки</option>
+        <option value="reply">Черновик ответа</option>
+      </select>
+      <p class="hint" id="send-hint">По кнопке «Анализировать» текст письма и список вложений передаются выбранной модели.</p>
+      <button id="analyze" class="primary">Анализировать</button>
+      <button id="stop" type="button" hidden>Остановить ожидание</button>
+    </form>
+
+    <section class="card" id="result" aria-labelledby="result-title" hidden>
+      <div class="section-header">
+        <h2 id="result-title">Результат</h2>
+        <button id="copy" type="button" class="quiet">Скопировать</button>
+      </div>
+      <p id="answer" class="answer" tabindex="0"></p>
+    </section>
+  </main>
+</body>
+</html>
