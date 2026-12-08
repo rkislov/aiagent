@@ -49,7 +49,8 @@ IMPORT_MIME = ODF_MIME | LEGACY_MIME | TEXT_MIME | {
 MAX_PDF_PAGES = 500
 MAX_OCR_PAGES = 100
 MAX_TOOL_OUTPUT = 4 * 1024 * 1024
-MAX_CONVERSION_OUTPUT = 100 * 1024 * 1024
+MAX_FILE_MIB = 200
+MAX_FILE = MAX_FILE_MIB * 1024 * 1024
 
 
 def decode_text(data, *, preview=False):
@@ -103,7 +104,7 @@ def _isolated_command(executable, args, work):
         for name, value in {'HOME': str(work), 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',
                             'OMP_THREAD_LIMIT': '1'}.items():
             command += ['--setenv', name, value]
-        return ['prlimit', '--as=2000000000', f'--fsize={MAX_CONVERSION_OUTPUT}', '--',
+        return ['prlimit', '--as=2000000000', f'--fsize={MAX_FILE}', '--',
                 *command, '--', executable, *args]
     if sys.platform == 'darwin' and shutil.which('sandbox-exec'):
         paths = ('/System/Library', '/Library/Fonts', '/usr', '/bin', '/opt/homebrew',
@@ -173,7 +174,7 @@ def convert_document(extension, stream):
         _run('soffice', [f'-env:UserInstallation={profile.as_uri()}', '--headless', '--norestore',
                          '--convert-to', target, '--outdir', str(work), str(source)], work, 90)
         result = work / f'document.{target}'
-        if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_CONVERSION_OUTPUT:
+        if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_FILE:
             raise ValueError('Не удалось преобразовать документ. Проверьте формат и защиту паролем.')
         return target, result.read_bytes()
 

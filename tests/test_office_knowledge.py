@@ -136,7 +136,7 @@ def test_large_binary_document_can_be_loaded_into_knowledge(platform, monkeypatc
  from PIL import Image
 
  image=io.BytesIO()
- with Image.new('RGB',(4400,4400),'white') as picture:
+ with Image.new('RGB',(6100,6100),'white') as picture:
   picture.save(image,format='PNG',compress_level=0)
  image.seek(0)
  document=Document()
@@ -150,7 +150,7 @@ def test_large_binary_document_can_be_loaded_into_knowledge(platform, monkeypatc
   with zipfile.ZipFile(stored,'w') as target:
    for path in source.namelist():target.writestr(path,source.read(path))
   data=stored.getvalue()
- assert 50 * 1024 * 1024 < len(data) < MAX_FILE
+ assert 100 * 1024 * 1024 < len(data) < MAX_FILE
 
  monkeypatch.setattr('superagent.integrations.knowledge.embed',lambda config,texts:[[1.0,0.0] for _ in texts])
  platform.config.embeddings.enabled=True
@@ -173,7 +173,7 @@ def test_binary_upload_size_and_route_boundaries(platform, monkeypatch):
  with TestClient(create_app(platform,authentication=False),base_url='http://localhost') as c:
   declared=c.post('/api/files',headers={**headers,'Content-Length':str(MAX_FILE+1)},content=b'')
   assert declared.status_code==413
-  # Exercise the streaming cap without allocating a 100 MiB body in TestClient.
+  # Exercise the streaming cap without allocating a full-size body in TestClient.
   monkeypatch.setattr('superagent.web.app.MAX_FILE', 10)
   streamed=c.post('/api/files',headers=headers,content=iter([b'123456', b'78901']))
   assert streamed.status_code==413

@@ -8,7 +8,7 @@ from zipfile import ZipFile
 from fastapi.testclient import TestClient
 from superagent.auth import Auth
 from superagent.client_tokens import issue_token
-from superagent.integrations.office_files import MAX_FILE
+from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB
 from superagent.web.app import create_app
 from test_auth import login
 
@@ -161,7 +161,7 @@ def test_office_upload_failures_show_safe_reasons_in_owner_and_admin_audit(platf
         rejected = [
             (alice.post(web, headers=headers, content=invalid), 400, 'Повреждённый Office-документ', 'web'),
             (alice.post(web, headers={**headers, 'Content-Length': str(MAX_FILE + 1)}, content=b''),
-             413, 'Документ превышает лимит загрузки. Загружайте файлы до 100 МиБ.', 'web'),
+             413, f'Документ превышает лимит загрузки. Загружайте файлы до {MAX_FILE_MIB} МиБ.', 'web'),
             (guest.post(word, headers=word_headers, content=buffer.getvalue()),
              400, 'Документ содержит внешние подключения', 'word'),
             (alice.post(web, json={'name': 'private-name.docx', 'data': 'invalid'}), 400,
