@@ -153,7 +153,7 @@ def execute_due(service, stop):
     from .integrations.task_writes import WRITE_TOOLS
     def approve(event):
         return draft.allow_reads and event['skill'] in BUILTINS and event['skill'] not in WRITE_TOOLS|{
-            'ssh_run','office_create','office_edit','office_redline','office_compare_redline',
+            'ssh_run','office_edit','office_redline','office_compare_redline',
             'image_generate','knowledge_index','knowledge_forget',
         }
     try:

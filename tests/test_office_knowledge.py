@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import zipfile
 from urllib.parse import quote
 
@@ -25,6 +26,49 @@ def test_office_create_edit_compare_keeps_source(platform,extension,content,chan
  assert any(str(expected) in str(e['after']) for e in result['changes'])
  assert run_office(platform.root,'office_compare',{'file_id':original['id'],'other_id':original['id']})['equal']
  assert OfficeFiles(platform.root).read(original['id'])[1]!=OfficeFiles(platform.root).read(edited['id'])[1]
+
+
+@pytest.mark.parametrize('agent', [None, 'lawyer_rf'])
+def test_chat_creates_new_office_file_without_confirming_but_confirms_edits(platform, agent):
+    if agent:
+        # Existing personal agents may still contain this entry from the old template.
+        platform.registry.agents[agent].confirmation_required.append('office_create')
+
+    class Provider:
+        def chat(self, messages, tools):
+            last = messages[-1]
+            if last['role'] != 'tool':
+                skill = 'office_create'
+                payload = {'format': 'docx', 'name': 'Отчёт.docx',
+                           'content': {'blocks': [{'type': 'paragraph', 'text': 'Первый отчёт'}]}}
+            elif last['name'] == 'office_create':
+                skill = 'office_edit'
+                file = json.loads(last['content'])['file']
+                payload = {'file_id': file['id'], 'name': file['name'],
+                           'changes': {'replace': [{'old': 'Первый', 'new': 'Второй'}]}}
+            else:
+                return {'role': 'assistant', 'content': 'Отчёт готов.'}
+            return {'role': 'assistant', 'tool_calls': [{
+                'id': skill, 'type': 'function',
+                'function': {'name': skill, 'arguments': json.dumps(payload)},
+            }]}
+
+    approvals = []
+
+    def deny(approval):
+        approvals.append(approval['skill'])
+        return False
+
+    events = list(platform.runner.run_conversation('Создай отчёт в Word', 'demo:office',
+                                                   attached_agent=agent, provider=Provider(), confirm=deny))
+    assert approvals == ['office_edit']
+    outcomes = [event for event in events if event['type'] == 'skill_result']
+    assert [(event['skill'], event['status']) for event in outcomes] == [('office_create', 'ok'), ('office_edit', 'denied')]
+    file = outcomes[0]['output']['file']
+    assert len(OfficeFiles(platform.root).list()) == 1
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        response = client.get(file['url'])
+        assert response.is_success, response.text
 
 
 def test_office_cannot_access_another_root_and_rejects_active_content(platform,tmp_path):
