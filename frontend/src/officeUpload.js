@@ -1,4 +1,4 @@
-export const OFFICE_FILE_LIMIT_MIB = 100;
+export const OFFICE_FILE_LIMIT_MIB = 200;
 export const OFFICE_FILE_ACCEPT = '.doc,.docx,.dot,.dotx,.rtf,.xls,.xlsx,.xlsb,.xlt,.xltx,.ppt,.pptx,.pps,.ppsx,.pot,.potx,.odt,.ott,.fodt,.ods,.ots,.fods,.odp,.otp,.fodp,.csv,.tsv,.txt,.pdf';
 
 const officeExtensions = new Set(OFFICE_FILE_ACCEPT.split(','));

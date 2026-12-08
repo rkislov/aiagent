@@ -16,11 +16,13 @@ from uuid import uuid4
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
-from .document_import import CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, ODF_MIME, OOXML_IMPORT_PARTS, TEXT_MIME, decode_text
+from .document_import import (
+    CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, MAX_FILE, MAX_FILE_MIB, ODF_MIME,
+    OOXML_IMPORT_PARTS, TEXT_MIME, decode_text,
+)
 
-MAX_FILE_MIB = 100
-MAX_FILE = MAX_FILE_MIB * 1024 * 1024
-MAX_EXPANDED_MIB = 200
+MAX_EXPANDED_MIB = 2 * MAX_FILE_MIB
+MAX_STORAGE_BYTES = 1024 ** 3
 COPY_CHUNK_SIZE = 1024 * 1024
 HYPERLINK_PREFIXES = ('https://', 'http://', 'mailto:', 'consultantplus://')
 MIME = {'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -243,8 +245,8 @@ class OfficeFiles:
                 count,used=db.execute('SELECT count(*),coalesce(sum(size),0) FROM files').fetchone()
                 if count >= 500:
                     raise OfficeFileError('В хранилище уже 500 документов')
-                if used + size > 250_000_000:
-                    raise OfficeFileError('При загрузке будет превышен объём хранилища в 250 МБ')
+                if used + size > MAX_STORAGE_BYTES:
+                    raise OfficeFileError('При загрузке будет превышен объём личного хранилища в 1 ГиБ')
                 with path.open('xb') as handle:
                     path.chmod(0o600)
                     while chunk := stream.read(COPY_CHUNK_SIZE):
