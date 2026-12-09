@@ -1,0 +1,32 @@
+"""Read-only checks for the configured sources in the current workspace."""
+
+from datetime import datetime, timedelta, timezone
+
+
+PROBES = {
+    'search': ('web_search', {'query': 'Python', 'limit': 1}, 'results'),
+    'jira': ('jira_search', {'jql': 'updated >= -30d ORDER BY updated DESC', 'cursor': '', 'limit': 1}, 'issues'),
+    'confluence': ('confluence_search', {'cql': 'type = page', 'offset': 0, 'limit': 1}, 'pages'),
+    'redmine': ('redmine_issues', {'filters': {}, 'offset': 0, 'limit': 1}, 'issues'),
+    'bitrix24': ('bitrix24_tasks', {'group_id': 0, 'start': 0, 'limit': 1}, 'tasks'),
+}
+
+
+def source_probe(name, config):
+    if name == 'imap':
+        return 'imap_read', {'folder': config.folders[0], 'query': 'ALL', 'limit': 1}, 'messages'
+    if name == 'rss':
+        if not config.feeds:
+            raise ValueError('Добавьте RSS-ленту')
+        return 'rss_read', {'feed': config.feeds[0].name, 'limit': 1}, 'entries'
+    if name == 'caldav':
+        now = datetime.now(timezone.utc)
+        return 'caldav_read', {'start': now.isoformat(), 'end': (now + timedelta(days=7)).isoformat(),
+                               'calendar': '', 'limit': 1}, 'events'
+    if name == 'one_c':
+        if not config.entities:
+            raise ValueError('Добавьте разрешённую коллекцию OData')
+        return 'one_c_read', {'entity': config.entities[0], 'filter': '', 'select': '', 'limit': 1}, 'records'
+    if name not in PROBES:
+        raise ValueError('Это подключение проверяется через агента')
+    return PROBES[name]

@@ -65,9 +65,9 @@ class IMAPConfig(PasswordConnection):
     @model_validator(mode="after")
     def valid_connection(self):
         if any(c in self.host + self.username + "".join(self.folders) for c in "\r\n\x00"):
-            raise ValueError("Control characters are forbidden")
+            raise ValueError("В адресе сервера, логине и именах папок запрещены управляющие символы")
         if self.enabled and (not self.host or not self.username or not self.folders):
-            raise ValueError("IMAP needs host, username and at least one folder")
+            raise ValueError("Для IMAP укажите сервер, логин и хотя бы одну папку")
         return self
 
 
@@ -80,7 +80,7 @@ class CalDAVConfig(PasswordConnection):
     @model_validator(mode="after")
     def valid_connection(self):
         if self.enabled and (not self.url or not self.username):
-            raise ValueError("CalDAV needs a server URL and username")
+            raise ValueError("Для CalDAV укажите адрес сервера и логин")
         return self
 
 
@@ -97,7 +97,7 @@ class RSSConfig(StrictModel):
     @model_validator(mode="after")
     def unique_feeds(self):
         if len({f.name for f in self.feeds}) != len(self.feeds):
-            raise ValueError("RSS feed names must be unique")
+            raise ValueError("У каждой RSS-ленты должно быть уникальное имя")
         return self
 
 
