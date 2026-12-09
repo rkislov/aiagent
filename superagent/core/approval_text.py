@@ -1,0 +1,44 @@
+"""Text preview for messenger confirmations."""
+
+
+TITLES = {
+    'imap_read': 'прочитать письма из вашей почты', 'caldav_read': 'прочитать события календаря',
+    'rss_read': 'прочитать публикации RSS', 'web_read': 'открыть веб-страницу', 'web_search': 'выполнить поиск в интернете',
+    'office_read': 'прочитать документ', 'office_edit': 'сохранить отредактированную копию',
+    'office_create': 'создать документ', 'office_compare': 'сравнить документы', 'image_generate': 'сгенерировать изображение',
+    'knowledge_search': 'выполнить поиск по базе знаний', 'knowledge_index': 'добавить документ в базу знаний',
+    'knowledge_forget': 'удалить документ из индекса', 'dialog_search': 'выполнить поиск по диалогам',
+}
+LABELS = {'folder': 'Папка', 'query': 'Запрос', 'limit': 'Максимум записей', 'name': 'Название', 'file_id': 'Файл',
+          'start': 'Начало периода', 'end': 'Конец периода', 'notice': 'Что произойдёт', 'input': 'Параметры запроса',
+          'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер'}
+
+
+def _preview_lines(value, depth=0):
+    prefix = '  ' * depth
+    if isinstance(value, dict):
+        for key, item in value.items():
+            label = LABELS.get(key, str(key).replace('_', ' '))
+            if isinstance(item, (list, dict)):
+                yield prefix + label
+                yield from _preview_lines(item, depth + 1)
+            else:
+                for line in str(item).splitlines() or ['—']:
+                    yield prefix + label + ' · ' + line
+    elif isinstance(value, list):
+        for item in value:
+            yield from _preview_lines(item, depth)
+    else:
+        yield prefix + str(value)
+
+
+def approval_message(event):
+    skill = event['skill']
+    action = TITLES.get(skill, 'выполнить действие «' + skill.replace('_', ' ') + '»')
+    preview = event.get('preview') or event.get('input') or {}
+    if skill == 'imap_read' and preview.get('query') == 'ALL':
+        preview = {**preview, 'query': 'Последние письма'}
+    details = '\n'.join(_preview_lines(preview)).replace('`', 'ˋ')
+    if len(details) > 4000:
+        details = details[:4000] + '\n… Полное описание доступно в веб-интерфейсе.'
+    return f'Разрешить агенту {action}?' + ('\n\n```\n' + details + '\n```' if details else '')

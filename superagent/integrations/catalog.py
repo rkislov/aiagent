@@ -73,6 +73,10 @@ BUILTINS['schedule_control']=Skill(name='schedule_control',description='Упра
 
 BUILTINS['dialog_search']=Skill(name='dialog_search',description='Ищет текст в диалогах текущего пользователя: обычные чаты и истории его агентов. query — непустой запрос до 500 символов; limit — 1–20. Возвращает названия, ID, тип диалога и фрагмент совпадения, а не весь разговор. Поиск нечувствителен к регистру, в том числе для русского языка. Требует подтверждения перед чтением истории. Чужие пространства недоступны. При truncated=true выборка неполная.',inputs={'query':'str','limit':'int'},outputs={'dialogs':'list[dict]','truncated':'bool'})
 
+BUILTINS['folder_documents'] = Skill(name='folder_documents',
+    description='Показывает документы подключённой умной папки. Используй её точный folder_id из контекста диалога, offset=0 для первой страницы, затем next_offset до -1. Для анализа читай выбранные документы по их ID через office_read.',
+    inputs={'folder_id': 'str', 'offset': 'int'}, outputs={'files': 'list[dict]', 'next_offset': 'int'})
+
 for name,description,inputs,outputs in [
     ('office_list','Список личных Office-файлов текущего пользователя с точными ID и ссылками скачивания.',{}, {'files':'list[dict]'}),
     ('office_read','Читает Word, Excel, PowerPoint, OpenDocument, RTF, CSV, TSV, TXT и PDF. PDF возвращает текст с номерами страниц, распознаёт сканы на русском и английском. Используй file_id вложения, offset=0, limit=1..500 и продолжай по next_offset. Формулы не пересчитываются.',{'file_id':'str','offset':'int','limit':'int'},{'file':'dict','entries':'list[dict]'}),

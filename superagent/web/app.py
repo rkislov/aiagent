@@ -52,6 +52,7 @@ class SkillTest(SkillDraft):
 class WebSetting(StrictModel):
     web_enabled: bool | None = None
     knowledge_collections: list[str] | None = Field(default=None,max_length=20)
+    smart_folders: list[str] | None = Field(default=None, max_length=10)
 
 
 class ChatRequest(StrictModel):
@@ -66,6 +67,8 @@ class ChatRequest(StrictModel):
     images: list[str] = Field(default_factory=list, max_length=4)
     files: list[str] = Field(default_factory=list,max_length=4)
     word_report: bool = False
+    smart_folders: list[str] | None = Field(default=None, max_length=10)
+    quick_action: Literal['inbox'] | None = None
 
     @field_validator("images")
     @classmethod
@@ -104,9 +107,11 @@ class Pending:
 
 def create_app(platform: Platform | None = None, root: Path | None = None, *, authentication: bool = True):
     from superagent.auth import Auth, ServiceProxy, current_service
+    from superagent.notifications import Mailer
     owner = platform or Platform(root or Path.cwd())
     auth = Auth(owner.root) if authentication else None
     service = ServiceProxy() if auth else owner
+    mailer = Mailer(owner.root)
     pending: dict[str, Pending] = {}
     pending_lock = threading.Lock()
     registry_lock = threading.RLock()
@@ -127,7 +132,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @asynccontextmanager
     async def lifespan(app):
-        scheduler = Scheduler(owner, auth)
+        mailer.start()
+        scheduler = Scheduler(owner, auth, mailer.enqueue)
         scheduler.start()
         from superagent.channel_runtime import ChannelSupervisor
         channel_manager=ChannelSupervisor(owner,auth)
@@ -144,6 +150,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         finally:
             channel_manager.close()
             scheduler.close()
+            mailer.close()
             with streams_lock:
                 for cancellation in active_streams:
                     cancellation.set()
@@ -233,6 +240,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     def require_admin(request):
         if auth is None or not getattr(request.state,'user',{}).get('admin'):raise HTTPException(403,'Только администратор')
+
+    from superagent.web.notifications import register_notifications
+    register_notifications(app, service, mailer, require_admin, registry_lock)
 
     @app.get('/api/auth/state')
     def auth_state(request: Request):
@@ -342,6 +352,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/files')
     def list_files():
         return OfficeFiles(service.root).list()
+
+    from superagent.web.smart_folders import register_smart_folders
+    register_smart_folders(app, service)
+    from superagent.web.quick_actions import register_quick_actions
+    register_quick_actions(app, service)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:
@@ -933,9 +948,12 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/conversations/{session_id}/settings')
     def conversation_settings(session_id: str):
         from superagent.integrations.knowledge import Knowledge
+        from superagent.integrations.smart_folders import SmartFolders
         memory=service.runner.conversation_memory()
         available={c['id'] for c in Knowledge(service.root).collections()}
-        return {'web_enabled': memory.web(session_id),'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available]}
+        folders = memory.folders(session_id)
+        return {'web_enabled': memory.web(session_id),'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
+                'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else []}
 
     @app.put('/api/conversations/{session_id}/settings')
     def update_conversation_settings(session_id: str, draft: WebSetting):
@@ -946,7 +964,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.knowledge_collections is not None:
             from superagent.integrations.knowledge import Knowledge
             memory.knowledge(session_id,Knowledge(service.root).validate_collections(draft.knowledge_collections))
-        return {'web_enabled': memory.web(session_id, draft.web_enabled),'knowledge_collections':memory.knowledge(session_id)}
+        if draft.smart_folders is not None:
+            from superagent.integrations.smart_folders import SmartFolders
+            memory.folders(session_id, [row['id'] for row in SmartFolders(service.root).select(draft.smart_folders)])
+        return {'web_enabled': memory.web(session_id, draft.web_enabled),'knowledge_collections':memory.knowledge(session_id),
+                'smart_folders': memory.folders(session_id)}
 
     @app.get('/api/conversations/{session_id}')
     def conversation_history(session_id: str):
@@ -1080,6 +1102,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        if draft.quick_action and (not draft.conversation or draft.agent or getattr(request.state, 'client_token', None)):
+            raise ValueError('Быстрый разбор входящих доступен в обычном веб-чате')
+        if draft.smart_folders and not draft.conversation:
+            raise ValueError('Подключите умные папки в настройках диалога')
+        if draft.smart_folders:
+            from superagent.integrations.smart_folders import SmartFolders
+            SmartFolders(service.root).select(draft.smart_folders)
         if draft.knowledge_collections is not None:
             from superagent.integrations.knowledge import Knowledge
             Knowledge(service.root).validate_collections(draft.knowledge_collections)
@@ -1153,7 +1182,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report)
                 with closing(run):
@@ -1167,6 +1196,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                                                                owner=request.state.user['id'] if auth else None,
                                                                word_run=run_id if word_file else None)
                                 ids.add(event['id'])
+                            mailer.enqueue(service.root, 'approvals')
                         emit(event)
             except Exception as exc:
                 emit({"type": "error", "error": service.audit.redact(str(exc))})

@@ -1,0 +1,142 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Download, FileText, FolderOpen, FolderPlus, Plus, Upload} from 'lucide-react';
+import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile} from './officeUpload';
+import Progress from './Progress';
+
+const json = (method, body = {}) => ({method, body: JSON.stringify(body)});
+const pathFor = id => `/smart-folders/${id}`;
+
+export function FolderSelector({folders, selected, disabled, onChange, onManage}) {
+  return <details className="chat-sources">
+    <summary><FolderOpen size={16}/>Умные папки · {selected.length}</summary>
+    <div className="chat-sources-menu">
+      {folders.map(folder => <label className="checkbox-label" key={folder.id}>
+        <input type="checkbox" checked={selected.includes(folder.id)} disabled={disabled || (selected.length >= 10 && !selected.includes(folder.id))}
+          onChange={event => onChange(event.target.checked ? [...selected, folder.id] : selected.filter(id => id !== folder.id))}/>
+        {folder.name} <small>{folder.count}</small>
+      </label>)}
+      <button type="button" className="button secondary" disabled={disabled} onClick={onManage}>Открыть умные папки</button>
+    </div>
+  </details>;
+}
+
+export default function SmartFolders({api, folders, reload, reportError, onConnect, selected}) {
+  const [id, setId] = useState('');
+  const [form, setForm] = useState(null);
+  const [documents, setDocuments] = useState({files: [], next_offset: -1});
+  const [library, setLibrary] = useState(null);
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const [busy, setBusy] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [removeFolder, setRemoveFolder] = useState(false);
+  const fileInput = useRef(null);
+  const folder = folders.find(item => item.id === id) || folders[0];
+  const folderId = folder?.id;
+
+  useEffect(() => {
+    if (!folderId) return;
+    const controller = new AbortController();
+    setDocuments({files: [], next_offset: -1});
+    setLibrary(null);
+    setSelectedFiles([]);
+    setRemoveFolder(false);
+    setLoading(true);
+    api(pathFor(folderId) + '/files', {signal: controller.signal}).then(setDocuments)
+      .catch(error => {if (!controller.signal.aborted) reportError(error);})
+      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+    return () => controller.abort();
+  }, [api, folderId]);
+
+  async function run(label, action) {
+    if (busy) return;
+    setBusy(label);
+    try {await action();} catch (error) {reportError(error);}
+    finally {setBusy('');}
+  }
+
+  async function reloadDocuments() {
+    setDocuments(await api(pathFor(folderId) + '/files'));
+    await reload();
+  }
+
+  function saveName(event) {
+    event.preventDefault();
+    run('Сохраняем папку', async () => {
+      const saved = await api(form.id ? pathFor(form.id) : '/smart-folders', json(form.id ? 'PUT' : 'POST', {name: form.name}));
+      await reload();
+      setId(saved.id);
+      setForm(null);
+    });
+  }
+
+  function upload(event) {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    if (!files.length) return;
+    run('Загружаем документы', async () => {
+      const errors = [];
+      for (const [index, file] of files.entries()) {
+        setBusy(`Загружаем ${index + 1} из ${files.length} · ${file.name}`);
+        try {
+          const uploaded = await uploadOfficeFile(file);
+          await api(pathFor(folderId) + '/files', json('POST', {files: [uploaded.id]}));
+        } catch (error) {errors.push(`${file.name}: ${error.message}`);}
+      }
+      await reloadDocuments();
+      if (errors.length) throw new Error(errors.join('\n'));
+    });
+  }
+
+  return <div className="workspace-page">
+    <div className="page-heading"><div><h1>Умные папки</h1><p>Соберите документы по теме и подключайте их к диалогу.</p></div>
+      <button type="button" className="button primary" disabled={!!busy} onClick={() => setForm({name: ''})}><FolderPlus size={18}/>Новая папка</button></div>
+    {form && <form className="panel smart-folder-form" onSubmit={saveName}><label>Название папки<input autoFocus required maxLength={100}
+      value={form.name} onChange={event => setForm({...form, name: event.target.value})}/></label>
+      <div className="button-row"><button className="button primary" disabled={!!busy || !form.name.trim()}>Сохранить</button>
+        <button type="button" className="button secondary" disabled={!!busy} onClick={() => setForm(null)}>Отмена</button></div></form>}
+    {busy && <div className="panel" role="status">{busy}<Progress label={busy}/></div>}
+    {folder ? <div className="source-layout smart-folder-layout">
+      <nav className="source-catalog" aria-label="Умные папки">{folders.map(item => <button key={item.id} type="button" disabled={!!busy}
+        aria-pressed={folderId === item.id} onClick={() => setId(item.id)}><FolderOpen size={19}/><span><strong>{item.name}</strong><small>Файлы · {item.count}</small></span></button>)}</nav>
+      <section className="panel smart-folder">
+        <div className="source-form-heading"><h2>{folder.name}</h2><button className="button secondary" disabled={!!busy}
+          onClick={() => setForm({id: folderId, name: folder.name})}>Переименовать</button></div>
+        <div className="button-row source-actions">
+          <button type="button" className="button primary" disabled={!!busy} onClick={() => fileInput.current.click()}><Upload size={16}/>Загрузить документы</button>
+          <input ref={fileInput} type="file" multiple accept={OFFICE_FILE_ACCEPT} hidden aria-label="Выбрать документы" onChange={upload}/>
+          <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Открываем личные файлы', async () => {
+            setSelectedFiles([]); setLibrary(await api('/files'));
+          })}><Plus size={16}/>Из личных файлов</button>
+          <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Подключаем папку', () => onConnect(folderId))}>
+            {selected.includes(folderId) ? 'Перейти в диалог' : 'Подключить к диалогу'}</button>
+        </div>
+        <p className="muted">Office, OpenDocument, PDF и текстовые файлы до {OFFICE_FILE_LIMIT_MIB} МиБ каждый.</p>
+        {library && <section className="smart-library" aria-label="Личные файлы">
+          <h3>Личные файлы</h3>
+          <div className="smart-library-list">{library.map(file => <label key={file.id} className="checkbox-label"><input type="checkbox" disabled={!!busy}
+            checked={selectedFiles.includes(file.id)} onChange={event => setSelectedFiles(current => event.target.checked ? [...current, file.id] : current.filter(value => value !== file.id))}/>{file.name}</label>)}</div>
+          {!library.length && <p className="muted">Личных файлов пока нет.</p>}
+          <div className="button-row"><button type="button" className="button primary" disabled={!!busy || !selectedFiles.length}
+            onClick={() => run('Добавляем документы', async () => {await api(pathFor(folderId) + '/files', json('POST', {files: selectedFiles})); setLibrary(null); await reloadDocuments();})}>Добавить выбранные</button>
+            <button type="button" className="button secondary" disabled={!!busy} onClick={() => setLibrary(null)}>Закрыть</button></div>
+        </section>}
+        <ul className="smart-file-list">{documents.files.map(file => <li key={file.id}><FileText size={17}/><span>{file.name}</span>
+          <a className="button secondary" href={file.url} aria-label={`Скачать ${file.name}`} title="Скачать"><Download size={15}/></a>
+          <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Убираем документ', async () => {
+            await api(pathFor(folderId) + '/files/' + file.id, json('DELETE')); await reloadDocuments();
+          })}>Убрать из папки</button></li>)}</ul>
+        {loading && <p role="status">Загружаем список…</p>}
+        {!loading && !documents.files.length && <p className="muted">В папке пока нет документов.</p>}
+        {documents.next_offset >= 0 && <button className="button secondary" disabled={!!busy} onClick={() => run('Загружаем список', async () => {
+          const next = await api(pathFor(folderId) + '/files?offset=' + documents.next_offset);
+          setDocuments({...next, files: [...documents.files, ...next.files]});
+        })}>Показать ещё</button>}
+        <div className="smart-folder-footer">{removeFolder ? <><p>Удалить папку «{folder.name}»? Документы останутся в личных файлах.</p>
+          <button className="button secondary" disabled={!!busy} onClick={() => run('Удаляем папку', async () => {
+            await api(pathFor(folderId), json('DELETE')); await reload(); setRemoveFolder(false);
+          })}>Да, удалить папку</button> <button className="button secondary" onClick={() => setRemoveFolder(false)}>Отмена</button></>
+          : <button className="button secondary" disabled={!!busy} onClick={() => setRemoveFolder(true)}>Удалить папку</button>}</div>
+      </section>
+    </div> : <p className="panel muted">Создайте первую папку, чтобы добавить документы.</p>}
+  </div>;
+}
