@@ -316,6 +316,8 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .source-form-heading h2{margin:0}
 .source-form-heading p{margin:6px 0}
 .source-form-heading .checkbox-label{margin:0}
+.source-heading-actions{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.connection-wizard a{color:var(--text);text-decoration:underline;text-underline-offset:3px}
 .source-form .source-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
 .source-fields label:has(textarea),.source-feeds{grid-column:1/-1}
 .source-feeds{margin-top:12px}

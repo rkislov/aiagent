@@ -657,6 +657,47 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                              output={'source': name, **summary}, duration_ms=(time.monotonic()-started)*1000)
         return summary
 
+    @app.post('/api/connections/setup/{name}/discover')
+    def discover_pim_server(name: str, draft: dict):
+        from superagent.web.pim_setup import discover_server
+        if name not in ('imap', 'caldav'):
+            raise HTTPException(404, 'Мастер подключения недоступен для этого источника')
+        if not tests_lock.acquire(blocking=False):
+            raise HTTPException(429, 'Сейчас выполняются другие проверки. Повторите через несколько секунд.')
+        try:
+            return discover_server(name, draft.get('domain'))
+        finally:
+            tests_lock.release()
+
+    @app.post('/api/connections/setup/{name}')
+    def setup_pim_source(name: str, draft: dict):
+        from superagent.web.pim_setup import setup_candidate, verify_connection
+        if name not in ('imap', 'caldav'):
+            raise HTTPException(404, 'Мастер подключения недоступен для этого источника')
+        previous = getattr(service.config.connections, name)
+        candidate = setup_candidate(name, draft, previous)
+        if not tests_lock.acquire(blocking=False):
+            raise HTTPException(429, 'Сейчас выполняются другие проверки. Повторите через несколько секунд.')
+        skill = name + '_read'
+        started = time.monotonic()
+        try:
+            with service.audit.track('__test__', 'skill', skill):
+                result = verify_connection(name, candidate)
+            with registry_lock:
+                if getattr(service.config.connections, name) != previous:
+                    raise HTTPException(409, 'Настройки изменились в другой вкладке. Откройте мастер заново.')
+                saved = save_single_source(name, candidate.model_dump())
+        except ValueError as exc:
+            reason = service.audit.redact(str(exc))
+            service.audit.record(agent='__test__', kind='skill', skill=skill, status='error',
+                                 output={'source': name, 'error': reason}, duration_ms=(time.monotonic()-started)*1000)
+            raise ValueError(reason) from None
+        finally:
+            tests_lock.release()
+        service.audit.record(agent='__test__', kind='skill', skill=skill,
+                             output={'source': name, 'connected': True, **result}, duration_ms=(time.monotonic()-started)*1000)
+        return {'settings': saved, **result}
+
     @app.post("/api/providers/test")
     def test_provider(draft: dict):
         from superagent.core.providers.factory import make_provider

@@ -1,4 +1,3 @@
-import imaplib
 import json
 import ssl
 import re
@@ -8,8 +7,8 @@ from email.parser import BytesParser
 
 import httpx
 import feedparser
-import caldav
 from .catalog import BUILTINS, CONNECTION_FOR
+from .pim import allowed_calendars, caldav_client, imap_session, open_imap_folder
 from .work_tools import WorkTools, WORK_TOOLS
 from .workflows import Workflows, WORKFLOWS
 from superagent.gateway.models import validate_payload
@@ -137,20 +136,8 @@ class Hub(WorkTools,Workflows):
     def imap_read(self, cfg, p):
         if p['folder'] not in cfg.folders or any(c in p['query'] for c in '\r\n\x00') or len(p['query']) > 512:
             raise ValueError('Папка не разрешена или поисковый запрос некорректен')
-        context = ssl.create_default_context()
-        if cfg.security == 'tls':
-            connection = imaplib.IMAP4_SSL(cfg.host, cfg.port, ssl_context=context, timeout=20)
-        else:
-            connection = imaplib.IMAP4(cfg.host, cfg.port, timeout=20)
-            connection.starttls(ssl_context=context)
-        with connection as mailbox:
-            try:
-                mailbox.login(cfg.username, cfg.key())
-            except imaplib.IMAP4.error:
-                raise ValueError('IMAP отклонил вход. Проверьте логин, пароль и разрешение доступа по IMAP.') from None
-            status, _ = mailbox.select('"' + p['folder'].replace('"', '\\"') + '"', readonly=True)
-            if status != 'OK':
-                raise ValueError('Не удалось открыть папку')
+        with imap_session(cfg) as mailbox:
+            open_imap_folder(mailbox, p['folder'])
             status, data = mailbox.uid('search', None, p['query'] or 'ALL')
             if status != 'OK':
                 raise ValueError('IMAP отклонил критерии поиска')
@@ -174,12 +161,9 @@ class Hub(WorkTools,Workflows):
         if not start.tzinfo or not end.tzinfo or not 0 < (end-start).total_seconds() <= 93*86400:
             raise ValueError('Нужен интервал до 93 дней с часовым поясом')
         events = []
-        with caldav.DAVClient(url=cfg.url, username=cfg.username, password=cfg.key(), timeout=20, ssl_verify_cert=True) as client:
-            calendars = client.principal().calendars()
-            for calendar in calendars:
+        with caldav_client(cfg) as client:
+            for calendar in allowed_calendars(client, cfg.calendars):
                 name, url = str(calendar.name), str(calendar.url)
-                if cfg.calendars and name not in cfg.calendars and url not in cfg.calendars:
-                    continue
                 if p['calendar'] and p['calendar'] not in (name, url):
                     continue
                 for item in calendar.search(start=start, end=end, event=True, expand=True):

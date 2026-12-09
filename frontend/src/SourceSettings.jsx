@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {BookOpen, Calendar, ClipboardList, Globe, Mail, Rss, Search, Server, Shield, Workflow} from 'lucide-react';
+import ConnectionWizard from './ConnectionWizard';
 import Progress from './Progress';
 
 const catalog = {
@@ -122,6 +123,7 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
   const [drafts, setDrafts] = useState({});
   const [results, setResults] = useState({});
   const [pending, setPending] = useState('');
+  const [wizard, setWizard] = useState('');
   const visible = Object.keys(catalog).filter(name => {
     const source = catalog[name];
     const searchText = [source.title, source.capability, name].join(' ').toLocaleLowerCase();
@@ -133,6 +135,13 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
   const result = results[name];
   const changed = Boolean(drafts[name]);
   const checkable = !['ssh', 'shodan'].includes(name);
+  const wizardOpen = wizard === name;
+
+  function applySaved(updated) {
+    onSaved(name, updated);
+    setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== name)));
+    return refresh().catch(reportError);
+  }
 
   function change(field, value) {
     setDrafts(current => {
@@ -164,9 +173,7 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
           catch { throw new Error('В списке IP и портов исправьте JSON.'); }
         }
         const updated = await api('/connections/settings/' + name, {method: 'PUT', body: JSON.stringify(payload)});
-        onSaved(name, updated);
-        setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== name)));
-        await refresh().catch(reportError);
+        await applySaved(updated);
       }
       if (check) {
         phase = 'Проверка';
@@ -203,12 +210,22 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
           </button>;
         })}
       </div>
-      <form className="panel source-form" onSubmit={submit} key={name}>
+      {wizardOpen ? <ConnectionWizard key={name} source={name} current={sources[name]} api={api} onPending={setPending}
+        onCancel={() => setWizard('')} onConnected={(updated, message) => {
+          applySaved(updated);
+          setWizard('');
+          setResults(current => ({...current, [name]: {message}}));
+        }}/>
+      : <form className="panel source-form" onSubmit={submit} key={name}>
         <fieldset disabled={!!pending}>
           <div className="source-form-heading">
             <div><h2>{definition.title}</h2><p className="muted">{definition.capability}</p></div>
-            <label className="checkbox-label"><input type="checkbox" checked={entry.enabled}
-              onChange={event => change('enabled', event.target.checked)}/>Включено</label>
+            <div className="source-heading-actions">
+              {['imap', 'caldav'].includes(name) && <button type="button" className="button secondary"
+                onClick={() => setWizard(name)}>Мастер подключения</button>}
+              <label className="checkbox-label"><input type="checkbox" checked={entry.enabled}
+                onChange={event => change('enabled', event.target.checked)}/>Включено</label>
+            </div>
           </div>
           {sourceFields(definition.fields)}
           {definition.advanced && <details className="source-advanced">
@@ -227,7 +244,7 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
         </fieldset>
         {pending && <div className="source-result" role="status"><p>{pending}…</p><Progress label={pending}/></div>}
         {result && <p role={result.error ? 'alert' : 'status'} className={'source-result' + (result.error ? ' source-error' : '')}>{result.message}</p>}
-      </form>
+      </form>}
     </div>}
   </section>;
 
