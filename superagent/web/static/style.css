@@ -333,11 +333,13 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .quick-action-toolbar{margin:14px 0 8px}
 .quick-action-toolbar .source-search{flex:1 1 235px}
 .quick-action-toolbar .source-search input{width:100%;min-width:0}
+.quick-actions-dialog .quick-action-filter{width:auto;max-width:min(100%,190px);min-height:42px;margin:0;padding:0 10px}
 .quick-action-list{list-style:none;padding:0;margin:0}
 .quick-action-list li{display:flex;align-items:center;gap:4px;padding:3px 0;border-bottom:1px solid var(--border)}
 .quick-action-run{flex:1;min-width:0;display:flex;gap:10px;align-items:center;text-align:left;background:transparent;color:var(--text);border:0;border-radius:8px;padding:9px;overflow-wrap:anywhere;cursor:pointer}
 .quick-action-run svg{flex:none;color:var(--accent)}
 .quick-action-run small{display:block;color:var(--muted);margin-top:2px}
+.quick-action-category{margin-left:auto;max-width:38%;padding:3px 8px;border:1px solid var(--border);border-radius:8px;color:var(--muted);font-size:11px}
 .quick-icon-button{display:grid;place-items:center;flex:none;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
 .quick-icon-button:hover:enabled,.quick-action-run:hover:enabled{background:var(--surface-raised);color:var(--text)}
 .quick-icon-button:disabled{opacity:.45;cursor:default}
