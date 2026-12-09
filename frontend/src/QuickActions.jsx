@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {ArrowRight, FileText, Mail, Plus, SlidersHorizontal} from 'lucide-react';
+import {ArrowRight, FilePenLine, FileText, Mail, Plus, SlidersHorizontal} from 'lucide-react';
 
 const empty = {title: '', description: '', mode: 'prompt', prompt: ''};
 
@@ -40,7 +40,8 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
           <div className="source-fields">
             <label>Название<input required maxLength={80} value={item.title} onChange={event => change(index, 'title', event.target.value)}/></label>
             <label>Тип действия<select value={item.mode} onChange={event => change(index, 'mode', event.target.value)}>
-              <option value="prompt">Запрос к агенту или модели</option><option value="inbox">Разобрать почту IMAP</option></select></label>
+              <option value="prompt">Отправить запрос</option><option value="draft">Подготовить запрос в поле ввода</option>
+              <option value="inbox">Разобрать почту IMAP</option></select></label>
             <label>Краткое описание<input maxLength={160} value={item.description} onChange={event => change(index, 'description', event.target.value)}/></label>
             <label>Текст запроса<textarea required maxLength={4000} rows={3} value={item.prompt} onChange={event => change(index, 'prompt', event.target.value)}/></label>
           </div>
@@ -50,7 +51,7 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
           <button type="button" className="button secondary" disabled={draft.length >= 12} onClick={() => setDraft(current => [...current, {...empty}])}><Plus size={16}/>Добавить действие</button></div>
       </fieldset>
     </form> : <div className="suggestion-grid">{rows?.map((item, index) => {
-      const Icon = item.mode === 'inbox' ? Mail : FileText;
+      const Icon = item.mode === 'inbox' ? Mail : item.mode === 'draft' ? FilePenLine : FileText;
       return <button type="button" className="suggestion floating-tile rounded-2xl" key={index} disabled={disabled} onClick={() => onRun(item)}>
         <span className={'suggestion-icon color-' + index % 2}><Icon size={19}/></span>
         <strong>{item.title}<ArrowRight size={15}/></strong>{item.description && <small>{item.description}</small>}
