@@ -85,6 +85,15 @@ class Hub(WorkTools,Workflows):
             raise ValueError('Недопустимый limit')
         try:
             return getattr(self, name)(cfg, payload)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (401, 403):
+                raise ValueError(f'Источник отклонил запрос (HTTP {code}). Проверьте учётные данные и права доступа.') from None
+            raise ValueError(f'Источник вернул HTTP {code}. Проверьте адрес и состояние сервиса.') from None
+        except (httpx.TimeoutException, TimeoutError):
+            raise ValueError('Источник не ответил вовремя. Проверьте адрес, порт и доступность сервера.') from None
+        except ssl.SSLCertVerificationError:
+            raise ValueError('Не удалось проверить сертификат TLS. Проверьте имя сервера и цепочку сертификата.') from None
         except ValueError:
             raise
         except Exception:
@@ -135,7 +144,10 @@ class Hub(WorkTools,Workflows):
             connection = imaplib.IMAP4(cfg.host, cfg.port, timeout=20)
             connection.starttls(ssl_context=context)
         with connection as mailbox:
-            mailbox.login(cfg.username, cfg.key())
+            try:
+                mailbox.login(cfg.username, cfg.key())
+            except imaplib.IMAP4.error:
+                raise ValueError('IMAP отклонил вход. Проверьте логин, пароль и разрешение доступа по IMAP.') from None
             status, _ = mailbox.select('"' + p['folder'].replace('"', '\\"') + '"', readonly=True)
             if status != 'OK':
                 raise ValueError('Не удалось открыть папку')

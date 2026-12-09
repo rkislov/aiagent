@@ -615,6 +615,48 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             settings = update(service, draft)
         return {key: settings[key] for key in ('connections', 'channels')}
 
+    @app.put('/api/connections/settings/{name}')
+    def save_single_source(name: str, draft: dict):
+        from pydantic import ValidationError
+        from superagent.settings import public, update
+        with registry_lock:
+            sources = public(service.config)['connections']
+            if name not in sources:
+                raise HTTPException(404, 'Источник не найден')
+            sources[name].update(draft)
+            try:
+                return update(service, {'connections': sources})['connections'][name]
+            except ValidationError as exc:
+                errors = exc.errors(include_input=False, include_context=False, include_url=False)
+                messages = [error['msg'].removeprefix('Value error, ') for error in errors]
+                raise ValueError('\n'.join(messages)) from None
+
+    @app.post('/api/connections/settings/{name}/check')
+    def check_single_source(name: str):
+        from superagent.integrations.hub import Hub
+        from superagent.web.source_checks import source_probe
+
+        config = service.config
+        if name not in type(config.connections).model_fields:
+            raise HTTPException(404, 'Источник не найден')
+        source = getattr(config.connections, name)
+        if not source.enabled:
+            raise ValueError('Включите источник и сохраните настройки')
+        skill, payload, output_key = source_probe(name, source)
+        started = time.monotonic()
+        with service.audit.track('__test__', 'skill', skill):
+            try:
+                result = Hub(config, root=service.root, registry=service.registry).run(skill, payload)
+            except ValueError as exc:
+                reason = service.audit.redact(str(exc))
+                service.audit.record(agent='__test__', kind='skill', skill=skill, status='error',
+                                     output={'source': name, 'error': reason}, duration_ms=(time.monotonic()-started)*1000)
+                raise ValueError(reason) from None
+        summary = {'ok': True, 'sample_count': len(result[output_key])}
+        service.audit.record(agent='__test__', kind='skill', skill=skill,
+                             output={'source': name, **summary}, duration_ms=(time.monotonic()-started)*1000)
+        return summary
+
     @app.post("/api/providers/test")
     def test_provider(draft: dict):
         from superagent.core.providers.factory import make_provider
