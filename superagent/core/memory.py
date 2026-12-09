@@ -82,6 +82,15 @@ class Memory:
             return db.execute("INSERT INTO messages(session_id, payload) VALUES(?,?)",
                               (session_id, json.dumps(message, ensure_ascii=False))).lastrowid
 
+    def folders(self, session_id, ids=None):
+        with self.connect() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS dialog_folders(id TEXT PRIMARY KEY, folders TEXT NOT NULL)')
+            if ids is not None:
+                db.execute('INSERT INTO dialog_folders VALUES(?,?) ON CONFLICT(id) DO UPDATE SET folders=excluded.folders',
+                           (session_id, json.dumps(ids)))
+            row = db.execute('SELECT folders FROM dialog_folders WHERE id=?', (session_id,)).fetchone()
+            return json.loads(row[0]) if row else []
+
     def sessions(self, agent: str):
         with self.connect() as db:
             return [dict(zip(("id", "agent", "title", "created"), row)) for row in db.execute("SELECT * FROM sessions WHERE agent=? ORDER BY created DESC LIMIT 100", (agent,))]

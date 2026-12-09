@@ -1,5 +1,5 @@
 import React from 'react';
-import {ChevronRight, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Settings2, ShieldCheck, Zap} from 'lucide-react';
+import {ChevronRight, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Settings2, ShieldCheck} from 'lucide-react';
 
 export default function WorkspaceSidebar({
   mode, mobile, groups, onToggleGroup, navigation, page, busy, onNavigate, onResize, onClose,
@@ -19,7 +19,7 @@ export default function WorkspaceSidebar({
     {mobile && <button type="button" className="menu-backdrop" aria-label="Закрыть меню" onClick={onClose}/>}
     <aside id="workspace-sidebar" aria-label="Боковая панель" className={`workspace-sidebar floating-tile ${mode}`}>
       <div className="sidebar-brand-row">
-        <div className="sidebar-brand"><span className="sidebar-emblem"><Zap size={17} aria-hidden="true"/></span>{expanded && <strong>aiagent<span>.</span></strong>}</div>
+        <div className="sidebar-brand"><img className="sidebar-emblem" src="/static/favicon.svg?v=20261209-workspace" alt={expanded ? '' : 'aiagent'}/>{expanded && <strong>aiagent<span>.</span></strong>}</div>
         {expanded && <button type="button" className="sidebar-resize" aria-label="Сузить панель" title="Сузить панель" onClick={onResize}><PanelLeftClose size={18}/></button>}
       </div>
       <div className="workspace-sidebar-scroll">

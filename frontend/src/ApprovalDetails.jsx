@@ -1,0 +1,55 @@
+import React from 'react';
+import {skillLabel} from './SkillActivity';
+
+const actionLabels = {
+  imap_read: 'прочитать письма из вашей почты', caldav_read: 'прочитать события календаря',
+  rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',
+  office_compare_redline: 'сохранить сравнение документов в Word', office_edit: 'сохранить отредактированную копию',
+  image_generate: 'сгенерировать изображение', knowledge_index: 'добавить документ в базу знаний',
+  knowledge_search: 'выполнить поиск по базе знаний', knowledge_forget: 'удалить документ из индекса базы знаний',
+  ssh_run: 'выполнить команду на SSH-сервере', confluence_publish_release: 'опубликовать заметки о релизе в Confluence',
+  jira_create_issue: 'создать задачу в Jira', jira_update_issue: 'изменить задачу в Jira',
+  redmine_create_issue: 'создать задачу в Redmine', redmine_update_issue: 'изменить задачу в Redmine',
+  bitrix24_create_task: 'создать задачу в Битрикс24', bitrix24_update_task: 'изменить задачу в Битрикс24',
+  schedule_save: 'сохранить задание по расписанию', schedule_control: 'изменить состояние задания',
+};
+const fields = {
+  folder: 'Папка', limit: 'Максимум записей', query: 'Запрос', start: 'Начало периода', end: 'Конец периода', calendar: 'Календарь',
+  file_id: 'Исходный файл', other_id: 'Файл для сравнения', name: 'Название', prompt: 'Описание', size: 'Размер',
+  target: 'Цель', command: 'Команда', input: 'Параметры запроса', notice: 'Что произойдёт', model: 'Модель', provider: 'Провайдер',
+  markdown: 'Текст публикации', title: 'Заголовок', page_id: 'Страница', parent_id: 'Родительская страница', space: 'Пространство',
+  server: 'Сервер', api_url: 'Адрес API', fields: 'Что изменится', request_fields: 'Поля запроса', current: 'Текущие значения',
+  task: 'Задание', message: 'Запрос агенту', next_run_local: 'Следующий запуск', automatic_source_reading: 'Фоновое чтение источников',
+  web_reading: 'Веб-доступ', action: 'Операция', operation: 'Операция', network: 'Сетевые адреса',
+  filesystem: 'Пути к файлам', subprocess: 'Запуск программы', inventory: 'Список адресов и ожидаемых портов',
+};
+
+export function approvalTitle(row) {
+  return actionLabels[row.skill] ? `Разрешить агенту ${actionLabels[row.skill]}?` : `Разрешить действие «${skillLabel(row.skill)}»?`;
+}
+
+function valueDisplay(value) {
+  if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
+  if (Array.isArray(value)) return value.length ? <ul>{value.map((item, index) => <li key={index}>{valueDisplay(item)}</li>)}</ul> : 'Нет';
+  if (value && typeof value === 'object') return <DataFields data={value}/>;
+  return value == null || value === '' ? '—' : String(value);
+}
+
+function DataFields({data}) {
+  return <dl className="approval-fields">{Object.entries(data).map(([field, value]) => <div key={field}>
+    <dt>{fields[field] || field.replaceAll('_', ' ')}</dt><dd>{valueDisplay(value)}</dd>
+  </div>)}</dl>;
+}
+
+export default function ApprovalDetails({row}) {
+  const {notice, request_fields, current, ...values} = row.preview || row.input || {};
+  const rights = Object.fromEntries(Object.entries(row.permissions || {}).filter(([, value]) => Array.isArray(value) ? value.length : value));
+  return <>
+    {notice && <p className="approval-notice">{notice}</p>}
+    <DataFields data={row.skill === 'imap_read' && values.query === 'ALL' ? {...values, query: 'Последние письма'} : values}/>
+    {(request_fields || current || Object.keys(rights).length > 0) && <details className="approval-more">
+      <summary>Дополнительные детали и права</summary>
+      <DataFields data={{...(request_fields ? {request_fields} : {}), ...(current ? {current} : {}), ...rights}}/>
+    </details>}
+  </>;
+}

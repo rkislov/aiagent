@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {Check, ShieldCheck} from 'lucide-react';
-import {skillLabel} from './SkillActivity';
+import ApprovalDetails, {approvalTitle} from './ApprovalDetails';
 import WordReview from './WordReview';
 import {wordApprovalLabel} from '../../superagent/web/static/word-preflight.mjs';
 
@@ -45,12 +45,8 @@ export default function PendingApprovals({api, revision, onDecision, reportError
   return <section className="pending-approvals" aria-label="Ожидающие подтверждения">
     <div className="approval-title" role="status"><ShieldCheck size={18}/>Требуется ваше подтверждение{rows.length > 1 ? ' · ' + rows.length : ''}</div>
     {rows.map(row => <article key={row.id} className="pending-approval">
-      <strong>{skillLabel(row.skill)}</strong>
-      {row.word_review ? <WordReview review={row.word_review}/> : <details open={rows.length === 1}>
-        <summary>Детали действия и запрашиваемые права</summary>
-        <pre>{JSON.stringify(row.preview || row.input, null, 2)}</pre>
-        <pre>{JSON.stringify(row.permissions, null, 2)}</pre>
-      </details>}
+      <strong>{approvalTitle(row)}</strong>
+      {row.word_review ? <WordReview review={row.word_review}/> : <ApprovalDetails row={row}/>}
       <div className="button-row">
         <button className="button primary" disabled={!!submitting} onClick={() => decide(row.id, true)}><Check size={15}/>{row.word_review ? wordApprovalLabel(row.word_review) : 'Разрешить действие'}</button>
         {row.word_review?.checks.some(check => check.status === 'invalid') && <button className="button secondary" disabled={!!submitting} onClick={() => decide(row.id, false, true)}>Вернуть агенту на исправление</button>}

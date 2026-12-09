@@ -143,7 +143,7 @@ class Store:
             db.execute('UPDATE jobs SET status=?,result=? WHERE id=?',(status,result[:30000],id_))
 
 
-def execute_due(service, stop):
+def execute_due(service, stop, notify=None):
     store=Store(service.root);claimed=store.claim(time.time())
     if not claimed:return
     id_,draft,session=claimed;status='ok';result='';deadline=time.monotonic()+900
@@ -168,11 +168,14 @@ def execute_due(service, stop):
     if status=='needs_confirmation':result='Защищённое действие отклонено: требуется подтверждение в чате.\n'+result
     store.finish(id_,status,result)
     service.audit.record(agent=draft.agent or 'plain_chat',kind='schedule',status=status,output={'schedule':id_,'session':session},session_id=session)
+    if notify:
+        notify(service.root, 'schedules')
 
 
 class Scheduler:
-    def __init__(self, owner, auth):
+    def __init__(self, owner, auth, notify=None):
         self.owner,self.auth=owner,auth;self.stop=threading.Event();self.seen=set()
+        self.notify = notify
         self.thread=threading.Thread(target=self.loop,daemon=True,name='agent-scheduler')
 
     def start(self):self.thread.start()
@@ -190,7 +193,7 @@ class Scheduler:
                     if self.stop.is_set():break
                     if service.root not in self.seen:
                         Store(service.root).recover();self.seen.add(service.root)
-                    execute_due(service,self.stop)
+                    execute_due(service,self.stop,self.notify)
             except Exception:
                 logging.getLogger(__name__).exception('Scheduled run failed')
             self.stop.wait(5)
