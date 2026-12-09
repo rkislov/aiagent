@@ -66,6 +66,18 @@ def test_quick_actions_and_document_folders_are_private(platform):
         assert missing.status_code == 400
 
 
+def test_document_action_added_to_existing_quick_actions_without_resetting_them(platform):
+    original = {'title': 'Личный запрос', 'description': '', 'mode': 'prompt', 'prompt': 'Мой шаблон'}
+    (platform.root / 'data/quick_actions.json').write_text(json.dumps({'actions': [original]}), encoding='utf-8')
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        path = '/api/quick-actions'
+        saved, document = client.get(path).json()['actions']
+        assert saved == original
+        assert document['title'] == 'Проанализировать документ' and document['mode'] == 'draft'
+        assert client.put(path, json={'actions': [saved]}).is_success
+        assert client.get(path).json()['actions'] == [original]
+
+
 def test_quick_inbox_access_comes_from_confirmed_imap(platform, monkeypatch):
     config = platform.config.connections.imap
     config.enabled, config.folders = True, ['Work']

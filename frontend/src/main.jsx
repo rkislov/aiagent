@@ -87,6 +87,7 @@ function App({accountMenu}) {
   const [messages, setMessages] = useState([]), [session, setSession] = useState(null), [sessions, setSessions] = useState([]);
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const messageField = useRef(null);
   const [toast, setToast] = useState(''), [agentDraft, setAgentDraft] = useState(null), [skillDraft, setSkillDraft] = useState(null);
   const [skillTab, setSkillTab] = useState('python'), [testInput, setTestInput] = useState('{"messages": [{"subject": "Счёт на оплату", "body": "Оплатить до пятницы"}]}'), [testOutput, setTestOutput] = useState(null), [saving, setSaving] = useState(false);
   const [approvalRevision, setApprovalRevision] = useState(0), [runStarted, setRunStarted] = useState(null);
@@ -264,6 +265,14 @@ function App({accountMenu}) {
     setApprovalRevision(value => value + 1);
   }
   function runQuickAction(action) {
+    if (action.mode === 'draft') {
+      setInput(current => {
+        if (current === action.prompt || current.startsWith(action.prompt + '\n\n')) return current;
+        return current.trim() ? action.prompt + '\n\n' + current : action.prompt;
+      });
+      messageField.current?.focus();
+      return;
+    }
     if (action.mode !== 'inbox') return send(action.prompt);
     if (!workspace.chat_connections?.some(source => source.id === 'imap' && source.enabled)) {
       navigate('connections');
@@ -382,7 +391,7 @@ function App({accountMenu}) {
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome}/>
-        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy} input={input} setInput={setInput} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
+        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}
 

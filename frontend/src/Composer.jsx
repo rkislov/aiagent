@@ -22,11 +22,11 @@ async function photo(file){
  }finally{bitmap.close();}
 }
 
-export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,webBusy=false}){
+export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false}){
  const [images,setImages]=useState([]),[files,setFiles]=useState([]),[loading,setLoading]=useState(false);
  const [wordReport,setWordReport]=useState(true);
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
- const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null),messageField=useRef(null);
+ const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
  useEffect(()=>{

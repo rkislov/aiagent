@@ -325,7 +325,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .quick-actions{width:min(720px,100%);margin:24px auto;text-align:left}
 .quick-actions-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .quick-actions-heading h3{margin:0;color:var(--muted);font-size:14px}
-.quick-actions .suggestion-grid{margin:0}.quick-actions .suggestion strong{overflow-wrap:anywhere;gap:8px}.quick-actions .suggestion strong svg{flex:none}
+.quick-actions .suggestion-grid{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}.quick-actions .suggestion strong{overflow-wrap:anywhere;gap:8px}.quick-actions .suggestion strong svg{flex:none}
 .quick-actions-form fieldset{margin:0;padding:0;border:0;min-width:0}
 .quick-action-row{padding:10px 0 16px;border-bottom:1px solid var(--border);margin-bottom:14px}
 .quick-action-row .source-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
