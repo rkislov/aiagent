@@ -1,5 +1,6 @@
 from hashlib import sha256
 from typing import Literal
+from unicodedata import normalize
 
 from fastapi import HTTPException
 from pydantic import Field, field_validator
@@ -18,6 +19,7 @@ class QuickAction(StrictModel):
     mode: Literal['prompt', 'inbox', 'draft'] = 'prompt'
     prompt: str = Field(max_length=4000)
     pinned: bool = False
+    category: str = Field(default='', max_length=50)
 
     @field_validator('title', 'prompt')
     @classmethod
@@ -26,9 +28,24 @@ class QuickAction(StrictModel):
             raise ValueError('Укажите название действия и текст запроса')
         return value.strip()
 
+    @field_validator('category', mode='before')
+    @classmethod
+    def clean_category(cls, value):
+        return normalize('NFC', ' '.join(value.split())) if isinstance(value, str) else value
+
 
 class QuickActions(StrictModel):
     actions: list[QuickAction] = Field(max_length=MAX_ACTIONS)
+
+    @field_validator('actions')
+    @classmethod
+    def canonical_categories(cls, actions):
+        categories = {}
+        for index, action in enumerate(actions):
+            name = categories.setdefault(action.category.casefold(), action.category)
+            if name != action.category:
+                actions[index] = action.model_copy(update={'category': name})
+        return actions
 
 
 class QuickActionsUpdate(QuickActions):
@@ -44,6 +61,7 @@ DOCUMENT_ACTION = QuickAction(
     description='Краткое содержание, ключевые факты и риски',
     mode='draft',
     pinned=True,
+    category='Документы',
     prompt=('Проанализируй прикреплённый документ. Кратко изложи содержание, выдели ключевые факты, даты, суммы, '
             'обязательства и возможные риски, если они есть. Укажи источник существенных выводов: страницы, пункты или разделы. '
             'Для договора учти интересы указанной стороны. Если документ ещё не приложен, попроси прикрепить его '
@@ -52,9 +70,9 @@ DOCUMENT_ACTION = QuickAction(
 
 
 DEFAULT_ACTIONS = QuickActions(actions=[
-    QuickAction(title='Разобрать входящие', description='Прочитать свежие письма IMAP и выделить задачи', mode='inbox', pinned=True,
+    QuickAction(title='Разобрать входящие', description='Прочитать свежие письма IMAP и выделить задачи', mode='inbox', pinned=True, category='Почта',
                 prompt='Разбери входящие письма. По полученным письмам выдели срочные вопросы, задачи и сроки. Если писем нет или чтение не состоялось, скажи об этом.'),
-    QuickAction(title='Сохранить результат', description='Подготовить документ Word', pinned=True,
+    QuickAction(title='Сохранить результат', description='Подготовить документ Word', pinned=True, category='Документы',
                 prompt='Подготовь документ Word по материалам диалога. Если материалов ещё нет, уточни, о чём должен быть документ.'),
     DOCUMENT_ACTION,
 ])

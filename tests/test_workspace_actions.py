@@ -72,7 +72,7 @@ def test_document_action_added_to_existing_quick_actions_without_resetting_them(
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         path = '/api/quick-actions'
         saved, document = client.get(path).json()['actions']
-        assert saved == {**original, 'pinned': True}
+        assert saved == {**original, 'pinned': True, 'category': ''}
         assert document['title'] == 'Проанализировать документ' and document['mode'] == 'draft'
         assert client.put(path, json={'actions': [saved]}).is_success
         assert client.get(path).json()['actions'] == [saved]
@@ -88,6 +88,18 @@ def test_quick_actions_catalog_keeps_100_actions_and_rejects_stale_saves(platfor
         assert sum(action['pinned'] for action in response.json()['actions']) == 6
         assert client.put(path, json=original).status_code == 409
         assert client.get(path).json()['actions'][-1]['title'] == 'Запрос 99'
+
+
+def test_quick_action_categories_can_be_shared_or_cleared(platform):
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        path = '/api/quick-actions'
+        draft = client.get(path).json()
+        draft['actions'][0]['category'] = '  Мои  отчёты '
+        draft['actions'][1]['category'] = 'мои отчёты'
+        draft['actions'][2]['category'] = ''
+        saved = client.put(path, json=draft)
+        assert saved.is_success
+        assert [row['category'] for row in client.get(path).json()['actions']] == ['Мои отчёты', 'Мои отчёты', '']
 
 
 def test_quick_inbox_access_comes_from_confirmed_imap(platform, monkeypatch):

@@ -4,7 +4,8 @@ import {ArrowRight, FilePenLine, FileText, List, Mail, Pencil, Plus, Search, Sta
 const PAGE_SIZE = 10;
 const MAX_ACTIONS = 100;
 const MAX_PINNED = 6;
-const empty = {title: '', description: '', mode: 'prompt', prompt: '', pinned: false};
+const empty = {title: '', description: '', mode: 'prompt', prompt: '', pinned: false, category: ''};
+const matchesCategory = (action, category) => category === null || action.category === category;
 
 function ActionIcon({mode, ...props}) {
   const Icon = mode === 'inbox' ? Mail : mode === 'draft' ? FilePenLine : FileText;
@@ -15,6 +16,7 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   const [catalog, setCatalog] = useState(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState(null);
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -23,8 +25,10 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   const search = useRef(null);
   const rows = catalog?.actions || [];
   const pinned = rows.filter(action => action.pinned);
+  const categories = [...new Set(rows.map(action => action.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+  const selectedCategory = category && !categories.includes(category) ? null : category;
   const normalized = query.trim().toLocaleLowerCase();
-  const matches = rows.map((action, index) => ({action, index})).filter(({action}) =>
+  const matches = rows.map((action, index) => ({action, index})).filter(({action}) => matchesCategory(action, selectedCategory) &&
     [action.title, action.description].some(value => value.toLocaleLowerCase().includes(normalized)));
   const last = Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, last);
@@ -42,7 +46,7 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   }, [open]);
 
   function show() {
-    setQuery(''); setPage(0); setEditing(null); setError(''); setOpen(true);
+    setQuery(''); setCategory(null); setPage(0); setEditing(null); setError(''); setOpen(true);
   }
 
   function returnToList() {
@@ -55,8 +59,9 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
     setSaving(true);
     setError('');
     try {
-      setCatalog(await api('/quick-actions', {method: 'PUT', body: JSON.stringify({actions, revision: catalog.revision})}));
-      return true;
+      const saved = await api('/quick-actions', {method: 'PUT', body: JSON.stringify({actions, revision: catalog.revision})});
+      setCatalog(saved);
+      return saved;
     } catch (failure) {
       setError(failure.message);
       return false;
@@ -66,8 +71,13 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   async function save(event) {
     event.preventDefault();
     const {index, action} = editing;
-    if (await persist(index === null ? [...rows, action] : rows.map((item, row) => row === index ? action : item))) {
-      if (index === null) {setQuery(''); setPage(Math.floor(rows.length / PAGE_SIZE));}
+    const saved = await persist(index === null ? [...rows, action] : rows.map((item, row) => row === index ? action : item));
+    if (saved) {
+      if (index === null) {
+        const newCategory = saved.actions.at(-1).category || (selectedCategory === null ? null : '');
+        const count = saved.actions.filter(item => matchesCategory(item, newCategory)).length;
+        setCategory(newCategory); setQuery(''); setPage(Math.floor((count - 1) / PAGE_SIZE));
+      }
       returnToList();
     }
   }
@@ -113,6 +123,9 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
       {editing ? <form className="quick-action-editor" onSubmit={save}>
         <fieldset disabled={saving}>
           <label>Название<input autoFocus required maxLength={80} value={editing.action.title} onChange={event => change('title', event.target.value)}/></label>
+          <label>Категория<input list="quick-action-category-names" maxLength={50} value={editing.action.category}
+            placeholder="Выберите или введите название" onChange={event => change('category', event.target.value)}/></label>
+          <datalist id="quick-action-category-names">{categories.map(name => <option key={name} value={name}/>)}</datalist>
           <label>Текст запроса<textarea required maxLength={4000} rows={5} value={editing.action.prompt} onChange={event => change('prompt', event.target.value)}/></label>
           <details className="quick-action-options"><summary>Дополнительно</summary>
             <label>Краткое описание<input maxLength={160} value={editing.action.description} onChange={event => change('description', event.target.value)}/></label>
@@ -129,8 +142,15 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
         <div className="quick-action-toolbar"><label className="source-search"><Search size={16}/><input ref={search} autoFocus type="search"
           aria-label="Поиск быстрых действий" placeholder="Поиск по названию или описанию" value={query}
           onChange={event => {setQuery(event.target.value); setPage(0);}}/></label>
+          <select className="quick-action-filter" aria-label="Фильтр по категории"
+            value={selectedCategory === null ? 'all' : ':' + selectedCategory} onChange={event => {
+              setCategory(event.target.value === 'all' ? null : event.target.value.slice(1)); setPage(0);
+            }}>
+            <option value="all">Все категории</option><option value=":">Без категории</option>
+            {categories.map(name => <option key={name} value={':' + name}>{name}</option>)}
+          </select>
           <button type="button" className="button primary" disabled={saving || rows.length >= MAX_ACTIONS} onClick={() => {
-            setError(''); setEditing({index: null, action: {...empty, pinned: pinned.length < MAX_PINNED}});
+            setError(''); setEditing({index: null, action: {...empty, pinned: pinned.length < MAX_PINNED, category: selectedCategory ?? ''}});
           }}><Plus size={16}/>Добавить</button>
         </div>
         {rows.length >= MAX_ACTIONS && <p className="muted">В каталоге 100 действий.</p>}
@@ -140,6 +160,7 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
           return <li key={index}>
             <button type="button" className="quick-action-run" disabled={saving || disabled} onClick={() => run(action)}>
               <ActionIcon size={17} mode={action.mode}/><span><strong>{action.title}</strong>{action.description && <small>{action.description}</small>}</span>
+              {action.category && <span className="quick-action-category">{action.category}</span>}
             </button>
             <button type="button" className="quick-icon-button quick-pin" disabled={saving || limitReached} aria-pressed={action.pinned}
               aria-label={`${pinTitle} «${action.title}»`} title={limitReached ? 'Уже закреплено 6 действий' : pinTitle} onClick={() => togglePin(index)}>
