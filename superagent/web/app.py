@@ -356,7 +356,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.smart_folders import register_smart_folders
     register_smart_folders(app, service)
     from superagent.web.quick_actions import register_quick_actions
-    register_quick_actions(app, service)
+    register_quick_actions(app, service, registry_lock)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:

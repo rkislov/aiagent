@@ -72,10 +72,22 @@ def test_document_action_added_to_existing_quick_actions_without_resetting_them(
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         path = '/api/quick-actions'
         saved, document = client.get(path).json()['actions']
-        assert saved == original
+        assert saved == {**original, 'pinned': True}
         assert document['title'] == 'Проанализировать документ' and document['mode'] == 'draft'
         assert client.put(path, json={'actions': [saved]}).is_success
-        assert client.get(path).json()['actions'] == [original]
+        assert client.get(path).json()['actions'] == [saved]
+
+
+def test_quick_actions_catalog_keeps_100_actions_and_rejects_stale_saves(platform):
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        path = '/api/quick-actions'
+        original = client.get(path).json()
+        actions = [{'title': f'Запрос {i}', 'prompt': f'Шаблон {i}', 'pinned': i < 6} for i in range(100)]
+        response = client.put(path, json={'actions': actions, 'revision': original['revision']})
+        assert response.is_success and len(response.json()['actions']) == 100
+        assert sum(action['pinned'] for action in response.json()['actions']) == 6
+        assert client.put(path, json=original).status_code == 409
+        assert client.get(path).json()['actions'][-1]['title'] == 'Запрос 99'
 
 
 def test_quick_inbox_access_comes_from_confirmed_imap(platform, monkeypatch):
