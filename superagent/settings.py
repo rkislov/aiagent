@@ -3,6 +3,7 @@ from .gateway.config import Config, credential_entries
 from .gateway.registry import atomic_write
 import yaml
 
+SECRETS = ('api_key', 'password', 'secret', 'client_secret', 'refresh_token')
 
 def unpack(value):
     if isinstance(value, SecretStr): return value.get_secret_value()
@@ -14,7 +15,7 @@ def unpack(value):
 def public(config):
     data = config.model_dump()
     for entry in [*data['providers'].values(), *data['connections'].values(), *data['channels'].values()]:
-        for key in ('api_key', 'password', 'secret'):
+        for key in SECRETS:
             if key in entry:
                 entry[key + '_present'] = bool(entry.pop(key))
     return data
@@ -25,7 +26,7 @@ def update(service, draft):
     for section in ('providers', 'connections', 'channels'):
         for name, entry in draft.get(section, {}).items():
             old = previous[section].get(name, {})
-            for key in ('api_key', 'password', 'secret'):
+            for key in SECRETS:
                 entry.pop(key + '_present', None)
                 if key in old and not entry.get(key): entry[key] = old[key]
     candidate = Config.model_validate({**previous, **draft})

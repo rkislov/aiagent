@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
 from pydantic import Field, field_validator
 from typing import Literal
+from .core.chat_connections import CONNECTIONS
 from .gateway.models import StrictModel, NAME
 
 
@@ -17,7 +18,7 @@ class Schedule(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     agent: str = Field(default='', pattern=r'^$|'+NAME)
     model: str = Field(default='demo:office', pattern=r'^[a-z][a-z0-9_-]*:.+$')
-    connections: list[str] | None = Field(default=None, max_length=8)
+    connections: list[str] | None = Field(default=None, max_length=len(CONNECTIONS))
     message: str = Field(min_length=1, max_length=20000)
     mode: Literal['once','interval','daily','weekly'] = 'daily'
     start_at: datetime | None = None
@@ -151,8 +152,9 @@ def execute_due(service, stop, notify=None):
         def is_set(self):return stop.is_set() or time.monotonic()>deadline
     from .integrations.catalog import BUILTINS
     from .integrations.task_writes import WRITE_TOOLS
+    from .integrations.cloud_sources import CLOUD_IMPORTS
     def approve(event):
-        return draft.allow_reads and event['skill'] in BUILTINS and event['skill'] not in WRITE_TOOLS|{
+        return draft.allow_reads and event['skill'] in BUILTINS and event['skill'] not in WRITE_TOOLS|CLOUD_IMPORTS|{
             'ssh_run','office_edit','office_redline','office_compare_redline',
             'image_generate','knowledge_index','knowledge_forget',
         }

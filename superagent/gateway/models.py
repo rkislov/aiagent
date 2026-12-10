@@ -72,6 +72,7 @@ class Agent(StrictModel):
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$")
     instructions: str = Field(min_length=1)
     skills: list[str] = Field(default_factory=list)
+    mcp_tools: list[str] = Field(default_factory=list, max_length=64)
     skill_models: dict[str, str] = Field(default_factory=dict)
     confirmation_required: list[str] = Field(default_factory=list)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
@@ -82,6 +83,13 @@ class Agent(StrictModel):
     def unique_names(cls, values):
         if len(values) != len(set(values)) or any(not re.fullmatch(NAME, v) for v in values):
             raise ValueError("Expected unique valid skill names")
+        return values
+
+    @field_validator('mcp_tools')
+    @classmethod
+    def valid_mcp_tools(cls, values):
+        if len(set(values)) != len(values) or any(not re.fullmatch(r'mcp_[a-z0-9_]{1,61}', value) for value in values):
+            raise ValueError('Укажите уникальные инструменты MCP из каталога')
         return values
 
 

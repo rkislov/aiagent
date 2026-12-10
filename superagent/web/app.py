@@ -24,6 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
+from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
@@ -60,7 +61,7 @@ class WebSetting(StrictModel):
 class ChatRequest(StrictModel):
     agent: str | None = None
     conversation: bool = False
-    connections: list[str] | None = Field(default=None, max_length=8)
+    connections: list[str] | None = Field(default=None, max_length=len(CONNECTIONS))
     model: str = Field(default="demo:office", pattern=r"^[a-z][a-z0-9_-]*:.+$")
     message: str = Field(min_length=1, max_length=100_000)
     transport: Literal["stream", "poll"] = "stream"
@@ -365,6 +366,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history
     register_dialog_history(app, service)
+    from superagent.web.mcp_connections import register_mcp_connections
+    register_mcp_connections(app, service, registry_lock)
+    from superagent.web.google_cloud import register_google_cloud
+    register_google_cloud(app, service, registry_lock)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:

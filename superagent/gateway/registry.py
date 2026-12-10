@@ -131,6 +131,14 @@ class Registry:
 
     def save_agent(self, agent: Agent):
         self.build(agent.name, agent)
+        if agent.mcp_tools:
+            from superagent.integrations.external_mcp import MCPConnections
+            known = {tool.alias for server in MCPConnections(self.root).list() for tool in server.tools}
+            existing = self.agents.get(agent.name)
+            if existing:
+                known.update(existing.mcp_tools)
+            if set(agent.mcp_tools) - known:
+                raise ValueError('Некоторые инструменты MCP отсутствуют в вашем каталоге')
         atomic_write(self.path("agents", agent.name), yaml.safe_dump(agent.model_dump(), allow_unicode=True, sort_keys=False))
         self.scan()
 

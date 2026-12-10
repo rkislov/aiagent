@@ -22,6 +22,7 @@ class SharedAgents:
         agent=Agent.model_validate_json(value)
         agent.name=id_
         agent.memory.path='data/shared/'+id_+'.db'
+        agent.mcp_tools = []
         return agent
 
     def get(self,id_):
@@ -37,7 +38,8 @@ class SharedAgents:
             row=db.execute('SELECT id FROM agents WHERE owner=? AND name=?',(owner,agent.name)).fetchone()
             if not row and db.execute('SELECT count(*) FROM agents').fetchone()[0]>=200:raise ValueError('Каталог общих агентов заполнен')
             id_=row[0] if row else 'shared_'+uuid4().hex[:24]
-            db.execute('INSERT INTO agents VALUES(?,?,?,?) ON CONFLICT(owner,name) DO UPDATE SET definition=excluded.definition',(id_,owner,agent.name,agent.model_dump_json()))
+            public = agent.model_copy(update={'mcp_tools': []})
+            db.execute('INSERT INTO agents VALUES(?,?,?,?) ON CONFLICT(owner,name) DO UPDATE SET definition=excluded.definition',(id_,owner,agent.name,public.model_dump_json()))
         return id_
 
     def unpublish(self,actor,id_,admin=False):

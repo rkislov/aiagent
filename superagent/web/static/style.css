@@ -385,6 +385,16 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .contract-team-row>svg{color:var(--accent);flex:none}
 .contract-team-status{color:var(--muted)}
 .contract-team-row[data-stage=reviewing] .contract-team-status,.contract-team-row[data-stage=synthesizing] .contract-team-status{color:var(--accent)}
+.cloud-service-grid{grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+.cloud-service-grid>section{display:grid;align-content:start;gap:7px;min-width:0}
+.cloud-service-grid .button{justify-content:flex-start;white-space:normal;text-align:left}
+.cloud-service-grid [aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.mcp-panel h2{display:flex;align-items:center;gap:8px}
+.mcp-panel .mcp-server-row{flex-wrap:wrap;gap:10px;padding:12px 0;overflow-wrap:anywhere}
+.mcp-panel .mcp-server-row ul{display:grid;max-height:180px;overflow:auto;padding:0;margin:6px 0}
+.mcp-agent-tools fieldset{margin:.65rem 0;border:1px solid var(--border);border-radius:8px}
+.mcp-agent-tools legend{padding:0 6px}
+.cloud-services code{overflow-wrap:anywhere}
 @media(max-width:600px){.quick-actions-dialog{padding:14px}.approval-fields>div{grid-template-columns:minmax(0,1fr);gap:2px}}
 .source-form .source-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
 .source-fields label:has(textarea),.source-feeds{grid-column:1/-1}

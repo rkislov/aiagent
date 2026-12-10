@@ -1,6 +1,7 @@
 """Read-only checks for the configured sources in the current workspace."""
 
 from datetime import datetime, timedelta, timezone
+from superagent.integrations.cloud_sources import SOURCES
 
 
 PROBES = {
@@ -13,16 +14,23 @@ PROBES = {
 
 
 def source_probe(name, config):
-    if name == 'imap':
-        return 'imap_read', {'folder': config.folders[0], 'query': 'ALL', 'limit': 1}, 'messages'
+    kind = SOURCES[name][1] if name in SOURCES else name
+    if kind == 'imap':
+        return name + '_read', {'folder': config.folders[0], 'query': 'ALL', 'limit': 1}, 'messages'
     if name == 'rss':
         if not config.feeds:
             raise ValueError('Добавьте RSS-ленту')
         return 'rss_read', {'feed': config.feeds[0].name, 'limit': 1}, 'entries'
-    if name == 'caldav':
+    if kind == 'caldav':
         now = datetime.now(timezone.utc)
-        return 'caldav_read', {'start': now.isoformat(), 'end': (now + timedelta(days=7)).isoformat(),
+        return name + '_read', {'start': now.isoformat(), 'end': (now + timedelta(days=7)).isoformat(),
                                'calendar': '', 'limit': 1}, 'events'
+    if kind == 'google_calendar':
+        return 'google_calendar_calendars', {'limit': 1}, 'calendars'
+    if kind == 'google_drive':
+        return 'google_drive_list', {'query': '', 'limit': 1}, 'files'
+    if kind == 'webdav':
+        return name + '_list', {'path': '', 'limit': 1}, 'files'
     if name == 'one_c':
         if not config.entities:
             raise ValueError('Добавьте разрешённую коллекцию OData')

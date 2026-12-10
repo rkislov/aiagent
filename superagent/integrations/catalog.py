@@ -1,4 +1,5 @@
 from superagent.gateway.models import Skill
+from .cloud_sources import CLOUD_TOOLS, SOURCES, TOOL_FIELDS
 
 
 BUILTINS = {
@@ -19,6 +20,13 @@ EXAMPLES = {
 }
 
 CONNECTION_FOR = {"web_search": "search", "imap_read": "imap", "caldav_read": "caldav", "rss_read": "rss"}
+for tool, (source, action) in CLOUD_TOOLS.items():
+    title, kind, _ = SOURCES[source]
+    inputs, key, description = TOOL_FIELDS[kind][action]
+    BUILTINS[tool] = Skill(name=tool, description=f'{title}. {description}', inputs=inputs,
+                           outputs={key: 'dict' if action == 'import' else 'list[dict]'},
+                           irreversible=action == 'import')
+    CONNECTION_FOR[tool] = source
 
 BUILTINS['ssh_run'] = Skill(name='ssh_run', description='Выполняет точную команду из списка разрешённых на настроенном SSH-сервере. Всегда требует подтверждения.', inputs={'command':'str'}, outputs={'exit_code':'int','stdout':'str','stderr':'str'})
 for name, description in [('morning_digest','Утренний дайджест писем, календаря и RSS'),('meeting_prep','Подготовка к встречам: события и связанные письма'),('topic_monitor','Мониторинг темы в веб-поиске и RSS')]:
