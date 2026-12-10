@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import httpx
 
+from superagent.core.operations import token_count, token_usage
 from .base import ProviderError, stream_model_response
 from .openai import OpenAIProvider
 
@@ -36,7 +37,7 @@ def anthropic_messages(messages):
 
 
 class AnthropicProvider(OpenAIProvider):
-    def stream(self, messages, tools):
+    def _stream(self, messages, tools):
         if not self.api_key:
             raise ProviderError("Set ANTHROPIC_API_KEY or configure an API key")
         body = {"model": self.model, "max_tokens": 4096, "stream": True,
@@ -45,7 +46,8 @@ class AnthropicProvider(OpenAIProvider):
         if tools:
             body["tools"] = [{"name": t["function"]["name"], "description": t["function"]["description"], "input_schema": t["function"]["parameters"]} for t in tools]
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
-        content, calls = "", {}
+        content, calls, usage = "", {}, {}
+        finished = False
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False) as client:
                 with stream_model_response(client, f"{self.base_url}/v1/messages", body=body, headers=headers) as response:
@@ -55,6 +57,13 @@ class AnthropicProvider(OpenAIProvider):
                         data = json.loads(line[5:])
                         if data["type"] == "error":
                             raise ProviderError("Anthropic reported a streaming error")
+                        if data["type"] == "message_start":
+                            usage.update(data["message"].get("usage") or {})
+                        elif data["type"] == "message_delta":
+                            usage.update(data.get("usage") or {})
+                        elif data["type"] == "message_stop":
+                            finished = True
+                            break
                         if data["type"] == "content_block_start" and data["content_block"]["type"] == "tool_use":
                             block = data["content_block"]
                             calls[data["index"]] = {"id": block.get("id") or f"call_{uuid4().hex}", "type": "function", "function": {"name": block["name"], "arguments": ""}}
@@ -67,6 +76,11 @@ class AnthropicProvider(OpenAIProvider):
                                 calls[data["index"]]["function"]["arguments"] += delta["partial_json"]
         except httpx.HTTPError as exc:
             raise ProviderError("Cannot reach Anthropic API or request timed out") from exc
+        incoming = token_count(usage.get("input_tokens"))
+        if incoming is not None:
+            usage["input_tokens"] = incoming + sum(token_count(usage.get(field)) or 0
+                                                   for field in ("cache_creation_input_tokens", "cache_read_input_tokens"))
+        yield {"type": "usage", "counts": token_usage(usage) if finished else None}
         message = {"role": "assistant", "content": content or None}
         if calls:
             for call in calls.values():

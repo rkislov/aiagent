@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Protocol
 
 import httpx
@@ -51,3 +51,20 @@ def stream_model_response(client, url, *, body, headers, retry_statuses=TRANSIEN
                 yield response
                 return
         time.sleep(max(1, int(retry_after)))
+
+
+@contextmanager
+def stream_with_usage(client, url, *, body, headers, retry_statuses, include_usage):
+    options = dict(headers=headers, retry_statuses=retry_statuses)
+    with ExitStack() as stack:
+        if include_usage:
+            try:
+                response = stack.enter_context(stream_model_response(
+                    client, url, body={**body, 'stream_options': {'include_usage': True}}, **options))
+            except ProviderError as exc:
+                if exc.status not in (400, 422):
+                    raise
+            else:
+                yield response
+                return
+        yield stack.enter_context(stream_model_response(client, url, body=body, **options))

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import httpx
 
+from superagent.core.operations import capture_usage, token_usage
 
 def api_error(status,error):
     code=error.get('code') if isinstance(error,dict) else None
@@ -31,6 +32,7 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120):
     if cfg is None or cfg.type!='openai':raise ValueError('Выберите OpenAI-совместимый провайдер в настройках')
     if cfg is config._model_pool.get(provider) and payload.get('model') not in cfg.models:raise ValueError('Модель не разрешена в общем каталоге администратора')
     if not cfg.key() and urlsplit(cfg.base_url).hostname in ('api.openai.com','api.deepseek.com'):raise ValueError('Сохраните API-ключ выбранного провайдера в настройках моделей')
+    counts = None
     try:
         with httpx.Client(timeout=timeout,trust_env=False,follow_redirects=False) as client:
             with client.stream('POST',cfg.base_url.rstrip('/')+path,headers={'Authorization':'Bearer '+cfg.key()},json=payload) as response:
@@ -46,8 +48,13 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120):
                 for chunk in response.iter_bytes():
                     body.extend(chunk)
                     if len(body)>limit:raise ValueError('Ответ API превышает допустимый размер')
-        return json.loads(body)
+        data = json.loads(body)
+        counts = token_usage(data.get('usage')) if isinstance(data, dict) else None
+        return data
     except (httpx.HTTPError,json.JSONDecodeError):raise ValueError('Не удалось получить ответ API модели: сеть, таймаут или формат ответа') from None
+    finally:
+        if payload.get('model'):
+            capture_usage(config._record_usage, f'{provider}:{payload["model"]}', counts)
 
 
 def image_path(root,file_id):

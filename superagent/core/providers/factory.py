@@ -19,4 +19,5 @@ def make_provider(model: str, config: Config):
     classes = {"openai": OpenAIProvider, "anthropic": AnthropicProvider, "ollama": OllamaProvider}
     if provider.type not in classes:
         raise ProviderError(f"Unsupported provider type: {provider.type}")
-    return classes[provider.type](model_id, provider.base_url, provider.key(), config.model_timeout)
+    return classes[provider.type](model_id, provider.base_url, provider.key(), config.model_timeout,
+                                  usage_sink=config._record_usage, model_ref=model)

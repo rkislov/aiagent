@@ -159,7 +159,9 @@ def execute_due(service, stop, notify=None):
             'image_generate','knowledge_index','knowledge_forget',
         }
     try:
-        run = (service.runner.run(draft.agent,draft.message,session,confirm=approve,cancelled=Cancel(),web_enabled=draft.web_enabled) if draft.agent else service.runner.run_conversation(draft.message,draft.model,session_id=session,confirm=approve,cancelled=Cancel(),web_enabled=draft.web_enabled,connections=draft.connections))
+        options = {'confirm': approve, 'cancelled': Cancel(), 'web_enabled': draft.web_enabled, 'source': 'schedule'}
+        run = (service.runner.run(draft.agent, draft.message, session, **options) if draft.agent
+               else service.runner.run_conversation(draft.message, draft.model, session_id=session, connections=draft.connections, **options))
         for event in run:
             if event['type']=='done':result=event.get('content','')
             elif event['type']=='error':status='error';result=event['error']

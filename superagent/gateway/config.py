@@ -250,6 +250,7 @@ class ImageGenerationConfig(StrictModel):
 
 class Config(StrictModel):
     _model_pool: dict = PrivateAttr(default_factory=dict)
+    _record_usage = PrivateAttr(default=None)
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
     web_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "[::1]"])

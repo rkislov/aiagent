@@ -1,22 +1,40 @@
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 
-from .base import TRANSIENT_STATUSES, ProviderError, check_response, stream_model_response
+from superagent.core.operations import capture_usage, token_usage
+from .base import TRANSIENT_STATUSES, ProviderError, check_response, stream_with_usage
 
 
 class OpenAIProvider:
-    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120):
+    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
+        self.usage_sink, self.model_ref = usage_sink, model_ref or model
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
-        return next(event["message"] for event in self.stream(messages, tools) if event["type"] == "message")
+        with closing(self.stream(messages, tools)) as events:
+            return next(event["message"] for event in events if event["type"] == "message")
 
     def stream(self, messages: list[dict], tools: list[dict]):
+        recorded = False
+        try:
+            with closing(self._stream(messages, tools)) as events:
+                for event in events:
+                    if event["type"] == "usage":
+                        recorded = True
+                        capture_usage(self.usage_sink, self.model_ref, event["counts"])
+                    else:
+                        yield event
+        finally:
+            if not recorded:
+                capture_usage(self.usage_sink, self.model_ref, None)
+
+    def _stream(self, messages: list[dict], tools: list[dict]):
         body = {"model": self.model, "messages": messages, "stream": True}
         hostname = urlsplit(self.base_url).hostname
         if hostname == 'api.deepseek.com':
@@ -29,11 +47,12 @@ class OpenAIProvider:
         # chat-latest can fail when opening the stream while its JSON response still works.
         use_json_on_500 = hostname == "api.openai.com" and self.model == "chat-latest"
         retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
-        content, calls = "", {}
+        content, calls, counts = "", {}, None
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False) as client:
                 try:
-                    with stream_model_response(client, url, body=body, headers=headers, retry_statuses=retry_statuses) as response:
+                    with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=retry_statuses,
+                                           include_usage=self.usage_sink is not None) as response:
                         for line in response.iter_lines():
                             if not line.startswith("data:"):
                                 continue
@@ -43,6 +62,7 @@ class OpenAIProvider:
                             data = json.loads(raw)
                             if "error" in data:
                                 raise ProviderError("Provider reported a streaming error")
+                            counts = token_usage(data.get("usage")) or counts
                             for choice in data.get("choices", [])[:1]:
                                 delta = choice.get("delta", {})
                                 if delta.get("content"):
@@ -59,7 +79,9 @@ class OpenAIProvider:
                     response = client.post(url, json={**body, "stream": False}, headers=headers)
                     check_response(response)
                     try:
-                        result = response.json()["choices"][0]["message"]
+                        data = response.json()
+                        counts = token_usage(data.get("usage"))
+                        result = data["choices"][0]["message"]
                         content = result.get("content") or ""
                         for index, call in enumerate(result.get("tool_calls") or []):
                             calls[index] = {
@@ -73,6 +95,7 @@ class OpenAIProvider:
                         yield {"type": "delta", "text": content}
         except httpx.HTTPError as exc:
             raise ProviderError("Could not reach model API or streaming request timed out") from exc
+        yield {"type": "usage", "counts": counts}
         for call in calls.values():
             call["id"] = call["id"] or f"call_{uuid4().hex}"
         message = {"role": "assistant", "content": content or None}
