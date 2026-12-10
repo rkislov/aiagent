@@ -1,7 +1,7 @@
 from fastapi import Query
 from pydantic import Field
 
-from superagent.gateway.models import StrictModel
+from superagent.gateway.models import NAME, StrictModel
 from superagent.integrations.smart_folders import SmartFolders
 
 
@@ -11,6 +11,12 @@ class FolderName(StrictModel):
 
 class FolderFiles(StrictModel):
     files: list[str] = Field(min_length=1, max_length=100)
+
+
+class ReviewRule(StrictModel):
+    enabled: bool
+    agent: str | None = Field(default=None, pattern=NAME)
+    model: str | None = Field(default=None, max_length=250, pattern=r'^[a-z][a-z0-9_-]*:.+$')
 
 
 def register_smart_folders(app, service):
@@ -44,3 +50,20 @@ def register_smart_folders(app, service):
     def remove_document(folder: str, file: str):
         SmartFolders(service.root).remove(folder, file)
         return {'ok': True}
+
+    @app.get('/api/smart-folders/{folder}/review')
+    def get_rule(folder: str):
+        return {'rule': SmartFolders(service.root).review_rule(folder)}
+
+    @app.put('/api/smart-folders/{folder}/review')
+    def set_rule(folder: str, draft: ReviewRule):
+        folders = SmartFolders(service.root)
+        if not draft.enabled:
+            return {'rule': folders.pause_review_rule(folder)}
+        if not draft.agent or not draft.model:
+            raise ValueError('Выберите агента и модель для автопроверки договоров')
+        from superagent.core.folder_reviews import review_model
+        service.registry.scan()
+        service.registry.build(draft.agent)
+        endpoint = review_model(service.config, draft.model)
+        return {'rule': folders.set_review_rule(folder, draft.agent, draft.model, endpoint, True)}

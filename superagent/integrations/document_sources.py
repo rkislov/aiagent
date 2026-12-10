@@ -88,3 +88,33 @@ class DocumentCitations:
             return f'[{label}]({url})'
 
         return MARKER.sub(link, markdown)
+
+
+def read_document(store, file_id, budget, citations):
+    with store.open(file_id) as (row, stream):
+        entries = store.extract(row, stream)
+    relevant = [(index, entry) for index, entry in enumerate(entries)
+                if entry['value'] is not None and str(entry['value']).strip() and entry.get('kind') != 'sheet']
+    fragments = []
+    partial = any(entry.get('kind') == 'pdf_empty' for entry in entries)
+    # Cover both ends of a long document and report missing text explicitly.
+    ordered = relevant
+    if sum(len(str(entry['value'])) for _, entry in relevant) > budget:
+        split = (len(relevant) + 1) // 2
+        ordered = [item for pair in zip(relevant[:split], reversed(relevant[split:])) for item in pair]
+        if len(relevant) % 2:
+            ordered.append(relevant[split - 1])
+        partial = True
+    for index, entry in ordered:
+        text = str(entry['value'])
+        clipped = text[:min(budget, 12_000)]
+        if not clipped:
+            break
+        partial |= len(clipped) < len(text)
+        tagged = {**entry, 'value': clipped}
+        citations.add({'file': row, 'entries': [tagged]}, index)
+        fragments.append((index, {'location': location_label(row['extension'], entry),
+                                  'text': clipped, 'citation': tagged.get('citation')}))
+        budget -= len(clipped)
+    return {'name': row['name'], 'fragments': [fragment for _, fragment in sorted(fragments)],
+            'read': len(fragments), 'total': len(relevant), 'partial': partial or len(fragments) < len(relevant)}

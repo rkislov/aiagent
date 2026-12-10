@@ -106,8 +106,8 @@ class Operations:
         except (sqlite3.Error, OSError):
             logger.exception('Could not persist run progress')
 
-    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title=''):
-        run_id = uuid4().hex
+    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None):
+        run_id = run_id or uuid4().hex
         started = now().isoformat()
         empty = ('running', 'starting', '', '[]', '[]', None)
         self.write('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -130,7 +130,7 @@ class Operations:
                 for event in run:
                     kind = event['type']
                     if kind == 'phase':
-                        status, phase, detail = 'running', event['phase'], ''
+                        status, phase, detail = 'running', event['phase'], event.get('detail', '')
                     elif kind == 'confirmation':
                         status, phase = 'waiting', 'confirmation'
                         detail = event.get('tool_title') or event['skill']
@@ -156,7 +156,9 @@ class Operations:
                             status, phase, detail = 'running', 'analysis', ''
                     elif kind == 'done':
                         status, phase, detail = 'done', 'complete', ''
-                        if failed_tools or any(member['stage'] in ('partial', 'error') for member in json.loads(team)):
+                        if event.get('partial_detail'):
+                            status, detail = 'partial', event['partial_detail']
+                        elif failed_tools or any(member['stage'] in ('partial', 'error') for member in json.loads(team)):
                             status = 'partial'
                             detail = next(iter(failed_tools.values()), 'Часть этапов завершилась с ошибкой')
                         if event.get('word_report'):
@@ -242,6 +244,8 @@ def usage_summary(sources, period, account='', model=''):
 
 
 def run_history(sources, account='', limit=100):
+    from superagent.integrations.folder_review_queue import run_placeholder, visible_jobs
+
     runs = []
     for owner, name, path, own in sources:
         if account and owner != account:
@@ -259,6 +263,7 @@ def run_history(sources, account='', limit=100):
                 FROM recent LEFT JOIN token_usage u ON u.run_id = recent.id
                 GROUP BY recent.id ORDER BY recent.started DESC
             """, (limit,))
+            workspace_runs = []
             for data in recent:
                 row = dict(data)
                 child_pid = row.pop('pid')
@@ -269,13 +274,29 @@ def run_history(sources, account='', limit=100):
                         row.update(status='interrupted', phase='complete', detail='Процесс завершился во время работы')
                     except PermissionError:
                         pass
-                row.update(account=name, own=own, team=json.loads(row['team']))
-                row['files'] = json.loads(row['files']) if own else []
-                if not own:
-                    row.update(session_id=None, message_id=None, detail='', title='', team=[
-                        {**member, 'detail': None} for member in row['team']
-                    ])
-                runs.append(row)
-    return {'runs': sorted(runs, key=lambda row: (row['status'] in ('running', 'waiting'), row['started']),
+                row.update(team=json.loads(row['team']), files=json.loads(row['files']))
+                workspace_runs.append(row)
+            office = readonly(path.parent / 'office/files.db')
+            if office is not None:
+                with office as office_db:
+                    office_db.row_factory = sqlite3.Row
+                    jobs = visible_jobs(office_db, limit)
+                if jobs:
+                    queued_runs = {job['id']: run_placeholder(job) for job in jobs}
+                    ids = list(queued_runs)
+                    recorded = {i for (i,) in db.execute(
+                        f"SELECT id FROM runs WHERE id IN ({','.join('?' for _ in ids)})", ids)}
+                    for row in workspace_runs:
+                        if not row['files'] and row['id'] in queued_runs:
+                            row['files'] = queued_runs[row['id']]['files']
+                    workspace_runs.extend({**row, **zero_counts()} for id_, row in queued_runs.items() if id_ not in recorded)
+        for row in workspace_runs:
+            row.update(account=name, own=own)
+            if not own:
+                row.update(session_id=None, message_id=None, detail='', title='', files=[], team=[
+                    {**member, 'detail': None} for member in row['team']
+                ])
+            runs.append(row)
+    return {'runs': sorted(runs, key=lambda row: (row['status'] in ('queued', 'running', 'waiting'), row['started']),
                            reverse=True)[:limit],
             'accounts': sorted({owner for owner, _, _, _ in sources if owner})}

@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Download, FileText, FolderOpen, FolderPlus, Plus, Upload} from 'lucide-react';
+import {Activity, Download, FileText, FolderOpen, FolderPlus, Plus, Upload, Workflow} from 'lucide-react';
 import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile} from './officeUpload';
 import Progress from './Progress';
 
@@ -20,7 +20,85 @@ export function FolderSelector({folders, selected, disabled, onChange, onManage}
   </details>;
 }
 
-export default function SmartFolders({api, folders, reload, reportError, onConnect, selected}) {
+function FolderReview({api, folder, reportError, agents, models, onRuns, notify, display}) {
+  const [record, setRecord] = useState(undefined);
+  const [draft, setDraft] = useState({agent: '', model: ''});
+  const [approved, setApproved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const path = pathFor(folder) + '/review';
+  const usableModels = new Set(models);
+  useEffect(() => {
+    const request = new AbortController();
+    api(path, {signal: request.signal}).then(({rule}) => {
+      if (request.signal.aborted) return;
+      setRecord(rule);
+      setDraft(rule ? {agent: rule.agent, model: rule.model} : {agent: '', model: ''});
+    }).catch(error => {if (!request.signal.aborted) setError(error.message);});
+    return () => request.abort();
+  }, [api, path]);
+
+  async function save(enabled) {
+    setBusy(true);
+    setApproved(false);
+    try {
+      const {rule} = await api(path, json('PUT', enabled ? {...draft, enabled} : {enabled}));
+      setRecord(rule);
+      notify?.(enabled ? 'Автопроверка включена' : 'Автопроверка приостановлена');
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="folder-review">
+    <summary><Workflow size={19}/><strong>Автопроверка договоров</strong>
+      <span className={record?.enabled ? 'folder-review-enabled' : 'muted'}>
+        {record?.enabled ? 'Включена' : record === undefined ? '—' : 'Выключена'}
+      </span>
+    </summary>
+    <div className="folder-review-body">
+      {error ? <p role="alert">{error}</p> : record === undefined ? <p role="status">Загружаем настройки…</p> :
+        <form onSubmit={event => {event.preventDefault(); save(true);}}>
+          <p>После включения правила новые Word, PDF и текстовые документы будут проверяться выбранной моделью. Готовый отчёт Word появится в «Запусках».</p>
+          <div className="folder-review-fields">
+            <label>Агент<select required value={draft.agent} disabled={busy} onChange={event => {
+              const agent = agents.find(item => item.name === event.target.value);
+              setApproved(false);
+              setDraft({agent: agent?.name || '', model: usableModels.has(agent?.model) ? agent.model : ''});
+            }}>
+              <option value="">Выберите агента</option>
+              {draft.agent && !agents.some(agent => agent.name === draft.agent) &&
+                <option disabled value={draft.agent}>{display(draft.agent)} · недоступен</option>}
+              {agents.map(agent => <option value={agent.name} key={agent.name}>{display(agent.name)}</option>)}
+            </select></label>
+            <label>Модель<select required value={draft.model} disabled={busy} onChange={event => {
+              setApproved(false); setDraft({...draft, model: event.target.value});
+            }}>
+              <option value="">Выберите модель</option>
+              {draft.model && !usableModels.has(draft.model) && <option disabled value={draft.model}>{draft.model} · недоступна</option>}
+              {models.map(model => <option key={model}>{model}</option>)}
+            </select></label>
+          </div>
+          <label className="checkbox-label folder-review-consent">
+            <input type="checkbox" checked={approved} disabled={busy} onChange={event => setApproved(event.target.checked)}/>
+            Разрешаю автоматически передавать текст новых договоров выбранной модели
+          </label>
+          <div className="button-row source-actions">
+            <button type="submit" className="button primary"
+              disabled={busy || !approved || !agents.some(agent => agent.name === draft.agent) || !usableModels.has(draft.model)}>
+              {record?.enabled ? 'Сохранить правило' : 'Включить автопроверку'}
+            </button>
+            {record?.enabled && <button type="button" className="button secondary" disabled={busy} onClick={() => save(false)}>Приостановить</button>}
+            <button type="button" className="button secondary" onClick={onRuns}><Activity size={15}/>Открыть запуски</button>
+          </div>
+        </form>}
+    </div>
+  </details>;
+}
+
+export default function SmartFolders({api, folders, reload, reportError, onConnect, selected, agents, models, onRuns, notify, display}) {
   const [id, setId] = useState('');
   const [form, setForm] = useState(null);
   const [documents, setDocuments] = useState({files: [], next_offset: -1});
@@ -111,6 +189,8 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
             {selected.includes(folderId) ? 'Перейти в диалог' : 'Подключить к диалогу'}</button>
         </div>
         <p className="muted">Office, OpenDocument, PDF и текстовые файлы до {OFFICE_FILE_LIMIT_MIB} МиБ каждый.</p>
+        <FolderReview key={folderId} api={api} folder={folderId} reportError={reportError} agents={agents}
+          models={models} onRuns={onRuns} notify={notify} display={display}/>
         {library && <section className="smart-library" aria-label="Личные файлы">
           <h3>Личные файлы</h3>
           <div className="smart-library-list">{library.map(file => <label key={file.id} className="checkbox-label"><input type="checkbox" disabled={!!busy}
