@@ -79,6 +79,33 @@ def test_model_http_500_retries_once_before_streaming(monkeypatch):
     assert delays == [1]
 
 
+def test_openai_chat_latest_retries_http_500_with_json(monkeypatch):
+    requests = []
+    messages = [{"role": "user", "content": "Call echo"}]
+    tools = [{"type": "function", "function": {"name": "echo", "parameters": {"type": "object"}}}]
+    tool_call = {"id": "call_1", "type": "function", "function": {"name": "echo", "arguments": "{}"}}
+
+    def handle(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if body["stream"]:
+            return httpx.Response(500)
+        return httpx.Response(200, json={"choices": [{"message": {
+            "role": "assistant", "content": "Готово", "tool_calls": [tool_call],
+        }}]})
+
+    transport(monkeypatch, handle)
+    provider = OpenAIProvider("chat-latest", "https://api.openai.com/v1", "private")
+    assert list(provider.stream(messages, tools)) == [
+        {"type": "delta", "text": "Готово"},
+        {"type": "message", "message": {"role": "assistant", "content": "Готово", "tool_calls": [tool_call]}},
+    ]
+    assert requests == [
+        {"model": "chat-latest", "messages": messages, "tools": tools, "stream": stream}
+        for stream in (True, False)
+    ]
+
+
 def test_model_error_audit_retains_reference_and_request_id(platform, monkeypatch):
     responses = iter([httpx.Response(500), httpx.Response(500, headers={'x-request-id': 'req_test-1'}, text='secret response body')])
     transport(monkeypatch, lambda request: next(responses))

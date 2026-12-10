@@ -41,12 +41,12 @@ def check_response(response: httpx.Response):
 
 
 @contextmanager
-def stream_model_response(client, url, *, body, headers):
+def stream_model_response(client, url, *, body, headers, retry_statuses=TRANSIENT_STATUSES):
     # Retry a rejected request once, before the stream is handed to the caller.
     for attempt in range(2):
         with client.stream('POST', url, json=body, headers=headers) as response:
             retry_after = response.headers.get('retry-after', '1')
-            if attempt or response.status_code not in TRANSIENT_STATUSES or retry_after not in ('0', '1', '2', '3'):
+            if attempt or response.status_code not in retry_statuses or retry_after not in ('0', '1', '2', '3'):
                 check_response(response)
                 yield response
                 return
