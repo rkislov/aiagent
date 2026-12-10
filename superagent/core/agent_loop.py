@@ -11,6 +11,7 @@ from superagent.gateway.registry import Registry
 from superagent.integrations.document_sources import DocumentCitations
 from superagent.sandbox.executor import Executor
 from .memory import Memory
+from .providers.base import ProviderError
 from .providers.factory import make_provider
 
 
@@ -257,7 +258,13 @@ class AgentRunner:
                 raise
             except Exception as exc:
                 safe_error = self.audit.redact(str(exc))
-                self.audit.record(agent=name, kind="model", input=messages, output={"error": safe_error}, status="error", duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
+                failure = {'error': safe_error, 'model': agent.model}
+                if isinstance(exc, ProviderError):
+                    if exc.status is not None:
+                        failure['http_status'] = exc.status
+                    if exc.request_id:
+                        failure['request_id'] = exc.request_id
+                self.audit.record(agent=name, kind="model", input=messages, output=failure, status="error", duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
                 yield {"type": "error", "error": safe_error}
                 return
             self.audit.record(agent=name, kind="model", input=messages, output=message, duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
