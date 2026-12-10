@@ -109,6 +109,38 @@ class Memory:
             row = db.execute('SELECT enabled FROM dialog_memory WHERE id=?', (session_id,)).fetchone()
         return bool(row[0]) if row else True
 
+    def create_with_context(self, session_id, title, context):
+        created = datetime.now(timezone.utc).isoformat()
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._context_table(db)
+            existing = db.execute('SELECT title,created FROM sessions WHERE id=? AND agent=?',
+                                  (session_id, '__conversation__')).fetchone()
+            payload = json.dumps(context, ensure_ascii=False)
+            if existing:
+                row = db.execute('SELECT payload FROM dialog_context WHERE id=?', (session_id,)).fetchone()
+                if not row or row[0] != payload:
+                    raise ValueError('Этот диалог уже существует')
+                return {'id': session_id, 'scope': 'conversation', 'title': existing[0], 'created': existing[1]}
+            db.execute('INSERT INTO sessions VALUES (?,?,?,?)', (session_id, '__conversation__', title, created))
+            db.execute('INSERT INTO dialog_context VALUES (?,?)', (session_id, payload))
+        return {'id': session_id, 'scope': 'conversation', 'title': title, 'created': created}
+
+    @staticmethod
+    def _context_table(db):
+        db.execute('CREATE TABLE IF NOT EXISTS dialog_context(id TEXT PRIMARY KEY,payload TEXT NOT NULL)')
+
+    def attached_context(self, session_id):
+        with self.connect() as db:
+            self._context_table(db)
+            row = db.execute('SELECT payload FROM dialog_context WHERE id=?', (session_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def detach_context(self, session_id):
+        with self.connect() as db:
+            self._context_table(db)
+            db.execute('DELETE FROM dialog_context WHERE id=?', (session_id,))
+
     def knowledge(self,session_id,collections=None):
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS dialog_knowledge(id TEXT PRIMARY KEY,collections TEXT NOT NULL)')
