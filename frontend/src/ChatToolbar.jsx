@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Bookmark, Bot, History, Menu, MessageSquare, Plug, Plus, SlidersHorizontal, Unplug} from 'lucide-react';
+import {Bookmark, Bot, History, Menu, MessageSquare, Plug, Plus, Search, SlidersHorizontal, Unplug} from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 
 export function NavigationToggle({open, onToggle}) {
@@ -13,7 +13,7 @@ export function NavigationToggle({open, onToggle}) {
 export default function ChatToolbar({
   models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
-  menuOpen, onToggleMenu, onNewChat, onOpenSession,
+  menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu,
 }) {
   const [panel, setPanel] = useState(null);
@@ -65,6 +65,8 @@ export default function ChatToolbar({
     </div>
     {panel === 'history' && <section id="chat-history" className="chat-popover floating-tile" aria-label="Недавние диалоги">
       <h2>Недавние диалоги</h2>
+      <button type="button" className="button secondary" disabled={busy}
+        onClick={() => {setPanel(null); onSearchHistory();}}><Search size={16}/>Поиск по диалогам</button>
       <div className="chat-history-list">
         {sessions.map(item => <button key={item.id} title={item.title} aria-current={item.id === session ? 'true' : undefined}
           disabled={busy} onClick={() => {setPanel(null); onOpenSession(item);}}><MessageSquare size={16}/><span>{item.title}</span></button>)}

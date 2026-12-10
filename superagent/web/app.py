@@ -361,6 +361,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_quick_actions(app, service, registry_lock)
     from superagent.web.reuse import register_reuse
     register_reuse(app, service, registry_lock)
+    from superagent.web.dialog_history import register_dialog_history
+    register_dialog_history(app, service)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:
@@ -960,7 +962,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         folders = memory.folders(session_id)
         return {'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
                 'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
-                'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else []}
+                'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else [],
+                'context': memory.attached_context(session_id)}
 
     @app.put('/api/conversations/{session_id}/settings')
     def update_conversation_settings(session_id: str, draft: WebSetting):
@@ -976,7 +979,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             memory.folders(session_id, [row['id'] for row in SmartFolders(service.root).select(draft.smart_folders)])
         return {'web_enabled': memory.web(session_id, draft.web_enabled), 'memory_enabled': memory.memory_enabled(session_id, draft.memory_enabled),
                 'knowledge_collections':memory.knowledge(session_id),
-                'smart_folders': memory.folders(session_id)}
+                'smart_folders': memory.folders(session_id), 'context': memory.attached_context(session_id)}
 
     @app.get('/api/conversations/{session_id}')
     def conversation_history(session_id: str):

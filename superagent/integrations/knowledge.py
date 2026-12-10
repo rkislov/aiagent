@@ -29,12 +29,12 @@ def signature(config):
     return hashlib.sha256(json.dumps([settings.provider,provider.base_url,settings.model,settings.dimensions]).encode()).hexdigest()
 
 
-def embed(config,texts):
+def embed(config,texts,*,timeout=120):
     settings=config.embeddings
     if not settings.enabled:raise ValueError('Включите базу знаний и укажите embedding-модель в настройках')
     payload={'model':settings.model,'input':texts,'encoding_format':'float'}
     if settings.dimensions:payload['dimensions']=settings.dimensions
-    result=model_post(config,settings.provider,'/embeddings',payload,limit=12_000_000)
+    result=model_post(config,settings.provider,'/embeddings',payload,limit=12_000_000,timeout=timeout)
     try:
         rows=sorted(result['data'],key=lambda row:row['index'])
         if [r['index'] for r in rows]!=list(range(len(texts))):raise ValueError()

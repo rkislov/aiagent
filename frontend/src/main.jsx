@@ -1,4 +1,5 @@
 import ChatToolbar, {NavigationToggle} from './ChatToolbar';
+import DialogHistory from './DialogHistory';
 import WorkspaceSidebar from './WorkspaceSidebar';
 import Audit from './Audit';
 import PendingApprovals from './PendingApprovals';
@@ -77,6 +78,8 @@ function App({accountMenu}) {
   const [webEnabled,setWebEnabled]=useState(false),[webBusy,setWebBusy]=useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState(true), [memoryBusy, setMemoryBusy] = useState(false);
   const [reuseDraft, setReuseDraft] = useState(null);
+  const [historySearch, setHistorySearch] = useState(false);
+  const [attachedContext, setAttachedContext] = useState(null), [contextBusy, setContextBusy] = useState(false);
   const [knowledgeCollections,setKnowledgeCollections]=useState([]),[selectedKnowledge,setSelectedKnowledge]=useState([]),[knowledgeBusy,setKnowledgeBusy]=useState(false);
   const [folders, setFolders] = useState([]), [folderIds, setFolderIds] = useState([]), [foldersBusy, setFoldersBusy] = useState(false);
   const loadKnowledge=()=>api('/knowledge/collections').then(rows=>{setKnowledgeCollections(rows);setSelectedKnowledge(current=>current.filter(id=>rows.some(row=>row.id===id)));return rows});
@@ -159,6 +162,7 @@ function App({accountMenu}) {
     setChatConnections(null);
     setWebEnabled(false);
     setMemoryEnabled(true);
+    setAttachedContext(null);
     setSelectedKnowledge([]);
     setFolderIds([]);
     setSteps([]);
@@ -188,7 +192,7 @@ function App({accountMenu}) {
   async function openSession(item) {
     if (busy) return;
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : []}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : []}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -197,6 +201,20 @@ function App({accountMenu}) {
     setWebBusy(true);
     try {await api(`/conversations/${session}/settings`,put({web_enabled:enabled}));}
     catch(e){if(revision===dialogLoad.current){setWebEnabled(!enabled);reportError(e)}}finally{setWebBusy(false)}
+  }
+  async function attachHistory(item) {
+    setSessions(current => [item, ...current.filter(row => row.id !== item.id)]);
+    await openSession(item);
+  }
+  async function detachHistory() {
+    const revision = dialogLoad.current;
+    setContextBusy(true);
+    try {
+      await api('/conversations/' + encodeURIComponent(session) + '/context', {method: 'DELETE'});
+      if (revision === dialogLoad.current) setAttachedContext(null);
+    } catch (error) {
+      if (revision === dialogLoad.current) reportError(error);
+    } finally {setContextBusy(false);}
   }
   async function changeMemory(enabled) {
     setMemoryEnabled(enabled);
@@ -320,7 +338,7 @@ function App({accountMenu}) {
     }});
   }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null) {
-    if (!text.trim() || busy || memoryBusy || !agent) return;
+    if (!text.trim() || busy || memoryBusy || contextBusy || !agent) return;
     setInput(''); setBusy(true); setRunStarted(Date.now()); setSteps(['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const speaker = quickAction ? 'plain_chat' : agent.name;
@@ -417,15 +435,24 @@ function App({accountMenu}) {
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
             onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector folders={folders} selected={folderIds}
             disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate('folders')}/></>}
-          menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession}
+          menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}/>
         <div className="chat-scroll">
+          {attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
+            <summary>Подключённый контекст · {attachedContext.source.title}</summary>
+            <div className="mt-2"><Markdown text={attachedContext.summary}/></div>
+            <div className="button-row mt-2">
+              <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={() =>
+                openSession({...attachedContext.source, id: attachedContext.source.session_id})}>Открыть исходный диалог</button>
+              <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
+            </div>
+          </details>}
           {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome}/>
-        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
+        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}
 
@@ -434,6 +461,8 @@ function App({accountMenu}) {
       {page === 'audit' && <Audit api={api} isAdmin={!!workspace.current_user?.admin} workspace={workspace} reportError={reportError}/>}
     </main>{reuseDraft && <ReuseDialog api={api} request={reuseDraft} agents={chatAgents} folders={folders}
       onClose={() => setReuseDraft(null)} notify={notify}/>}
+    {historySearch && <DialogHistory api={api} sessions={sessions} model={plainModel} onOpen={openSession} onAttach={attachHistory}
+      onClose={() => setHistorySearch(false)} onKnowledge={() => {setHistorySearch(false); navigate('knowledge');}}/>}
     {toast && <div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
   </div>;
 }
