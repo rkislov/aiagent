@@ -15,6 +15,7 @@ const actionLabels = {
   schedule_save: 'сохранить задание по расписанию', schedule_control: 'изменить состояние задания',
 };
 const fields = {
+  endpoint: 'Внешний сервер',
   contract: 'Договор', appendices: 'Приложения',
   folder: 'Папка', limit: 'Максимум записей', query: 'Запрос', start: 'Начало периода', end: 'Конец периода', calendar: 'Календарь',
   file_id: 'Исходный файл', other_id: 'Файл для сравнения', name: 'Название', prompt: 'Описание', size: 'Размер',
@@ -27,6 +28,7 @@ const fields = {
 };
 
 export function approvalTitle(row) {
+  if (row.tool_title) return 'Разрешить вызов «' + row.tool_title + '»?';
   return actionLabels[row.skill] ? `Разрешить агенту ${actionLabels[row.skill]}?` : `Разрешить действие «${skillLabel(row.skill)}»?`;
 }
 

@@ -11,6 +11,7 @@ from .catalog import BUILTINS, CONNECTION_FOR
 from .pim import allowed_calendars, caldav_client, imap_session, open_imap_folder
 from .work_tools import WorkTools, WORK_TOOLS
 from .workflows import Workflows, WORKFLOWS
+from .cloud_sources import CLOUD_TOOLS, run_cloud
 from superagent.gateway.models import validate_payload
 
 
@@ -80,9 +81,11 @@ class Hub(WorkTools,Workflows):
         if not cfg.enabled:
             raise ValueError('Подключение выключено. Настройте его в разделе «Подключения».')
         limit = payload.get('limit',1)
-        if not 1 <= limit <= (50 if name in WORK_TOOLS else 100 if name in ('caldav_read','one_c_read') else 30 if name == 'rss_read' else 20 if name == 'imap_read' else 10):
+        if name not in CLOUD_TOOLS and not 1 <= limit <= (50 if name in WORK_TOOLS else 100 if name in ('caldav_read','one_c_read') else 30 if name == 'rss_read' else 20 if name == 'imap_read' else 10):
             raise ValueError('Недопустимый limit')
         try:
+            if name in CLOUD_TOOLS:
+                return run_cloud(self, name, payload)
             return getattr(self, name)(cfg, payload)
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code

@@ -84,6 +84,22 @@ class CalDAVConfig(PasswordConnection):
         return self
 
 
+class GoogleAPIConfig(StrictModel):
+    enabled: bool = False
+    client_id: str = Field(default='', max_length=300)
+    client_secret: SecretStr | None = None
+    refresh_token: SecretStr | None = None
+
+    def key(self):
+        return self.refresh_token.get_secret_value() if self.refresh_token else ''
+
+    @model_validator(mode='after')
+    def credentials(self):
+        if self.enabled and not (self.client_id and self.client_secret and self.refresh_token):
+            raise ValueError('Укажите Client ID, Client Secret и refresh token Google')
+        return self
+
+
 class RSSFeed(StrictModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     url: str = Field(min_length=1)
@@ -184,6 +200,15 @@ class Connections(StrictModel):
     imap: IMAPConfig = Field(default_factory=IMAPConfig)
     caldav: CalDAVConfig = Field(default_factory=CalDAVConfig)
     rss: RSSConfig = Field(default_factory=RSSConfig)
+    gmail: IMAPConfig = Field(default_factory=lambda: IMAPConfig(host='imap.gmail.com', password_env=None))
+    yandex_mail: IMAPConfig = Field(default_factory=lambda: IMAPConfig(host='imap.yandex.ru', password_env=None))
+    mailru_mail: IMAPConfig = Field(default_factory=lambda: IMAPConfig(host='imap.mail.ru', password_env=None))
+    yandex_calendar: CalDAVConfig = Field(default_factory=lambda: CalDAVConfig(url='https://caldav.yandex.ru', password_env=None))
+    mailru_calendar: CalDAVConfig = Field(default_factory=lambda: CalDAVConfig(url='https://calendar.mail.ru', password_env=None))
+    yandex_disk: PasswordConnection = Field(default_factory=PasswordConnection)
+    mailru_cloud: PasswordConnection = Field(default_factory=PasswordConnection)
+    google_calendar: GoogleAPIConfig = Field(default_factory=GoogleAPIConfig)
+    google_drive: GoogleAPIConfig = Field(default_factory=GoogleAPIConfig)
 
 
 class ChannelConfig(StrictModel):

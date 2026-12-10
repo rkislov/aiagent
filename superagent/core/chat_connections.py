@@ -1,4 +1,6 @@
 """Read-only tools exposed by the current user's enabled connections."""
+from superagent.integrations.cloud_sources import SOURCES, TOOL_FIELDS
+
 CONNECTIONS = {
     'imap': ('Почта IMAP', ['imap_read']),
     'caldav': ('Календарь CalDAV', ['caldav_read']),
@@ -9,6 +11,8 @@ CONNECTIONS = {
     'redmine': ('Redmine', ['redmine_issues', 'redmine_issue']),
     'bitrix24': ('Bitrix24', ['bitrix24_tasks', 'bitrix24_task', 'bitrix24_leads']),
 }
+CONNECTIONS.update({source: (title, [f'{source}_{action}' for action in TOOL_FIELDS[kind]])
+                    for source, (title, kind, _) in SOURCES.items()})
 
 
 def available(config):

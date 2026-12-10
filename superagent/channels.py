@@ -54,9 +54,10 @@ def test_channel(service,cfg):
 
 def mattermost_confirmation(client,base,cfg,original,seen,stop,timeout):
     from .core.chat_connections import CONNECTIONS
+    from .integrations.cloud_sources import CLOUD_IMPORTS
     reads={name for _,tools in CONNECTIONS.values() for name in tools}|{'web_read','web_search','dialog_search','office_read','office_create','office_edit','office_compare','image_generate','knowledge_index','knowledge_search','knowledge_forget'}
     def confirm(event):
-        if event['skill'] not in reads:return False
+        if event['skill'] not in reads or event['skill'] in CLOUD_IMPORTS:return False
         code=str(secrets.randbelow(900)+100)
         root=original.get('root_id') or original['id']
         from .core.approval_text import approval_message
