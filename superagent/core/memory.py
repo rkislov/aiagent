@@ -154,6 +154,11 @@ class Memory:
             return db.execute("INSERT INTO messages(session_id, payload) VALUES(?,?)",
                               (session_id, json.dumps(message, ensure_ascii=False))).lastrowid
 
+    def save_team_steps(self, session_id, message_id, members):
+        with self.connect() as db:
+            db.execute("UPDATE messages SET payload=json_set(payload,'$._team_steps',json(?)) WHERE session_id=? AND id=?",
+                       (json.dumps(members, ensure_ascii=False), session_id, message_id))
+
     def folders(self, session_id, ids=None):
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS dialog_folders(id TEXT PRIMARY KEY, folders TEXT NOT NULL)')

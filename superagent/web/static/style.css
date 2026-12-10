@@ -376,6 +376,15 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .agent-activity[open] .activity-chevron{transform:rotate(180deg)}
 .agent-activity ol{max-height:min(28vh,245px);overflow:auto;margin:0 0 12px 10px;padding:0 0 0 23px;font-size:13px}
 .agent-activity li{padding:4px 0}.agent-activity li::marker{color:var(--accent)}
+.contract-team-settings{min-width:0;border:1px solid var(--border);overflow-wrap:anywhere}
+.contract-team-settings legend{padding:0 6px;font-weight:600}
+.contract-team-settings label{margin:0;min-width:0}
+.contract-team-settings select{min-width:0;padding:7px 8px}
+.contract-team-selectors{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.contract-team{width:min(100%,480px);color:var(--text);border:1px solid var(--border)}
+.contract-team-row>svg{color:var(--accent);flex:none}
+.contract-team-status{color:var(--muted)}
+.contract-team-row[data-stage=reviewing] .contract-team-status,.contract-team-row[data-stage=synthesizing] .contract-team-status{color:var(--accent)}
 @media(max-width:600px){.quick-actions-dialog{padding:14px}.approval-fields>div{grid-template-columns:minmax(0,1fr);gap:2px}}
 .source-form .source-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
 .source-fields label:has(textarea),.source-feeds{grid-column:1/-1}
