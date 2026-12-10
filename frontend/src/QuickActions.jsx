@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowRight, FilePenLine, FileText, List, Mail, Pencil, Plus, Search, Star, X} from 'lucide-react';
+import {ArrowRight, FilePenLine, FileText, FolderCog, List, Mail, Pencil, Plus, Search, Star, X} from 'lucide-react';
+import QuickActionCategories from './QuickActionCategories';
 
 const PAGE_SIZE = 10;
 const MAX_ACTIONS = 100;
@@ -19,13 +20,18 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   const [category, setCategory] = useState(null);
   const [page, setPage] = useState(0);
   const [editing, setEditing] = useState(null);
+  const [managingCategories, setManagingCategories] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const dialog = useRef(null);
   const search = useRef(null);
   const rows = catalog?.actions || [];
   const pinned = rows.filter(action => action.pinned);
-  const categories = [...new Set(rows.map(action => action.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+  const counts = new Map();
+  for (const {category: name} of rows) {
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const categories = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'ru'));
   const selectedCategory = category && !categories.includes(category) ? null : category;
   const normalized = query.trim().toLocaleLowerCase();
   const matches = rows.map((action, index) => ({action, index})).filter(({action}) => matchesCategory(action, selectedCategory) &&
@@ -46,20 +52,21 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   }, [open]);
 
   function show() {
-    setQuery(''); setCategory(null); setPage(0); setEditing(null); setError(''); setOpen(true);
+    setQuery(''); setCategory(null); setPage(0); setEditing(null); setManagingCategories(false); setError(''); setOpen(true);
   }
 
   function returnToList() {
     setEditing(null);
+    setManagingCategories(false);
     setError('');
     requestAnimationFrame(() => search.current?.focus());
   }
 
-  async function persist(actions) {
+  async function persist(data, path = '/quick-actions') {
     setSaving(true);
     setError('');
     try {
-      const saved = await api('/quick-actions', {method: 'PUT', body: JSON.stringify({actions, revision: catalog.revision})});
+      const saved = await api(path, {method: 'PUT', body: JSON.stringify({...data, revision: catalog.revision})});
       setCatalog(saved);
       return saved;
     } catch (failure) {
@@ -71,7 +78,8 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   async function save(event) {
     event.preventDefault();
     const {index, action} = editing;
-    const saved = await persist(index === null ? [...rows, action] : rows.map((item, row) => row === index ? action : item));
+    const actions = index === null ? [...rows, action] : rows.map((item, row) => row === index ? action : item);
+    const saved = await persist({actions});
     if (saved) {
       if (index === null) {
         const newCategory = saved.actions.at(-1).category || (selectedCategory === null ? null : '');
@@ -83,7 +91,13 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   }
 
   async function remove() {
-    if (await persist(rows.filter((_, index) => editing.index !== index))) returnToList();
+    if (await persist({actions: rows.filter((_, index) => editing.index !== index)})) returnToList();
+  }
+
+  async function saveCategory(original, name) {
+    const saved = await persist({category: original, name}, '/quick-actions/category');
+    if (saved && original === category) {setCategory(saved.category); setPage(0);}
+    return !!saved;
   }
 
   async function reload() {
@@ -98,7 +112,7 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   }
 
   function togglePin(index) {
-    persist(rows.map((item, row) => row === index ? {...item, pinned: !item.pinned} : item));
+    persist({actions: rows.map((item, row) => row === index ? {...item, pinned: !item.pinned} : item)});
   }
 
   function run(action) {
@@ -115,12 +129,13 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
         <strong>{item.title}<ArrowRight size={15}/></strong>{item.description && <small>{item.description}</small>}
       </button>)}</div>
     {open && <dialog ref={dialog} className="quick-actions-dialog" aria-labelledby="quick-actions-title" onClose={() => setOpen(false)}
-      onCancel={event => {if (editing || saving) {event.preventDefault(); if (!saving) returnToList();}}}>
-      <header className="quick-dialog-heading"><h2 id="quick-actions-title">{editing ? (editing.index === null ? 'Новое действие' : 'Редактировать действие') : 'Все быстрые действия'}</h2>
+      onCancel={event => {if (editing || managingCategories || saving) {event.preventDefault(); if (!saving) returnToList();}}}>
+      <header className="quick-dialog-heading"><h2 id="quick-actions-title">{managingCategories ? 'Категории быстрых действий' : editing ? (editing.index === null ? 'Новое действие' : 'Редактировать действие') : 'Все быстрые действия'}</h2>
         <button type="button" className="quick-icon-button" aria-label="Закрыть быстрые действия" disabled={saving} onClick={() => dialog.current.close()}><X size={20}/></button></header>
       {error && <div role="alert" className="quick-action-error">{error}
         <button type="button" className="button secondary" disabled={saving} onClick={reload}>Обновить список</button></div>}
-      {editing ? <form className="quick-action-editor" onSubmit={save}>
+      {managingCategories ? <QuickActionCategories categories={categories} counts={counts} saving={saving} onSave={saveCategory} onBack={returnToList}/>
+      : editing ? <form className="quick-action-editor" onSubmit={save}>
         <fieldset disabled={saving}>
           <label>Название<input autoFocus required maxLength={80} value={editing.action.title} onChange={event => change('title', event.target.value)}/></label>
           <label>Категория<input list="quick-action-category-names" maxLength={50} value={editing.action.category}
@@ -149,6 +164,8 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
             <option value="all">Все категории</option><option value=":">Без категории</option>
             {categories.map(name => <option key={name} value={':' + name}>{name}</option>)}
           </select>
+          <button type="button" className="button secondary" disabled={saving} onClick={() => {setError(''); setManagingCategories(true);}}>
+            <FolderCog size={16}/>Категории</button>
           <button type="button" className="button primary" disabled={saving || rows.length >= MAX_ACTIONS} onClick={() => {
             setError(''); setEditing({index: null, action: {...empty, pinned: pinned.length < MAX_PINNED, category: selectedCategory ?? ''}});
           }}><Plus size={16}/>Добавить</button>
