@@ -526,7 +526,8 @@ function App({accountMenu}) {
       {page === 'operations' && <Operations api={api} isAdmin={!!workspace.current_user?.admin} busy={busy} onOpen={openSession} display={display}/>}
     </main>{catalogOpen && <TemplateCatalog api={api} models={usableModels.filter(model => !model.startsWith('demo:'))}
       model={plainModel} onClose={() => setCatalogOpen(false)} onInstalled={refresh} onTrial={trialAgent}
-      onConfigure={configureAgentRun} onConnections={() => {setCatalogOpen(false); navigate('connections');}}/>}
+      onConfigure={configureAgentRun} canConfigureModels={!workspace.current_user || !!workspace.current_user.admin}
+      onConnections={() => {setCatalogOpen(false); navigate('connections');}}/>}
     {automation && <TemplateAutomation {...automation} folders={folders} onClose={() => setAutomation(null)}
       onSchedule={() => goToRule('schedule')} onFolder={folder => goToRule('folder', folder)}/>}
     {reuseDraft && <ReuseDialog api={api} request={reuseDraft} agents={chatAgents} folders={folders}

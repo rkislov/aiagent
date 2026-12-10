@@ -20,7 +20,7 @@ export default function AgentCreator({onCreate, onCatalog}) {
   </div>;
 }
 
-export function TemplateCatalog({api, models, model, onClose, onInstalled, onTrial, onConfigure, onConnections}) {
+export function TemplateCatalog({api, models, model, onClose, onInstalled, onTrial, onConfigure, onConnections, canConfigureModels}) {
   const [items, setItems] = useState(null);
   const [selected, setSelected] = useState(null);
   const [saved, setSaved] = useState(null);
@@ -76,7 +76,7 @@ export function TemplateCatalog({api, models, model, onClose, onInstalled, onTri
         <div><dt>Что передать</dt><dd>{selected.input}</dd></div>
         <div><dt>Результат</dt><dd>{selected.result}</dd></div>
         <div><dt>Подключения для работы</dt><dd>{selected.sources.length ? <ul>
-          {selected.sources.map(source => <li key={source.id}>{source.title}{source.enabled ? ' · подключено' : ''}</li>)}
+          {selected.sources.map(source => <li key={source.id}>{source.title}{source.enabled ? ' · включено' : ''}</li>)}
         </ul> : 'Достаточно модели и переданных материалов'}</dd></div>
         <div><dt>Пробный запуск</dt><dd>{selected.trial}<small>{selected.samples.join(' · ')}</small></dd></div>
       </dl>
@@ -91,9 +91,10 @@ export function TemplateCatalog({api, models, model, onClose, onInstalled, onTri
         <label>Модель<select required value={choice} onChange={event => setChoice(event.target.value)} disabled={busy || !models.length}>
           <option value="" disabled>Выберите модель</option>{models.map(item => <option key={item}>{item}</option>)}
         </select></label>
-        {models.length
-          ? <button className="button primary" disabled={busy || !models.includes(choice)}><Plus size={16}/>Создать личную копию</button>
-          : <button className="button secondary" type="button" onClick={onConnections}>Открыть настройки подключений</button>}
+        {models.length > 0 && <button className="button primary" disabled={busy || !models.includes(choice)}><Plus size={16}/>Создать личную копию</button>}
+        {!models.length && (canConfigureModels
+          ? <button className="button secondary" type="button" onClick={onConnections}>Открыть настройки моделей</button>
+          : <p className="muted">Для запуска нужна модель. Подключить её может администратор.</p>)}
       </form>}
     </div> : <>
       <h2>Каталог шаблонов</h2>
