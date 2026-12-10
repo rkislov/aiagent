@@ -5,6 +5,8 @@ import zipfile
 from urllib.parse import quote
 
 import pytest
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from fastapi.testclient import TestClient
 from superagent.integrations.office import create_bytes,edit_bytes,extract,run_office
 from superagent.integrations.office_files import MAX_FILE,OfficeFileError,OfficeFiles,check_package
@@ -69,6 +71,7 @@ def test_chat_creates_new_office_file_without_confirming_but_confirms_edits(plat
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         response = client.get(file['url'])
         assert response.is_success, response.text
+        assert Document(io.BytesIO(response.content)).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
 def test_office_cannot_access_another_root_and_rejects_active_content(platform,tmp_path):
