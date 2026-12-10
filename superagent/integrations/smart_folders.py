@@ -1,20 +1,23 @@
 """Private document collections. Membership references immutable Office files."""
 
+from contextlib import closing
 from uuid import uuid4
 
+from . import folder_review_queue
 from .office_files import OfficeFiles
 
 
 class SmartFolders:
     def __init__(self, root):
         self.store = OfficeFiles(root)
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS smart_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, created INTEGER NOT NULL DEFAULT (strftime('%s','now')))")
             db.execute('''CREATE TABLE IF NOT EXISTS smart_folder_files (
                 folder TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY (folder, file))''')
+            folder_review_queue.initialize(db)
 
     def list(self):
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db:
             return [dict(row) for row in db.execute('''SELECT f.id,f.name,count(d.id) AS count
                 FROM smart_folders f LEFT JOIN smart_folder_files m ON m.folder=f.id
                 LEFT JOIN files d ON d.id=m.file GROUP BY f.id ORDER BY f.created DESC, f.name''')]
@@ -38,7 +41,7 @@ class SmartFolders:
         name = name.strip()
         if not name or len(name) > 100 or any(ord(char) < 32 for char in name):
             raise ValueError('Укажите название папки до 100 символов')
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             if folder:
                 self._require(db, folder)
                 db.execute('UPDATE smart_folders SET name=? WHERE id=?', (name, folder))
@@ -48,30 +51,58 @@ class SmartFolders:
         return {'id': folder, 'name': name}
 
     def delete(self, folder):
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._require(db, folder)
+            folder_review_queue.cancel_pending(db, folder)
             db.execute('DELETE FROM smart_folder_files WHERE folder=?', (folder,))
             db.execute('DELETE FROM smart_folders WHERE id=?', (folder,))
 
     def add(self, folder, files):
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             self._require(db, folder)
             for file in dict.fromkeys(files):
-                if not db.execute('SELECT 1 FROM files WHERE id=?', (file,)).fetchone():
+                document = db.execute('SELECT id,name,extension,sha256 FROM files WHERE id=?', (file,)).fetchone()
+                if document is None:
                     raise ValueError('Файл не найден в вашем пространстве')
-                db.execute('INSERT OR IGNORE INTO smart_folder_files VALUES (?,?)', (folder, file))
+                inserted = db.execute('INSERT OR IGNORE INTO smart_folder_files VALUES (?,?)', (folder, file))
+                if inserted.rowcount:
+                    folder_review_queue.enqueue(db, folder, document)
 
     def remove(self, folder, file):
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             self._require(db, folder)
             db.execute('DELETE FROM smart_folder_files WHERE folder=? AND file=?', (folder, file))
+            folder_review_queue.cancel_pending(db, folder, file)
+
+    def review_rule(self, folder):
+        with closing(self.store.connect()) as db:
+            self._require(db, folder)
+            return folder_review_queue.rule(db, folder)
+
+    def set_review_rule(self, folder, agent, model, endpoint, enabled):
+        with closing(self.store.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._require(db, folder)
+            return folder_review_queue.set_rule(db, folder, agent, model, endpoint, enabled)
+
+    def pause_review_rule(self, folder):
+        with closing(self.store.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._require(db, folder)
+            db.execute('UPDATE folder_review_rules SET enabled=0 WHERE folder=?', (folder,))
+            db.execute("""
+                UPDATE folder_review_jobs SET status='cancelled', detail='Автопроверка приостановлена'
+                WHERE folder=? AND status='queued'
+            """, (folder,))
+            return folder_review_queue.rule(db, folder)
 
     def documents(self, folder, offset=0, limit=50):
         if not 0 <= offset <= 2**31 - 1 or not 1 <= limit <= 100:
             raise ValueError('Недопустимый диапазон списка документов')
-        with self.store.connect() as db:
+        with closing(self.store.connect()) as db, db:
             self._require(db, folder)
             rows = db.execute('''SELECT d.id,d.name,d.extension,d.size FROM smart_folder_files m
                 JOIN files d ON d.id=m.file WHERE m.folder=? ORDER BY m.rowid

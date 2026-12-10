@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 import logging
+from contextlib import closing
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import uuid4
@@ -176,6 +177,20 @@ def execute_due(service, stop, notify=None):
         notify(service.root, 'schedules')
 
 
+def background_workspaces(owner, auth, relative_path, ready=None):
+    if auth is None:
+        path = owner.root / relative_path
+        if path.is_file() and (ready is None or ready(path)):
+            yield owner, None
+        return
+    with closing(auth.connect()) as db:
+        users = db.execute('SELECT id FROM users WHERE enrolled=1 AND disabled=0').fetchall()
+    for (uid,) in users:
+        path = owner.root / 'data/users' / uid / relative_path
+        if path.is_file() and (ready is None or ready(path)):
+            yield auth.service({'id': uid}), uid
+
+
 class Scheduler:
     def __init__(self, owner, auth, notify=None):
         self.owner,self.auth=owner,auth;self.stop=threading.Event();self.seen=set()
@@ -185,10 +200,9 @@ class Scheduler:
     def start(self):self.thread.start()
 
     def services(self):
-        if not self.auth:return [self.owner]
-        with self.auth.connect() as db:users=db.execute('SELECT id FROM users WHERE enrolled=1 AND disabled=0').fetchall()
-        # Do not create workspaces for users who have never opened the app.
-        return [self.auth.service({'id':uid}) for (uid,) in users if (self.owner.root/'data/users'/uid/'data/schedules.db').exists()]
+        if self.auth is None:
+            return [self.owner]
+        return [service for service, _ in background_workspaces(self.owner, self.auth, 'data/schedules.db')]
 
     def loop(self):
         while not self.stop.is_set():

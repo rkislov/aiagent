@@ -8,18 +8,20 @@ const calendar = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short
 const month = new Intl.DateTimeFormat('ru-RU', {month: 'short', year: '2-digit', timeZone: 'UTC'});
 const periods = {'7d': '7 дней', '30d': '30 дней', '90d': '90 дней', '365d': 'Год', all: 'Всё время'};
 const statuses = {
+  queued: {label: 'В очереди', icon: Clock3},
   running: {label: 'В работе', icon: Activity}, waiting: {label: 'Ждёт согласования', icon: Clock3},
   done: {label: 'Завершён', icon: CheckCircle2}, error: {label: 'Ошибка', icon: CircleAlert},
   partial: {label: 'Частично готов', icon: CircleAlert},
   interrupted: {label: 'Прерван', icon: CircleAlert}, cancelled: {label: 'Остановлен', icon: Clock3},
 };
 const phases = {starting: 'Подготовка', thinking: 'Модель готовит ответ', analysis: 'Обработка результата',
+  reading: 'Читает договор', reviewing: 'Проверяет условия', synthesizing: 'Собирает выводы', report: 'Сохраняет отчёт Word',
   tool: 'Выполняется навык', confirmation: 'Требуется решение пользователя'};
 const roles = {coordinator: 'Основной агент', contract: 'Проверка договора', annexes: 'Сверка приложений'};
 const stages = {queued: 'В очереди', approval: 'Ждёт согласования', reading: 'Читает документы',
   reviewing: 'Проверяет', collecting: 'Собирает выводы', synthesizing: 'Готовит итог', done: 'Готово',
   partial: 'Частично готово', error: 'Ошибка', cancelled: 'Остановлен'};
-const origins = {chat: 'Диалог', schedule: 'По расписанию', word: 'Word', vscode: 'VS Code', api: 'API',
+const origins = {chat: 'Диалог', schedule: 'По расписанию', folder_review: 'Автопроверка договора', word: 'Word', vscode: 'VS Code', api: 'API',
   mattermost: 'Mattermost', telegram: 'Telegram', xmpp: 'XMPP'};
 const dayLabel = key => (key.length === 7 ? month : calendar).format(new Date(key + (key.length === 7 ? '-01' : '') + 'T00:00:00Z'));
 
@@ -122,9 +124,9 @@ function RunRow({row, onOpen, showAccount, display, busy}) {
         {row.calls > 0 && <span>{number.format(row.calls)} вызовов модели</span>}
         {row.unreported > 0 && <span>Без данных о токенах · {number.format(row.unreported)}</span>}
       </p>
-      {row.own && <div className="ops-run-actions">
-        <button className="button secondary" disabled={busy} onClick={() =>
-          onOpen({id: row.session_id, agent: row.agent, scope: row.conversation ? 'conversation' : 'agent'})}>Открыть диалог <ArrowUpRight size={14}/></button>
+      {row.own && (row.session_id || row.files.length > 0) && <div className="ops-run-actions">
+        {row.session_id && <button className="button secondary" disabled={busy} onClick={() =>
+          onOpen({id: row.session_id, agent: row.agent, scope: row.conversation ? 'conversation' : 'agent'})}>Открыть диалог <ArrowUpRight size={14}/></button>}
         {row.message_id && <a className="button secondary" href={`${sessionUrl}/messages/${row.message_id}/word`} download>
           <FileText size={14}/>Отчёт Word</a>}
         {row.files.map(file => <a className="button secondary" key={file.id}
@@ -165,6 +167,7 @@ export default function Operations({api, isAdmin, busy, onOpen, display}) {
 
   const runs = data?.runs || [];
   const active = runs.filter(row => row.status === 'running').length;
+  const queued = runs.filter(row => row.status === 'queued').length;
   const waiting = runs.filter(row => row.status === 'waiting').length;
   const done = runs.filter(row => row.status === 'done').length;
   const issues = ['error', 'interrupted', 'partial'];
@@ -206,7 +209,8 @@ export default function Operations({api, isAdmin, busy, onOpen, display}) {
       !data ? <div className="ops-empty ops-tile" role="status">Загружаем данные…</div> :
       tab === 'runs' ? <>
         <div className="ops-metrics">
-          <Metric label="В работе" value={active} icon={Activity}/><Metric label="Ждут согласования" value={waiting} icon={Clock3}/>
+          <Metric label="В работе" value={active} icon={Activity} note={queued ? `В очереди · ${number.format(queued)}` : ''}/>
+          <Metric label="Ждут согласования" value={waiting} icon={Clock3}/>
           <Metric label="Завершены" value={done} icon={CheckCircle2}/><Metric label="Требуют внимания" value={failed} icon={CircleAlert}/>
         </div>
         <section className="ops-tile ops-runs">

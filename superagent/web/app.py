@@ -140,6 +140,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         mailer.start()
         scheduler = Scheduler(owner, auth, mailer.enqueue)
         scheduler.start()
+        from superagent.core.folder_reviews import FolderReviewWorker
+        folder_reviews = FolderReviewWorker(owner, auth)
+        folder_reviews.start()
         from superagent.channel_runtime import ChannelSupervisor
         channel_manager=ChannelSupervisor(owner,auth)
         app.state.channel_manager=channel_manager
@@ -155,6 +158,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         finally:
             channel_manager.close()
             scheduler.close()
+            folder_reviews.close()
             mailer.close()
             with streams_lock:
                 for cancellation in active_streams:

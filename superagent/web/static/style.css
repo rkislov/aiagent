@@ -490,3 +490,15 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .ops-filters select{width:100%;text-overflow:ellipsis}
   .ops-filters select[aria-label="Пользователь"]{grid-column:1/-1}
 }
+
+.folder-review{margin:18px 0;background:var(--input);border:1px solid var(--border);border-radius:14px}
+.folder-review summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:13px 15px;cursor:pointer;list-style:none}
+.folder-review summary::-webkit-details-marker{display:none}
+.folder-review summary svg{color:var(--accent);flex:none}
+.folder-review summary span{margin-left:auto;font-size:12px}
+.folder-review-enabled{color:var(--accent);background:var(--surface-raised);border-radius:7px;padding:3px 8px}
+.folder-review-body{padding:0 15px 15px}
+.folder-review-body p{margin:0 0 12px;color:var(--muted)}
+.folder-review-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.folder-review-fields label,.folder-review-fields select{min-width:0;width:100%}
+.folder-review-consent{margin:9px 0 14px}
