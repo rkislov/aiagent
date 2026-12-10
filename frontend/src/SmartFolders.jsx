@@ -20,7 +20,7 @@ export function FolderSelector({folders, selected, disabled, onChange, onManage}
   </details>;
 }
 
-function FolderReview({api, folder, reportError, agents, models, onRuns, notify, display}) {
+function FolderReview({api, folder, reportError, agents, models, onRuns, notify, display, preset}) {
   const [record, setRecord] = useState(undefined);
   const [draft, setDraft] = useState({agent: '', model: ''});
   const [approved, setApproved] = useState(false);
@@ -33,10 +33,11 @@ function FolderReview({api, folder, reportError, agents, models, onRuns, notify,
     api(path, {signal: request.signal}).then(({rule}) => {
       if (request.signal.aborted) return;
       setRecord(rule);
-      setDraft(rule ? {agent: rule.agent, model: rule.model} : {agent: '', model: ''});
+      const selectedAgent = preset?.agent || rule;
+      setDraft(selectedAgent ? {agent: selectedAgent.name || selectedAgent.agent, model: selectedAgent.model} : {agent: '', model: ''});
     }).catch(error => {if (!request.signal.aborted) setError(error.message);});
     return () => request.abort();
-  }, [api, path]);
+  }, [api, path, preset]);
 
   async function save(enabled) {
     setBusy(true);
@@ -52,7 +53,7 @@ function FolderReview({api, folder, reportError, agents, models, onRuns, notify,
     }
   }
 
-  return <details className="folder-review">
+  return <details className="folder-review" open={preset ? true : undefined}>
     <summary><Workflow size={19}/><strong>Автопроверка договоров</strong>
       <span className={record?.enabled ? 'folder-review-enabled' : 'muted'}>
         {record?.enabled ? 'Включена' : record === undefined ? '—' : 'Выключена'}
@@ -98,8 +99,8 @@ function FolderReview({api, folder, reportError, agents, models, onRuns, notify,
   </details>;
 }
 
-export default function SmartFolders({api, folders, reload, reportError, onConnect, selected, agents, models, onRuns, notify, display}) {
-  const [id, setId] = useState('');
+export default function SmartFolders({api, folders, reload, reportError, onConnect, selected, agents, models, onRuns, notify, display, preset}) {
+  const [id, setId] = useState(preset?.folder || '');
   const [form, setForm] = useState(null);
   const [documents, setDocuments] = useState({files: [], next_offset: -1});
   const [library, setLibrary] = useState(null);
@@ -190,7 +191,8 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
         </div>
         <p className="muted">Office, OpenDocument, PDF и текстовые файлы до {OFFICE_FILE_LIMIT_MIB} МиБ каждый.</p>
         <FolderReview key={folderId} api={api} folder={folderId} reportError={reportError} agents={agents}
-          models={models} onRuns={onRuns} notify={notify} display={display}/>
+          models={models} onRuns={onRuns} notify={notify} display={display}
+          preset={preset && (!preset.folder || preset.folder === folderId) ? preset : null}/>
         {library && <section className="smart-library" aria-label="Личные файлы">
           <h3>Личные файлы</h3>
           <div className="smart-library-list">{library.map(file => <label key={file.id} className="checkbox-label"><input type="checkbox" disabled={!!busy}

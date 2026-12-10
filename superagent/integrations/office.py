@@ -96,6 +96,31 @@ def add_slide(presentation,spec):
     if spec.get('notes'):slide.notes_slide.notes_text_frame.text=text(spec['notes'])
 
 
+def add_excel_charts(sheet, specs, data):
+    from openpyxl.chart import BarChart, LineChart, Reference
+    from openpyxl.utils import get_column_letter
+
+    if not isinstance(specs, list) or len(specs) > 6:
+        raise ValueError('Можно добавить до шести графиков на лист')
+    width = len(data[0]) if data else 0
+    for index, spec in enumerate(specs):
+        fields(spec, {'type', 'title', 'categories_col', 'values_cols'})
+        chart_type = {'bar': BarChart, 'line': LineChart}.get(spec.get('type')) if isinstance(spec.get('type'), str) else None
+        categories = spec.get('categories_col')
+        values = spec.get('values_cols')
+        if (chart_type is None or len(data) < 2 or type(categories) is not int or not 1 <= categories <= width
+                or not isinstance(values, list) or not 1 <= len(values) <= 8
+                or any(type(col) is not int or col == categories or not 1 <= col <= width for col in values)
+                or len(set(values)) != len(values)):
+            raise ValueError('Для графика укажите тип bar или line и номера столбцов с заголовками и данными')
+        chart = chart_type()
+        chart.title = text(spec.get('title', ''))[:160]
+        for col in values:
+            chart.add_data(Reference(sheet, min_col=col, min_row=1, max_row=len(data)), titles_from_data=True)
+        chart.set_categories(Reference(sheet, min_col=categories, min_row=2, max_row=len(data)))
+        sheet.add_chart(chart, get_column_letter(sheet.max_column + 2) + str(2 + 16 * index))
+
+
 def create_bytes(extension,content):
     bounded(content)
     if extension=='docx':
@@ -115,15 +140,18 @@ def create_bytes(extension,content):
         document=Workbook();document.remove(document.active)
         titles=set()
         for spec in sheets:
-            fields(spec,{'name','rows'})
+            fields(spec,{'name','rows','charts'})
             name=text(spec.get('name',''))
             if not name or len(name)>31 or re.search(r'[\\/*?:\[\]]',name) or name.casefold() in titles:raise ValueError('Некорректное или повторяющееся имя листа')
             titles.add(name.casefold())
             sheet=document.create_sheet(name)
-            for row in rows(spec.get('rows',[])):sheet.append(row)
+            data = rows(spec.get('rows', []))
+            for row in data:sheet.append(row)
             sheet.freeze_panes='A2'
             for c in sheet[1]:c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='1B365D')
             for column in sheet.columns:sheet.column_dimensions[column[0].column_letter].width=min(48,max(14,max(len(str(c.value or '')) for c in column)+2))
+            if 'charts' in spec:
+                add_excel_charts(sheet, spec['charts'], data)
     elif extension=='pptx':
         from pptx import Presentation
         from pptx.util import Inches

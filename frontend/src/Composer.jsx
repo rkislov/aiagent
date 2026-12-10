@@ -22,8 +22,9 @@ async function photo(file){
  }finally{bitmap.close();}
 }
 
-export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false,allowTeam=false,agents=[]}){
- const [images,setImages]=useState([]),[files,setFiles]=useState([]),[loading,setLoading]=useState(false);
+const noFiles = [];
+export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
+ const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [wordReport,setWordReport]=useState(true);
  const [team,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
@@ -49,7 +50,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   setVoice('idle');
   setPreview('');
  }
- useEffect(()=>{setImages([]);setFiles([]);setWordReport(true);cancelDictation();},[agent?.name]);
+ useEffect(()=>{setImages([]);setFiles(initialFiles);setWordReport(true);cancelDictation();},[agent?.name]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
  useEffect(()=>watchPromptWidth(messageField.current),[]);
  useLayoutEffect(()=>{
