@@ -348,6 +348,12 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .quick-action-editor fieldset{margin:0;padding:0;border:0;min-width:0}.quick-action-editor label{margin:12px 0}
 .quick-action-options{margin:12px 0}.quick-action-options summary{cursor:pointer;color:var(--muted)}
 .quick-action-remove{margin-left:auto}.quick-action-error{margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:8px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.quick-category-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 8px}
+.quick-category-toolbar input{flex:1 1 210px;width:auto;margin:0}
+.quick-category-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:0;padding:8px;overflow-wrap:anywhere}
+.quick-category-name small{color:var(--muted);white-space:nowrap}
+.quick-category-name svg{flex:none;color:var(--accent)}
+.quick-category-change{width:100%;padding:8px;overflow-wrap:anywhere}
 .smart-folder-layout{margin-top:16px}.smart-folder-form{margin-bottom:16px}
 .smart-folder .source-actions{margin-top:12px}.smart-folder h2{margin:0;overflow-wrap:anywhere}
 .smart-library{padding:14px;border:1px solid var(--border);border-radius:12px;margin:14px 0}

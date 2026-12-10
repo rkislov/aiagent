@@ -102,6 +102,31 @@ def test_quick_action_categories_can_be_shared_or_cleared(platform):
         assert [row['category'] for row in client.get(path).json()['actions']] == ['Мои отчёты', 'Мои отчёты', '']
 
 
+def test_rename_and_delete_category_preserve_actions(platform):
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        path = '/api/quick-actions'
+        original = client.get(path).json()
+        edit = {'category': 'Документы', 'name': 'Почта', 'revision': original['revision']}
+        assert client.put(path + '/category', json=edit).status_code == 400
+        assert client.get(path).json() == original
+
+        edit['name'] = ' Мои   документы '
+        result = client.put(path + '/category', json=edit)
+        assert result.is_success
+        renamed = result.json()
+        assert renamed['category'] == 'Мои документы'
+        assert [row['category'] for row in renamed['actions']] == ['Почта', 'Мои документы', 'Мои документы']
+
+        delete = {'category': renamed['category'], 'name': None, 'revision': original['revision']}
+        assert client.put(path + '/category', json=delete).status_code == 409
+        delete['revision'] = renamed['revision']
+        result = client.put(path + '/category', json=delete)
+        assert result.is_success
+        assert client.get(path).json()['actions'] == [
+            row if row['category'] != 'Документы' else {**row, 'category': ''} for row in original['actions']
+        ]
+
+
 def test_quick_inbox_access_comes_from_confirmed_imap(platform, monkeypatch):
     config = platform.config.connections.imap
     config.enabled, config.folders = True, ['Work']

@@ -1,9 +1,9 @@
 from hashlib import sha256
-from typing import Literal
+from typing import Annotated, Literal
 from unicodedata import normalize
 
 from fastapi import HTTPException
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator
 
 from superagent.gateway.models import StrictModel
 from superagent.gateway.registry import atomic_write
@@ -13,13 +13,21 @@ MAX_ACTIONS = 100
 MAX_PINNED = 6
 
 
+def _clean_category(value):
+    return normalize('NFC', ' '.join(value.split())) if isinstance(value, str) else value
+
+
+CategoryName = Annotated[str, BeforeValidator(_clean_category), Field(max_length=50)]
+Revision = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+
+
 class QuickAction(StrictModel):
     title: str = Field(max_length=80)
     description: str = Field(default='', max_length=160)
     mode: Literal['prompt', 'inbox', 'draft'] = 'prompt'
     prompt: str = Field(max_length=4000)
     pinned: bool = False
-    category: str = Field(default='', max_length=50)
+    category: CategoryName = ''
 
     @field_validator('title', 'prompt')
     @classmethod
@@ -27,11 +35,6 @@ class QuickAction(StrictModel):
         if not value.strip():
             raise ValueError('Укажите название действия и текст запроса')
         return value.strip()
-
-    @field_validator('category', mode='before')
-    @classmethod
-    def clean_category(cls, value):
-        return normalize('NFC', ' '.join(value.split())) if isinstance(value, str) else value
 
 
 class QuickActions(StrictModel):
@@ -49,7 +52,13 @@ class QuickActions(StrictModel):
 
 
 class QuickActionsUpdate(QuickActions):
-    revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+    revision: Revision | None = None
+
+
+class CategoryUpdate(StrictModel):
+    category: CategoryName
+    name: CategoryName | None
+    revision: Revision
 
 
 class StoredQuickActions(QuickActions):
@@ -96,6 +105,17 @@ def _snapshot(data):
     return {'actions': data.actions, 'revision': sha256(data.model_dump_json().encode()).hexdigest()}
 
 
+def _require_revision(data, revision):
+    if _snapshot(data)['revision'] != revision:
+        raise HTTPException(409, 'Действия изменились в другой вкладке. Обновите список перед сохранением.')
+
+
+def _write_actions(path, actions):
+    saved = StoredQuickActions(actions=actions, version=3)
+    atomic_write(path, saved.model_dump_json(indent=2))
+    return _snapshot(QuickActions(actions=saved.actions))
+
+
 def register_quick_actions(app, service, lock):
     @app.get('/api/quick-actions')
     def get_actions():
@@ -107,8 +127,25 @@ def register_quick_actions(app, service, lock):
             raise ValueError(f'На стартовом экране можно закрепить до {MAX_PINNED} действий')
         path = service.root / 'data/quick_actions.json'
         with lock:
-            if draft.revision and _snapshot(_read_actions(path))['revision'] != draft.revision:
-                raise HTTPException(409, 'Действия изменились в другой вкладке. Обновите список перед сохранением.')
-            saved = StoredQuickActions(actions=draft.actions, version=3)
-            atomic_write(path, saved.model_dump_json(indent=2))
-        return _snapshot(QuickActions(actions=draft.actions))
+            if draft.revision:
+                _require_revision(_read_actions(path), draft.revision)
+            return _write_actions(path, draft.actions)
+
+    @app.put('/api/quick-actions/category')
+    def update_category(draft: CategoryUpdate):
+        if not draft.category or draft.name == '':
+            raise ValueError('Укажите название категории')
+        path = service.root / 'data/quick_actions.json'
+        with lock:
+            current = _read_actions(path)
+            _require_revision(current, draft.revision)
+            names = {action.category.casefold() for action in current.actions}
+            old_key = draft.category.casefold()
+            if old_key not in names:
+                raise HTTPException(404, 'Категория не найдена')
+            name = draft.name or ''
+            if name.casefold() in names - {old_key, ''}:
+                raise ValueError('Категория с таким названием уже есть')
+            actions = [action.model_copy(update={'category': name}) if action.category.casefold() == old_key else action
+                       for action in current.actions]
+            return {**_write_actions(path, actions), 'category': name}
