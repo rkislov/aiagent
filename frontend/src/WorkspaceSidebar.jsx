@@ -9,7 +9,7 @@ export default function WorkspaceSidebar({
   const expanded = mode === 'expanded';
   const renderLinks = items => items.map(({id, icon: Icon, text}) =>
     <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined}
-      aria-label={text} title={expanded ? undefined : text} disabled={busy} onClick={() => onNavigate(id)}>
+      aria-label={text} title={expanded ? undefined : text} disabled={busy && id !== 'operations' && id !== 'chat'} onClick={() => onNavigate(id)}>
       <Icon size={18} aria-hidden="true"/>{expanded && <span>{text}</span>}
     </button>);
   const work = navigation.filter(item => item.group === 'work');

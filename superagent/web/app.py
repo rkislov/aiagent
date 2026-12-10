@@ -919,6 +919,30 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
               limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
         return service.audit.query(agent, skill, status, date, limit, offset)
 
+    def operation_sources(request, scope):
+        from superagent.core.operations import workspace_sources
+        if scope == 'all':
+            if not auth:
+                raise PermissionError('Только администратор')
+            return workspace_sources(auth, request.state.user)
+        name = request.state.user['username'] if auth else ''
+        return [(name, name, service.operations.path, True)]
+
+    @app.get('/api/operations/tokens')
+    def operation_tokens(request: Request, scope: Literal['mine', 'all'] = 'mine',
+                         period: Literal['7d', '30d', '90d', '365d', 'all'] = '30d',
+                         account: str = Query('', max_length=41), model: str = Query('', max_length=250)):
+        from superagent.core.operations import usage_summary
+        data = usage_summary(operation_sources(request, scope), period, account, model)
+        return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+
+    @app.get('/api/operations/runs')
+    def operation_runs(request: Request, scope: Literal['mine', 'all'] = 'mine',
+                       account: str = Query('', max_length=41)):
+        from superagent.core.operations import run_history
+        data = run_history(operation_sources(request, scope), account)
+        return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+
     @app.get('/api/audit/overview')
     def audit_overview(request: Request, scope: Literal['mine', 'all'] = 'mine', account: str = Query('', max_length=41),
                        agent: str = Query('', max_length=120), skill: str = Query('', max_length=120),
@@ -1161,6 +1185,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         word_file = getattr(request.state, 'word_file', None)
         code_agent = getattr(request.state, 'code_agent', None)
         code_mode = getattr(request.state, 'code_mode', None)
+        is_word = word_file or getattr(request.state, 'user', {}).get('word')
+        source = 'word' if is_word else 'vscode' if code_mode else 'api' if client_token else 'chat'
         contract_team = None
         if draft.contract_team:
             if not draft.conversation or draft.quick_action or client_token or word_file or code_agent or code_mode or draft.images:
@@ -1223,9 +1249,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, source=source)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():

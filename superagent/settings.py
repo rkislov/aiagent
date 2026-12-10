@@ -31,6 +31,7 @@ def update(service, draft):
                 if key in old and not entry.get(key): entry[key] = old[key]
     candidate = Config.model_validate({**previous, **draft})
     candidate._model_pool=service.config._model_pool.copy()
+    candidate._record_usage=service.config._record_usage
     if (service.root / '.tenant').exists():
         # Templates may contain environment defaults; tenants always use their own keys.
         for entry in credential_entries(candidate):

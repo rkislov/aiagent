@@ -100,8 +100,8 @@ class Registry:
             raise ValueError(self.errors.get(f"agent:{name}", f"Unknown agent: {name}"))
         agent = candidate or self.agents[name]
         memory_path = (self.root / agent.memory.path).resolve()
-        if not memory_path.is_relative_to(self.root / "data") or memory_path.suffix != ".db" or memory_path.name == "audit.db":
-            raise ValueError("Memory must use a .db file inside data/, distinct from audit.db")
+        if not memory_path.is_relative_to(self.root / "data") or memory_path.suffix != ".db" or memory_path.name in {"audit.db", "operations.db"}:
+            raise ValueError("Memory must use a separate .db file inside data/")
         if memory_path.is_relative_to(self.root / "data/workspace"):
             raise ValueError("Memory cannot be stored in the skill-accessible workspace")
         missing = set(agent.skills) - self.skills.keys()

@@ -15,7 +15,7 @@ def reply(service, config, sender, text, *, confirm=None, cancelled=None, sessio
     confirm = confirm or (lambda _:False)
     channel_label = {'mattermost': 'Mattermost', 'telegram': 'Telegram', 'xmpp': 'XMPP'}[config.type]
     with service.audit.as_user(f'{channel_label} · {author}' if author is not None else None):
-        options = {'confirm': confirm, 'cancelled': cancelled, 'web_enabled': web_enabled}
+        options = {'confirm': confirm, 'cancelled': cancelled, 'web_enabled': web_enabled, 'source': config.type}
         if config.agent:
             events = service.runner.run(config.agent, text, session, **options)
         else:

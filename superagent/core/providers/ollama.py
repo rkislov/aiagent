@@ -4,12 +4,13 @@ from uuid import uuid4
 
 import httpx
 
+from superagent.core.operations import token_usage
 from .base import ProviderError, check_response
 from .openai import OpenAIProvider
 
 
 class OllamaProvider(OpenAIProvider):
-    def stream(self, messages, tools):
+    def _stream(self, messages, tools):
         messages = copy.deepcopy(messages)
         for message in messages:
             message["content"] = message.get("content") or ""
@@ -20,7 +21,7 @@ class OllamaProvider(OpenAIProvider):
             for call in message.get("tool_calls", []):
                 if isinstance(call["function"]["arguments"], str):
                     call["function"]["arguments"] = json.loads(call["function"]["arguments"])
-        content, calls = "", []
+        content, calls, counts = "", [], None
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False) as client:
                 body = {"model": self.model, "messages": messages, "stream": True}
@@ -34,6 +35,9 @@ class OllamaProvider(OpenAIProvider):
                         data = json.loads(line)
                         if data.get("error"):
                             raise ProviderError("Ollama reported a streaming error")
+                        if data.get("done"):
+                            counts = token_usage({"input_tokens": data.get("prompt_eval_count"),
+                                                  "output_tokens": data.get("eval_count")})
                         message = data.get("message", {})
                         if message.get("content"):
                             content += message["content"]
@@ -44,6 +48,7 @@ class OllamaProvider(OpenAIProvider):
                                 "name": fn["name"], "arguments": json.dumps(fn["arguments"]) if isinstance(fn["arguments"], dict) else fn["arguments"]}})
         except httpx.HTTPError as exc:
             raise ProviderError("Cannot reach Ollama; check that the server is running and the model is installed") from exc
+        yield {"type": "usage", "counts": counts}
         if not content and not calls:
             raise ProviderError("Ollama returned an empty response")
         message = {"role": "assistant", "content": content or None}
