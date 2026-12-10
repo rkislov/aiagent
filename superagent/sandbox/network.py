@@ -4,7 +4,7 @@ The child OS policy grants only these socket paths, never raw IP networking.
 """
 from __future__ import annotations
 
-import select
+import selectors
 import socket
 import threading
 import time
@@ -59,18 +59,20 @@ class NetworkRelays:
             local.setblocking(False)
             remote.setblocking(False)
             deadline = time.monotonic() + self.timeout
-            while not self.stop.is_set() and time.monotonic() < deadline:
-                ready, _, _ = select.select([local, remote], [], [], .25)
-                for source in ready:
-                    data = source.recv(65536)
-                    if not data:
-                        return
-                    destination = remote if source is local else local
-                    # Bounded blocking writes provide backpressure without unbounded buffers.
-                    destination.settimeout(min(self.timeout, 2))
-                    destination.sendall(data)
-                    destination.setblocking(False)
-        except OSError:
+            with selectors.DefaultSelector() as selector:
+                selector.register(local, selectors.EVENT_READ, remote)
+                selector.register(remote, selectors.EVENT_READ, local)
+                while not self.stop.is_set() and time.monotonic() < deadline:
+                    for key, _ in selector.select(.25):
+                        data = key.fileobj.recv(65536)
+                        if not data:
+                            return
+                        destination = key.data
+                        # Bounded blocking writes provide backpressure without unbounded buffers.
+                        destination.settimeout(min(self.timeout, 2))
+                        destination.sendall(data)
+                        destination.setblocking(False)
+        except (OSError, ValueError):
             pass
         finally:
             with self.lock:
