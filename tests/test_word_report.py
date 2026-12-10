@@ -3,6 +3,7 @@ import json
 import time
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from fastapi.testclient import TestClient
 
@@ -68,6 +69,7 @@ def test_attachment_answer_downloads_as_word_and_stays_private(platform, monkeyp
         assert report.paragraphs[0].text == 'Анализ приложенного документа'
         assert report.paragraphs[0].style.name == 'Title'
         assert report.paragraphs[1].style.name == 'Heading 2'
+        assert all(paragraph.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY for paragraph in report.paragraphs[2:])
         assert report.paragraphs[2].hyperlinks[0].url == 'https://example.com/reference'
         assert any(run.bold and run.text == 'два раздела' for run in report.paragraphs[2].runs)
         assert report.paragraphs[3].style.name == 'List Number'

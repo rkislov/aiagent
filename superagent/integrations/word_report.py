@@ -73,6 +73,7 @@ def _write_table(document, node):
 
 
 def _write_blocks(document, nodes, *, depth=0, quote=False):
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Inches, Pt
 
     for index, node in enumerate(nodes):
@@ -87,6 +88,7 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
                 sequence.add_lvlOverride(0).add_startOverride(int(node.attrGet('start') or 1))
             for item in node.children:
                 paragraph = document.add_paragraph(style=style)
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 paragraph._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = sequence.numId
                 blocks = item.children
                 if blocks and blocks[0].type == 'paragraph':
@@ -108,6 +110,7 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
                 paragraph = document.add_heading(level=0 if index == depth == 0 and not quote and level == 1 else level)
             else:
                 paragraph = document.add_paragraph()
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 if quote or depth:
                     paragraph.paragraph_format.left_indent = Inches(0.25 * (min(depth, 3) + int(quote)))
             _inline(paragraph, node.children)

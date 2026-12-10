@@ -43,12 +43,14 @@ def rows(value):
     return [[cell(v) for v in row] for row in value]
 
 
-def add_blocks(document,blocks):
+def add_blocks(document,blocks, *, paragraph_alignment=None):
     if not isinstance(blocks,list) or len(blocks)>500:raise ValueError('Не более 500 блоков Word')
     for block in blocks:
         fields(block,{'type','text','level','rows'})
         kind=block.get('type')
-        if kind=='paragraph':document.add_paragraph(text(block.get('text','')))
+        if kind=='paragraph':
+            paragraph = document.add_paragraph(text(block.get('text','')))
+            paragraph.alignment = paragraph_alignment
         elif kind=='heading':
             level=block.get('level',1)
             if type(level) is not int or not 1<=level<=3:raise ValueError('Уровень заголовка: 1–3')
@@ -125,12 +127,13 @@ def create_bytes(extension,content):
     bounded(content)
     if extension=='docx':
         from docx import Document
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Pt
         fields(content,{'title','blocks'})
         document=Document()
         document.styles['Normal'].font.name='Arial';document.styles['Normal'].font.size=Pt(11)
         if content.get('title'):document.add_heading(text(content['title']),0)
-        add_blocks(document,content.get('blocks',[]))
+        add_blocks(document,content.get('blocks',[]), paragraph_alignment=WD_ALIGN_PARAGRAPH.JUSTIFY)
     elif extension=='xlsx':
         from openpyxl import Workbook
         from openpyxl.styles import Font,PatternFill
