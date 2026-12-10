@@ -1,5 +1,5 @@
 import React,{useState,useRef,useEffect,useLayoutEffect} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle} from 'lucide-react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle,UsersRound} from 'lucide-react';
 import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -22,13 +22,17 @@ async function photo(file){
  }finally{bitmap.close();}
 }
 
-export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false}){
+export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false,allowTeam=false,agents=[]}){
  const [images,setImages]=useState([]),[files,setFiles]=useState([]),[loading,setLoading]=useState(false);
  const [wordReport,setWordReport]=useState(true);
+ const [team,setTeam]=useState(false),[contractId,setContractId]=useState('');
+ const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
+ const contract=files.find(file=>file.id===contractId)||files[0];
+ const teamBlocked=team&&(!contract||!!images.length||agent?.model?.startsWith('demo:'));
  useEffect(()=>{
   const controller=new AbortController();
   lifetime.current=controller;
@@ -87,22 +91,52 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    recognition.current.start();
   }catch(error){reportError(error);}
  }
- function submit(e){e?.preventDefault();if(dictating||busy||webBusy||loading||!agent||(!input.trim()&&!images.length&&!files.length))return;send(input.trim()||(files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.'),images.map(i=>i.url),web,files,files.length>0&&wordReport);setImages([]);setFiles([]);setWordReport(true);}
+ function submit(e){
+  e?.preventDefault();
+  if(dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
+  const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
+  const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
+  send(task,images.map(i=>i.url),web,files,files.length>0&&wordReport,null,teamPlan);
+  setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
+ }
  return <div className="composer-wrap"><form className="composer floating-tile rounded-2xl" onSubmit={submit}>
   {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}><a href={file.url}>{file.name}</a><button type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
    <label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>
   </div>}
+  {team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
+   <legend>Командная проверка договора</legend>
+   <label>Основной договор<select value={contract?.id||''} onChange={event=>setContractId(event.target.value)}>
+    {!files.length&&<option value="">Прикрепите договор</option>}
+    {files.map(file=><option key={file.id} value={file.id}>{file.name}</option>)}
+   </select></label>
+   {files.length>1&&<p className="muted text-sm m-0">Приложения · {files.filter(file=>file.id!==contract?.id).map(file=>file.name).join(', ')}</p>}
+   {files.length===1&&<p className="muted text-sm m-0">Второй агент проверит приложения внутри договора. Отдельные файлы можно прикрепить рядом.</p>}
+   <div className="contract-team-selectors grid gap-2">
+    <label>Проверка договора<select value={contractAgent} onChange={event=>setContractAgent(event.target.value)}>
+     <option value="">Встроенный специалист</option>
+     {agents.map(item=><option key={item.name} value={item.name}>{item.display_name}</option>)}
+    </select></label>
+    <label>Сверка приложений<select value={annexAgent} onChange={event=>setAnnexAgent(event.target.value)}>
+     <option value="">Встроенный специалист</option>
+     {agents.map(item=><option key={item.name} value={item.name}>{item.display_name}</option>)}
+    </select></label>
+   </div>
+   {images.length>0&&<p className="muted text-sm m-0">Уберите фотографии, чтобы запустить командную проверку.</p>}
+   {agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
+  </fieldset>}
   {!!images.length&&<div className="photo-previews">{images.map((image,i)=><div className="photo-preview" key={i}><img src={image.url} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter((_,j)=>j!==i))}><X size={14}/></button></div>)}</div>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
-   <button type="button" className="composer-tool" title="Прикрепить фото (до 4). После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
+   <button type="button" className="composer-tool" title="Прикрепить фото (до 4). После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||team||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
+   {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"
+    aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}
    <span className="model-label"><Circle size={10}/>{agent?.model||'Выберите агента'}</span></div>
-   {busy?<button type="button" className="send-button" aria-label="Остановить" onClick={stop}><Square size={15} fill="currentColor"/></button>:<button className="send-button" aria-label="Отправить" disabled={dictating||webBusy||loading||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+   {busy?<button type="button" className="send-button" aria-label="Остановить" onClick={stop}><Square size={15} fill="currentColor"/></button>:<button className="send-button" aria-label="Отправить" disabled={dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>

@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
+from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
@@ -71,6 +72,7 @@ class ChatRequest(StrictModel):
     smart_folders: list[str] | None = Field(default=None, max_length=10)
     memory_enabled: bool | None = None
     quick_action: Literal['inbox'] | None = None
+    contract_team: ContractTeamSelection | None = None
 
     @field_validator("images")
     @classmethod
@@ -1138,13 +1140,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.knowledge_collections is not None:
             from superagent.integrations.knowledge import Knowledge
             Knowledge(service.root).validate_collections(draft.knowledge_collections)
+        attached = []
         if draft.files:
             from superagent.integrations.office_files import OfficeFiles
             store=OfficeFiles(service.root)
             attached=[store.info(file_id) for file_id in draft.files]
             draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
-        if draft.agent: service.registry.build(draft.agent)
-        elif not draft.conversation: raise ValueError('Выберите агента или обычный чат')
+        selected_agent = service.registry.build(draft.agent) if draft.agent else None
+        if not selected_agent and not draft.conversation: raise ValueError('Выберите агента или обычный чат')
         if draft.conversation and not draft.agent:
             from superagent.core.providers.factory import make_provider
             make_provider(draft.model, service.config)
@@ -1153,6 +1156,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         word_file = getattr(request.state, 'word_file', None)
         code_agent = getattr(request.state, 'code_agent', None)
         code_mode = getattr(request.state, 'code_mode', None)
+        contract_team = None
+        if draft.contract_team:
+            if not draft.conversation or draft.quick_action or client_token or word_file or code_agent or code_mode or draft.images:
+                raise ValueError('Командная проверка доступна в веб-диалоге с офисными файлами')
+            team_model = selected_agent.model if selected_agent and not selected_agent.name.startswith('shared_') else draft.model
+            contract_team = ContractTeam(draft.contract_team, attached, service.registry, service.audit,
+                                         draft.agent or 'plain_chat', team_model, draft.model)
         word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
@@ -1208,7 +1218,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled)
                 with closing(run):

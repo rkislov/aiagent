@@ -2,6 +2,7 @@ import React from 'react';
 import {skillLabel} from './SkillActivity';
 
 const actionLabels = {
+  contract_team: 'проверить договор и сверить приложения командой',
   imap_read: 'прочитать письма из вашей почты', caldav_read: 'прочитать события календаря',
   rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',
   office_compare_redline: 'сохранить сравнение документов в Word', office_edit: 'сохранить отредактированную копию',
@@ -14,6 +15,7 @@ const actionLabels = {
   schedule_save: 'сохранить задание по расписанию', schedule_control: 'изменить состояние задания',
 };
 const fields = {
+  contract: 'Договор', appendices: 'Приложения',
   folder: 'Папка', limit: 'Максимум записей', query: 'Запрос', start: 'Начало периода', end: 'Конец периода', calendar: 'Календарь',
   file_id: 'Исходный файл', other_id: 'Файл для сравнения', name: 'Название', prompt: 'Описание', size: 'Размер',
   target: 'Цель', command: 'Команда', input: 'Параметры запроса', notice: 'Что произойдёт', model: 'Модель', provider: 'Провайдер',
