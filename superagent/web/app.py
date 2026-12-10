@@ -364,6 +364,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     from superagent.web.smart_folders import register_smart_folders
     register_smart_folders(app, service)
+    from superagent.web.agent_catalog import register_agent_catalog
+    register_agent_catalog(app, owner.root, service, registry_lock)
     from superagent.web.quick_actions import register_quick_actions
     register_quick_actions(app, service, registry_lock)
     from superagent.web.reuse import register_reuse

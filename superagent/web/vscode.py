@@ -71,7 +71,7 @@ def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_cha
                 if name.startswith('shared_') and agent.model not in models:
                     agent = agent.model_copy(update={'model': models[0]})
                 if agent.model in models:
-                    agents[name] = (agent, published.get(name, name))
+                    agents[name] = (agent, agent.title or published.get(name, name))
         agents.setdefault('software_developer', (software_developer(models[0]), 'Разработчик'))
         return agents
 

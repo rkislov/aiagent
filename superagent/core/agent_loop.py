@@ -165,6 +165,15 @@ class AgentRunner:
             history = history[turns[-self.registry.config.context_turns]:]
         # Snapshot registry entries and code so an editor save cannot change a pending approval.
         names = set(agent.skills)
+        if agent.template_id:
+            from superagent.gateway.template_catalog import CATALOG
+            from .chat_connections import tools_for
+            template = CATALOG.get(agent.template_id)
+            if template:
+                scope = template.sources if chat_connections is None else [
+                    source for source in template.sources if source in chat_connections
+                ]
+                names.update(tools_for(self.registry.config, list(scope)))
         names.discard('folder_documents')
         if selected_folders:
             names.add('folder_documents')

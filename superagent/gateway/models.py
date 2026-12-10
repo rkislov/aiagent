@@ -69,6 +69,8 @@ class MemoryConfig(StrictModel):
 
 class Agent(StrictModel):
     name: str = Field(pattern=NAME)
+    title: str | None = Field(default=None, max_length=100)
+    template_id: str | None = Field(default=None, pattern=NAME)
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$")
     instructions: str = Field(min_length=1)
     skills: list[str] = Field(default_factory=list)
