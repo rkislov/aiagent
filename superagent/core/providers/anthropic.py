@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import httpx
 
-from .base import ProviderError, check_response
+from .base import ProviderError, stream_model_response
 from .openai import OpenAIProvider
 
 
@@ -48,8 +48,7 @@ class AnthropicProvider(OpenAIProvider):
         content, calls = "", {}
         try:
             with httpx.Client(timeout=self.timeout, trust_env=False) as client:
-                with client.stream("POST", f"{self.base_url}/v1/messages", json=body, headers=headers) as response:
-                    check_response(response)
+                with stream_model_response(client, f"{self.base_url}/v1/messages", body=body, headers=headers) as response:
                     for line in response.iter_lines():
                         if not line.startswith("data:"):
                             continue

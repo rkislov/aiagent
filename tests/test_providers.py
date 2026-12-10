@@ -55,10 +55,40 @@ def test_ollama_tool_arguments(monkeypatch):
 
 
 def test_remote_errors_do_not_echo_secrets(monkeypatch):
-    transport(monkeypatch, lambda request: httpx.Response(401, text="your private key is private"))
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(401, text="your private key is private")
+
+    transport(monkeypatch, handle)
     with pytest.raises(ProviderError) as error:
         OpenAIProvider("model", "https://example.test", "private").chat([], [])
     assert "private" not in str(error.value)
+    assert error.value.status == 401 and len(calls) == 1
+
+
+def test_model_http_500_retries_once_before_streaming(monkeypatch):
+    responses = iter([httpx.Response(500), httpx.Response(200, text=sse([
+        {'choices': [{'delta': {'content': 'OK'}}]},
+    ]))])
+    delays = []
+    transport(monkeypatch, lambda request: next(responses))
+    monkeypatch.setattr('superagent.core.providers.base.time.sleep', delays.append)
+    assert OpenAIProvider('model', 'https://example.test', 'private').chat([], [])['content'] == 'OK'
+    assert delays == [1]
+
+
+def test_model_error_audit_retains_reference_and_request_id(platform, monkeypatch):
+    responses = iter([httpx.Response(500), httpx.Response(500, headers={'x-request-id': 'req_test-1'}, text='secret response body')])
+    transport(monkeypatch, lambda request: next(responses))
+    monkeypatch.setattr('superagent.core.providers.base.time.sleep', lambda delay: None)
+    provider = OpenAIProvider('model', 'https://example.test', 'private')
+    model = 'openai:model'
+    events = list(platform.runner.run_conversation('Проверка', model, provider=provider))
+    assert events[-1] == {'type': 'error', 'error': 'Сервис модели вернул HTTP 500. Повторите запрос позже.'}
+    entry = platform.audit.query(status='error')[0]
+    assert entry['output'] == {'error': events[-1]['error'], 'model': model, 'http_status': 500, 'request_id': 'req_test-1'}
 
 
 def test_deepseek_uses_own_endpoint_and_key(monkeypatch):

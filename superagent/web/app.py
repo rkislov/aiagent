@@ -728,6 +728,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         except Exception as exc:
             import re
             status=re.search(r'HTTP (\d{3})',str(exc))
+            if isinstance(exc, ProviderError) and exc.status is not None and exc.status >= 500:
+                raise ValueError(str(exc)) from None
             errors={'401':'API отклонил ключ: проверьте, что он действителен и сохранён.','403':'API запретил запрос: проверьте права ключа и доступность сервиса из региона сервера.','429':'API ограничил запросы: проверьте лимиты, квоту и баланс.','400':'API отклонил параметры: проверьте поддержку чата выбранной моделью.'}
             raise ValueError(errors.get(status[1],'Не удалось подключиться к модели. Проверьте адрес, ключ и имя модели') if status else 'Нет ответа модели: проверьте сеть, адрес API и время ожидания.') from None
 
