@@ -5,7 +5,7 @@ import QuickActionCategories from './QuickActionCategories';
 const PAGE_SIZE = 10;
 const MAX_ACTIONS = 100;
 const MAX_PINNED = 6;
-const empty = {title: '', description: '', mode: 'prompt', prompt: '', pinned: false, category: ''};
+const empty = {title: '', description: '', mode: 'prompt', prompt: '', pinned: false, category: '', agent: null};
 const matchesCategory = (action, category) => category === null || action.category === category;
 
 function ActionIcon({mode, ...props}) {
@@ -13,7 +13,7 @@ function ActionIcon({mode, ...props}) {
   return <Icon {...props} aria-hidden="true"/>;
 }
 
-export default function QuickActions({api, onRun, disabled, reportError}) {
+export default function QuickActions({api, agents, onRun, disabled, reportError}) {
   const [catalog, setCatalog] = useState(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -108,7 +108,8 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
   }
 
   function change(field, value) {
-    setEditing(current => ({...current, action: {...current.action, [field]: value}}));
+    setEditing(current => ({...current, action: {...current.action, [field]: value,
+      ...(field === 'mode' && value !== 'draft' ? {agent: null} : {})}}));
   }
 
   function togglePin(index) {
@@ -147,6 +148,12 @@ export default function QuickActions({api, onRun, disabled, reportError}) {
             <label>При нажатии<select value={editing.action.mode} onChange={event => change('mode', event.target.value)}>
               <option value="prompt">Отправить запрос</option><option value="draft">Подготовить запрос в поле ввода</option>
               <option value="inbox">Разобрать почту IMAP</option></select></label>
+            {editing.action.mode === 'draft' && <label>Агент<select value={editing.action.agent || ''} onChange={event => change('agent', event.target.value || null)}>
+              <option value="">Текущий агент или обычный чат</option>
+              {editing.action.agent && !agents.some(agent => agent.name === editing.action.agent) &&
+                <option value={editing.action.agent}>{editing.action.agent} · недоступен</option>}
+              {agents.map(agent => <option key={agent.name} value={agent.name}>{agent.display_name}</option>)}
+            </select></label>}
           </details>
           <div className="button-row quick-action-editor-footer"><button type="submit" className="button primary">{saving ? 'Сохраняем…' : 'Сохранить'}</button>
             <button type="button" className="button secondary" onClick={returnToList}>К списку</button>

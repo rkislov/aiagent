@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Bot, History, Menu, MessageSquare, Plug, Plus, SlidersHorizontal, Unplug} from 'lucide-react';
+import {Bookmark, Bot, History, Menu, MessageSquare, Plug, Plus, SlidersHorizontal, Unplug} from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
 
 export function NavigationToggle({open, onToggle}) {
@@ -12,7 +12,8 @@ export function NavigationToggle({open, onToggle}) {
 
 export default function ChatToolbar({
   models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
-  onSources, onSettings, knowledgePicker, menuOpen, onToggleMenu, onNewChat, onOpenSession,
+  onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
+  menuOpen, onToggleMenu, onNewChat, onOpenSession,
   sessions, session, title, accountMenu,
 }) {
   const [panel, setPanel] = useState(null);
@@ -102,6 +103,14 @@ export default function ChatToolbar({
             </div>
           </details>}
         {knowledgePicker}
+        <details className="chat-sources">
+          <summary><Bookmark size={15}/>{memoryEnabled ? 'Память включена' : 'Память отключена'}</summary>
+          <div className="chat-sources-menu">
+            <label className="checkbox-label"><input type="checkbox" checked={memoryEnabled} disabled={busy || memoryBusy}
+              onChange={event => onMemoryChange(event.target.checked)}/>Использовать правила в этом диалоге</label>
+            <button type="button" className="button secondary" onClick={() => {setPanel(null); onManageMemory();}}>Мои правила</button>
+          </div>
+        </details>
       </div>
       {connected && <p className="chat-context-hint">Агент использует свою модель и навыки. При его отключении история диалога сохраняется.</p>}
       <div className="chat-settings-footer flex flex-wrap items-center justify-between gap-2"><ThemeToggle/>{accountMenu}</div>

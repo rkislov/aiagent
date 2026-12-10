@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
-import {Copy, FileDown, ThumbsDown, ThumbsUp} from 'lucide-react';
+import {BookmarkPlus, Copy, FileDown, ListPlus, ThumbsDown, ThumbsUp} from 'lucide-react';
 
-export default function AnswerActions({text, rating, onRate, notify, reportError, wordUrl, wordReport}) {
+export default function AnswerActions({text, rating, onRate, onReuse, notify, reportError, wordUrl, wordReport}) {
   const [saving, setSaving] = useState(false);
   async function rate(next) {
     setSaving(true);
@@ -30,6 +30,9 @@ export default function AnswerActions({text, rating, onRate, notify, reportError
     <button type="button" aria-label="Плохо" title="Плохо" aria-pressed={rating === 'bad'} disabled={saving} onClick={() => rate('bad')}><ThumbsDown size={16}/></button>
     <button type="button" aria-label="Копировать ответ" title="Копировать ответ" onClick={copy}><Copy size={16}/></button>
     {!wordReport && <a className="answer-download" href={wordUrl} download aria-label="Скачать ответ в Word" title="Скачать ответ в Word"><FileDown size={16}/></a>}
+    <button type="button" aria-label="Запомнить" title="Запомнить" onClick={() => onReuse('rule')}><BookmarkPlus size={16}/></button>
+    <button type="button" aria-label="Сохранить как быстрое действие" title="Сохранить как быстрое действие"
+      onClick={() => onReuse('action')}><ListPlus size={16}/></button>
     </div>
   </>;
 }

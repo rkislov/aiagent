@@ -3,9 +3,9 @@ from typing import Annotated, Literal
 from unicodedata import normalize
 
 from fastapi import HTTPException
-from pydantic import BeforeValidator, Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator, model_validator
 
-from superagent.gateway.models import StrictModel
+from superagent.gateway.models import NAME, StrictModel
 from superagent.gateway.registry import atomic_write
 
 
@@ -28,6 +28,13 @@ class QuickAction(StrictModel):
     prompt: str = Field(max_length=4000)
     pinned: bool = False
     category: CategoryName = ''
+    agent: str | None = Field(default=None, pattern=NAME)
+
+    @model_validator(mode='after')
+    def agent_requires_draft(self):
+        if self.agent and self.mode != 'draft':
+            raise ValueError('Действие с агентом должно готовить запрос в поле ввода')
+        return self
 
     @field_validator('title', 'prompt')
     @classmethod
@@ -120,6 +127,19 @@ def register_quick_actions(app, service, lock):
     @app.get('/api/quick-actions')
     def get_actions():
         return _snapshot(_read_actions(service.root / 'data/quick_actions.json'))
+
+    @app.post('/api/quick-actions', status_code=201)
+    def add_action(draft: QuickAction):
+        path = service.root / 'data/quick_actions.json'
+        with lock:
+            current = _read_actions(path)
+            if len(current.actions) >= MAX_ACTIONS:
+                raise HTTPException(409, f'В каталоге уже {MAX_ACTIONS} действий')
+            if draft.pinned and sum(action.pinned for action in current.actions) >= MAX_PINNED:
+                raise HTTPException(409, f'На стартовом экране уже закреплено {MAX_PINNED} действий')
+            if draft.agent:
+                service.registry.build(draft.agent)
+            return _write_actions(path, [*current.actions, draft])
 
     @app.put('/api/quick-actions')
     def save_actions(draft: QuickActionsUpdate):

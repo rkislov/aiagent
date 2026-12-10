@@ -69,6 +69,46 @@ class Memory:
                 return content
         return None
 
+    def reuse_source(self, session_id: str, agent: str, message_id: int):
+        answer = self.answer(session_id, agent, message_id)
+        if not answer:
+            return None
+        with self.connect() as db:
+            requests = db.execute("""
+                SELECT id,payload FROM messages WHERE session_id=? AND id<?
+                  AND json_extract(payload,'$.role')='user'
+                ORDER BY id DESC LIMIT 3
+            """, (session_id, message_id)).fetchall()
+            if not requests:
+                return None
+            skills = db.execute("""
+                SELECT json_extract(payload,'$.name') FROM messages
+                WHERE session_id=? AND id>? AND id<? AND json_extract(payload,'$.role')='tool'
+                  AND CASE WHEN json_valid(json_extract(payload,'$.content'))
+                           THEN json_type(json_extract(payload,'$.content'),'$.error') IS NULL END
+                ORDER BY id LIMIT 40
+            """, (session_id, requests[0][0], message_id)).fetchall()
+        texts = []
+        for _, payload in requests:
+            text = json.loads(payload).get('content')
+            if isinstance(text, list):
+                text = '\n'.join(part.get('text', '') for part in text if part.get('type') == 'text')
+            texts.append((text or '').split('\n\nПрикреплённые файлы (для чтения используй office_read):', 1)[0])
+        source = {'request': texts[0][:5000], 'answer': answer[:7500],
+                  'skills': list(dict.fromkeys(name for (name,) in skills if name))}
+        if len(texts) > 1:
+            source['prior_requests'] = [text[:1500] for text in reversed(texts[1:])]
+        return source
+
+    def memory_enabled(self, session_id, enabled=None):
+        with self.connect() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS dialog_memory(id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)')
+            if enabled is not None:
+                db.execute('INSERT INTO dialog_memory VALUES(?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled',
+                           (session_id, int(enabled)))
+            row = db.execute('SELECT enabled FROM dialog_memory WHERE id=?', (session_id,)).fetchone()
+        return bool(row[0]) if row else True
+
     def knowledge(self,session_id,collections=None):
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS dialog_knowledge(id TEXT PRIMARY KEY,collections TEXT NOT NULL)')

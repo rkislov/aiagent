@@ -72,7 +72,7 @@ def test_document_action_added_to_existing_quick_actions_without_resetting_them(
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         path = '/api/quick-actions'
         saved, document = client.get(path).json()['actions']
-        assert saved == {**original, 'pinned': True, 'category': ''}
+        assert saved == {**original, 'pinned': True, 'category': '', 'agent': None}
         assert document['title'] == 'Проанализировать документ' and document['mode'] == 'draft'
         assert client.put(path, json={'actions': [saved]}).is_success
         assert client.get(path).json()['actions'] == [saved]

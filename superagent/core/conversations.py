@@ -19,4 +19,5 @@ def import_agent_history(service, name, session_id):
     memory.web(new_id, old.web(session_id))
     memory.knowledge(new_id, old.knowledge(session_id))
     memory.folders(new_id, old.folders(session_id))
+    memory.memory_enabled(new_id, old.memory_enabled(session_id))
     return new_id
