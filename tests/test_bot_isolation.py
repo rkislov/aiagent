@@ -87,7 +87,7 @@ def test_web_settings_survive_history_reload_and_cannot_create_foreign_dialog(pl
     with TestClient(create_app(platform,authentication=False),base_url='http://localhost') as client:
         client.post('/api/chat',json={'conversation':True,'model':'demo:office','message':'test'})
         session=client.get('/api/conversations').json()[0]['id']
-        expected = {'web_enabled': True, 'knowledge_collections': [], 'smart_folders': []}
+        expected = {'web_enabled': True, 'knowledge_collections': [], 'smart_folders': [], 'memory_enabled': True}
         assert client.put('/api/conversations/'+session+'/settings',json={'web_enabled':True}).json()==expected
         assert client.get('/api/conversations/'+session+'/settings').json()==expected
         assert client.put('/api/conversations/foreign/settings',json={'web_enabled':True}).status_code==404

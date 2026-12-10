@@ -9,6 +9,7 @@ import {readEvents, readPollingEvents} from './stream';
 import Composer from './Composer';
 import ArtifactLinks from './ArtifactLinks';
 import AnswerActions from './AnswerActions';
+import ReuseDialog from './ReuseDialog';
 import ThemeToggle from './ThemeToggle';
 import SharedAgents from './SharedAgents';
 import UserManagement from './Users';
@@ -38,6 +39,7 @@ const pretty = value => JSON.stringify(value, null, 2);
 function metadataObject(text) {const match = text.match(/^---\s*\n([\s\S]*?)\n---/); return parseYaml(match ? match[1] : text) || {};}
 async function api(path, options = {}) {
   const r = await fetch('/api' + path, {...options, headers: {'Content-Type': 'application/json', ...options.headers}});
+  if (r.status === 204) return null;
   const data = await r.json();
   if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : pretty(data.detail || data));
   return data;
@@ -73,6 +75,8 @@ function App({accountMenu}) {
   const [page, setPage] = useState('chat'), [agentName, setAgentName] = useState('office_assistant');
   const [chatMode,setChatMode]=useState(true),[connected,setConnected]=useState(''),[chatModel,setChatModel]=useState(''),[chatConnections,setChatConnections]=useState(null);
   const [webEnabled,setWebEnabled]=useState(false),[webBusy,setWebBusy]=useState(false);
+  const [memoryEnabled, setMemoryEnabled] = useState(true), [memoryBusy, setMemoryBusy] = useState(false);
+  const [reuseDraft, setReuseDraft] = useState(null);
   const [knowledgeCollections,setKnowledgeCollections]=useState([]),[selectedKnowledge,setSelectedKnowledge]=useState([]),[knowledgeBusy,setKnowledgeBusy]=useState(false);
   const [folders, setFolders] = useState([]), [folderIds, setFolderIds] = useState([]), [foldersBusy, setFoldersBusy] = useState(false);
   const loadKnowledge=()=>api('/knowledge/collections').then(rows=>{setKnowledgeCollections(rows);setSelectedKnowledge(current=>current.filter(id=>rows.some(row=>row.id===id)));return rows});
@@ -154,6 +158,7 @@ function App({accountMenu}) {
     setConnected('');
     setChatConnections(null);
     setWebEnabled(false);
+    setMemoryEnabled(true);
     setSelectedKnowledge([]);
     setFolderIds([]);
     setSteps([]);
@@ -163,25 +168,27 @@ function App({accountMenu}) {
     navigate('chat');
   }
   async function chooseAgent(name) {
-    if (busy) return;
+    if (busy) return false;
     const revision = ++dialogLoad.current;
     try {
       if (!chatMode && session) {
         const result = await api('/conversations/import', post({agent: agentName, session_id: session}));
-        if (revision !== dialogLoad.current) return;
+        if (revision !== dialogLoad.current) return false;
         setSession(result.session_id);
       }
       setChatMode(true);
       setConnected(name);
       navigate('chat');
+      return true;
     } catch (error) {
       if (revision === dialogLoad.current) reportError(error);
+      return false;
     }
   }
   async function openSession(item) {
     if (busy) return;
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=shared?await api(`/conversations/${item.id}/settings`):null;const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : []}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : []}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -190,6 +197,17 @@ function App({accountMenu}) {
     setWebBusy(true);
     try {await api(`/conversations/${session}/settings`,put({web_enabled:enabled}));}
     catch(e){if(revision===dialogLoad.current){setWebEnabled(!enabled);reportError(e)}}finally{setWebBusy(false)}
+  }
+  async function changeMemory(enabled) {
+    setMemoryEnabled(enabled);
+    if (!session) return;
+    const revision = dialogLoad.current;
+    setMemoryBusy(true);
+    const path = chatMode ? `/conversations/${session}/settings` :
+      `/sessions/${encodeURIComponent(agentName)}/${encodeURIComponent(session)}/memory`;
+    try {await api(path, put({memory_enabled: enabled}));}
+    catch (error) {if (revision === dialogLoad.current) {setMemoryEnabled(!enabled); reportError(error);}}
+    finally {setMemoryBusy(false);}
   }
   async function changeKnowledge(ids){
     const previous=selectedKnowledge,revision=dialogLoad.current;
@@ -264,8 +282,15 @@ function App({accountMenu}) {
     setMessages(current => current.map(m => m.id === id ? {...m, decision: expired ? 'expired' : approved ? 'approved' : repair ? 'repair' : 'denied'} : m));
     setApprovalRevision(value => value + 1);
   }
-  function runQuickAction(action) {
+  async function runQuickAction(action) {
     if (action.mode === 'draft') {
+      if (action.agent) {
+        if (!workspace.agents.some(item => item.name === action.agent)) {
+          reportError(new Error('Агент для этого действия недоступен. Выберите другого в настройках действия.'));
+          return;
+        }
+        if (!await chooseAgent(action.agent)) return;
+      }
       setInput(current => {
         if (current === action.prompt || current.startsWith(action.prompt + '\n\n')) return current;
         return current.trim() ? action.prompt + '\n\n' + current : action.prompt;
@@ -287,8 +312,15 @@ function App({accountMenu}) {
     setChatMode(true);
     return send(action.prompt, [], webEnabled, [], false, 'inbox');
   }
+  function reuseAnswer(message, kind) {
+    const speaker = workspace.agents.find(item => item.name === message.speaker)?.name;
+    const model = speaker && !speaker.startsWith('shared_') ? workspace.agents.find(item => item.name === speaker).model : plainModel;
+    setReuseDraft({kind, speaker, source: {
+      model, session_id: session, message_id: message.messageId, agent: chatMode ? null : agentName,
+    }});
+  }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null) {
-    if (!text.trim() || busy || !agent) return;
+    if (!text.trim() || busy || memoryBusy || !agent) return;
     setInput(''); setBusy(true); setRunStarted(Date.now()); setSteps(['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const speaker = quickAction ? 'plain_chat' : agent.name;
@@ -310,7 +342,7 @@ function App({accountMenu}) {
       }
       if(event.type==='skill_start')stage(event.skill);
       if (event.type === 'session') {setSession(event.session_id);if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') setMessages(current => [...current.filter(m => m.id !== currentReply || m.text), {role: event.type === 'confirmation' ? 'confirmation' : 'tool', ...event, status: 'running'}]);
       if (event.type === 'skill_result') {
@@ -325,7 +357,7 @@ function App({accountMenu}) {
       if (event.type === 'error') throw new Error(event.error);
     };
     try {
-      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, images, files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, quick_action:quickAction, transport:'poll'}), signal: abort.current.signal});
+      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, images, files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, quick_action:quickAction, transport:'poll'}), signal: abort.current.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       if(response.headers.get('content-type')?.includes('application/json')){
         const {run_id}=await response.json();
@@ -381,24 +413,28 @@ function App({accountMenu}) {
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
           agents={chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
+          memoryEnabled={memoryEnabled} memoryBusy={memoryBusy} onMemoryChange={changeMemory} onManageMemory={() => setReuseDraft({kind: 'manage'})}
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
             onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector folders={folders} selected={folderIds}
             disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate('folders')}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}/>
         <div className="chat-scroll">
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><QuickActions api={api} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text}/>}
-{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
+          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text}/>}
+{m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
+{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome}/>
-        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
+        <Composer key={composerRevision} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}
 
       {page === 'agents' && <div className="workspace-page"><div className="page-heading"><div><div className="eyebrow">ВАША КОМАНДА</div><h1>{agentDraft ? 'Конструктор агента' : 'Агенты'}</h1><p>Инструкции, модель и навыки — соберите своего помощника.</p></div>{agentDraft?<button className="button secondary" onClick={()=>{setAgentDraft(null);setError('')}}>К списку агентов</button>:<AgentCreator api={api} model={plainModel} onCreate={editAgent} reportError={reportError}/>}</div>{agentDraft ? <form onSubmit={saveAgent} className="builder-grid"><section className="panel"><div className="panel-heading"><Bot size={18}/><h2>Основное</h2></div><label>Имя агента<input required pattern="[a-z][a-z0-9_]{0,63}" value={agentDraft.name} placeholder="my_assistant" onChange={e => changeAgent('name', e.target.value)}/><small>Латинские буквы, цифры и подчёркивания</small></label><label>Модель<input list="models" required value={agentDraft.model} onChange={e => changeAgent('model', e.target.value)}/><datalist id="models">{workspace.models.map(m => <option key={m} value={m}/>)}</datalist><small>Провайдер:model. Дополнительные провайдеры — в config.yaml</small></label><label>Инструкции<textarea rows={9} required value={agentDraft.instructions} onChange={e => changeAgent('instructions', e.target.value)}/></label><label>Лимит шагов<input type="number" min="1" max="100" value={agentDraft.max_steps} onChange={e => changeAgent('max_steps', Number(e.target.value))}/></label></section><section className="panel"><div className="panel-heading"><Workflow size={18}/><h2>Навыки и подтверждения</h2></div><p className="muted">Новые офисные файлы сохраняются сразу. Для правок документов и защищённых действий запрашивается подтверждение.</p>{workspace.skills.map(s => <div className="skill-option" key={s.name}><label className="checkbox-label"><input type="checkbox" checked={agentDraft.skills.includes(s.name)} onChange={e => {if(!e.target.checked){const m={...agentDraft.skill_models}; delete m[s.name]; changeAgent('skill_models',m);} changeAgent('skills', e.target.checked ? [...agentDraft.skills, s.name] : agentDraft.skills.filter(n => n !== s.name)); if (!e.target.checked) changeAgent('confirmation_required', agentDraft.confirmation_required.filter(n => n !== s.name));}}/><div><strong>{s.name}</strong><small>{s.description}</small></div></label>{s.name !== 'office_create' && agentDraft.skills.includes(s.name) && <label className="confirm-check"><input type="checkbox" checked={agentDraft.confirmation_required.includes(s.name)} onChange={e => changeAgent('confirmation_required', e.target.checked ? [...agentDraft.confirmation_required, s.name] : agentDraft.confirmation_required.filter(n => n !== s.name))}/>Всегда запрашивать подтверждение</label>}</div>)}{agentDraft.skills.map(name => <label key={name}>Модель обработки результата · {name}<input list="models" placeholder="Без отдельной модели" value={agentDraft.skill_models?.[name] || ''} onChange={e => {const mapping={...agentDraft.skill_models}; if(e.target.value) mapping[name]=e.target.value; else delete mapping[name]; changeAgent('skill_models',mapping);}}/></label>)}<div className="info-box"><ShieldCheck size={18}/><span>Пользовательский Python-код выполняется с ограничениями ОС. Доступ к данным из подключений и изменения существующих документов требуют подтверждения.</span></div><button className="button primary full" disabled={saving} type="submit">{saving ? <Loader2 className="spin" size={16}/> : <Check size={16}/>}Проверить и сохранить</button></section></form> : <><h2>Личные агенты</h2><div className="entity-grid">{workspace.agents.filter(a=>!a.name.startsWith('shared_')).map(a => <button className="entity-card" key={a.name} onClick={() => editAgent(a)}><span className="agent-avatar"><Bot size={22}/></span><h2>{display(a.name)}</h2><p>{a.instructions}</p><div className="card-meta"><code>{a.model}</code><span>{a.skills.length} навыка</span></div><div className="card-footer">Настроить агента<ArrowRight size={15}/></div></button>)}</div><SharedAgents api={api} refresh={refresh} notify={notify} reportError={reportError} agents={workspace.agents.filter(a=>!a.name.startsWith('shared_'))} onUse={chooseAgent}/></>}</div>}
       {page === 'skills' && <div className="workspace-page"><div className="page-heading"><div><div className="eyebrow">СТРОИТЕЛЬНЫЕ БЛОКИ</div><h1>{skillDraft ? 'Редактор навыка' : 'Навыки'}</h1><p>Независимые Python-модули с явными правами доступа.</p></div><button className="button primary" onClick={() => editSkill()}><Plus size={16}/>Новый навык</button></div>{skillDraft ? <><div className="editor-topline"><label>Имя навыка<input value={skillDraft.name} placeholder="new_skill" onChange={e => setSkillDraft({...skillDraft, name: e.target.value})}/></label><button className="button primary" disabled={saving || !skillDraft.name} onClick={saveSkill}><Check size={15}/>Сохранить навык</button></div><div className="editor-grid"><section className="editor-panel"><div className="editor-tabs"><button className={skillTab === 'python' ? 'active' : ''} onClick={() => setSkillTab('python')}><Code2 size={14}/>skill.py</button><button className={skillTab === 'metadata' ? 'active' : ''} onClick={() => setSkillTab('metadata')}><FileText size={14}/>SKILL.md</button><span>Python 3.11+</span></div>{skillTab === 'metadata' && <div className="metadata-form"><div className="metadata-form-row"><label>Имя в SKILL.md<input value={metadata.name || ''} onChange={e => changeMetadata({name: e.target.value})}/></label><label>Версия<input value={metadata.version || ''} onChange={e => changeMetadata({version: e.target.value})}/></label></div><label>Описание<textarea rows={2} value={metadata.description || ''} onChange={e => changeMetadata({description: e.target.value})}/></label><label>Разрешённые пути · через запятую<input value={(Array.isArray(metadata.permissions?.filesystem) ? metadata.permissions.filesystem : []).join(', ')} onChange={e => changeMetadata({permissions: {...metadata.permissions, filesystem: e.target.value.split(',').map(v => v.trim()).filter(Boolean)}})}/></label><label>Сетевые адреса · host:port<input value={(Array.isArray(metadata.permissions?.network) ? metadata.permissions.network : []).join(', ')} onChange={e => changeMetadata({permissions: {...metadata.permissions, network: e.target.value.split(',').map(v => v.trim()).filter(Boolean)}})}/></label><div className="metadata-form-row"><label className="checkbox-label"><input type="checkbox" checked={!!metadata.irreversible} onChange={e => changeMetadata({irreversible: e.target.checked})}/>Необратимое действие</label><label className="checkbox-label"><input type="checkbox" checked={!!metadata.permissions?.subprocess} onChange={e => changeMetadata({permissions: {...metadata.permissions, subprocess: e.target.checked}})}/>Подпроцессы</label></div></div>}<CodeEditor key={skillTab} value={skillTab === 'python' ? skillDraft.code : skillDraft.metadata} language={skillTab} onChange={v => setSkillDraft(d => ({...d, [skillTab === 'python' ? 'code' : 'metadata']: v}))}/></section><section className="panel test-panel"><div className="panel-heading"><Terminal size={17}/><h2>Проверка в песочнице</h2></div><label>Входные данные · JSON<textarea rows={8} className="mono" value={testInput} onChange={e => setTestInput(e.target.value)}/></label><button className="button secondary full" disabled={saving} onClick={testSkill}>{saving ? <Loader2 size={16} className="spin"/> : <ArrowRight size={16}/>}Запустить проверку</button><h3>Результат</h3><pre className="test-output">{testOutput ? pretty(testOutput) : 'Запустите навык с тестовыми данными.\nЗдесь появится результат выполнения.'}</pre></section></div></> : <div className="entity-grid">{workspace.skills.map(s => <button key={s.name} className="entity-card" onClick={() => editSkill(s.name)}><span className="skill-card-icon"><Code2 size={22}/></span><h2>{s.name}</h2><p>{s.description}</p><div className="card-meta"><code>v{s.version}</code><span><ShieldCheck size={13}/>{s.irreversible ? 'Подтверждение' : 'Изолирован'}</span></div><div className="card-footer">Открыть редактор<ArrowRight size={15}/></div></button>)}</div>}</div>}
       {page === 'audit' && <Audit api={api} isAdmin={!!workspace.current_user?.admin} workspace={workspace} reportError={reportError}/>}
-    </main>{toast && <div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
+    </main>{reuseDraft && <ReuseDialog api={api} request={reuseDraft} agents={chatAgents} folders={folders}
+      onClose={() => setReuseDraft(null)} notify={notify}/>}
+    {toast && <div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
   </div>;
 }
 

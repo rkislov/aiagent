@@ -53,6 +53,7 @@ class WebSetting(StrictModel):
     web_enabled: bool | None = None
     knowledge_collections: list[str] | None = Field(default=None,max_length=20)
     smart_folders: list[str] | None = Field(default=None, max_length=10)
+    memory_enabled: bool | None = None
 
 
 class ChatRequest(StrictModel):
@@ -68,6 +69,7 @@ class ChatRequest(StrictModel):
     files: list[str] = Field(default_factory=list,max_length=4)
     word_report: bool = False
     smart_folders: list[str] | None = Field(default=None, max_length=10)
+    memory_enabled: bool | None = None
     quick_action: Literal['inbox'] | None = None
 
     @field_validator("images")
@@ -357,6 +359,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_smart_folders(app, service)
     from superagent.web.quick_actions import register_quick_actions
     register_quick_actions(app, service, registry_lock)
+    from superagent.web.reuse import register_reuse
+    register_reuse(app, service, registry_lock)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:
@@ -954,7 +958,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         memory=service.runner.conversation_memory()
         available={c['id'] for c in Knowledge(service.root).collections()}
         folders = memory.folders(session_id)
-        return {'web_enabled': memory.web(session_id),'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
+        return {'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
+                'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
                 'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else []}
 
     @app.put('/api/conversations/{session_id}/settings')
@@ -969,7 +974,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.smart_folders is not None:
             from superagent.integrations.smart_folders import SmartFolders
             memory.folders(session_id, [row['id'] for row in SmartFolders(service.root).select(draft.smart_folders)])
-        return {'web_enabled': memory.web(session_id, draft.web_enabled),'knowledge_collections':memory.knowledge(session_id),
+        return {'web_enabled': memory.web(session_id, draft.web_enabled), 'memory_enabled': memory.memory_enabled(session_id, draft.memory_enabled),
+                'knowledge_collections':memory.knowledge(session_id),
                 'smart_folders': memory.folders(session_id)}
 
     @app.get('/api/conversations/{session_id}')
@@ -1010,6 +1016,21 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         memory = service.runner.memory(entity)
         memory.ensure(session_id, agent, "Диалог")
         return memory.load(session_id, include_message_ids=True)
+
+    def agent_memory_settings(agent, session_id, enabled=None):
+        memory = service.runner.memory(service.registry.build(agent))
+        with memory.connect() as db:
+            if not db.execute('SELECT 1 FROM sessions WHERE id=? AND agent=?', (session_id, agent)).fetchone():
+                raise HTTPException(404, 'Диалог не найден')
+        return {'memory_enabled': memory.memory_enabled(session_id, enabled)}
+
+    @app.get('/api/sessions/{agent}/{session_id}/memory')
+    def get_agent_memory_settings(agent: str, session_id: str):
+        return agent_memory_settings(agent, session_id)
+
+    @app.put('/api/sessions/{agent}/{session_id}/memory')
+    def update_agent_memory_settings(agent: str, session_id: str, draft: WebSetting):
+        return agent_memory_settings(agent, session_id, draft.memory_enabled)
 
     @app.put('/api/sessions/{agent}/{session_id}/messages/{message_id}/feedback')
     def agent_feedback(agent: str, session_id: str, message_id: int, draft: Feedback):
@@ -1184,9 +1205,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():
