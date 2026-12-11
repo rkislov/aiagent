@@ -20,6 +20,16 @@ EXAMPLES = {
 }
 
 CONNECTION_FOR = {"web_search": "search", "imap_read": "imap", "caldav_read": "caldav", "rss_read": "rss"}
+for name, description, inputs in [
+    ('garant_search', 'Поиск актов в основном комплекте ГАРАНТа. Передавай короткую поисковую фразу и limit от 1 до 10. Возвращает заголовки, ссылки и topic. Для проверки статуса акта вызови garant_info.', {'query': 'str', 'limit': 'int'}),
+    ('garant_info', 'Проверяет вид, статус, даты действия и даты изменений акта в ГАРАНТе. topic — номер из garant_search. Технические метки даты и заголовки выдачи сами по себе не подтверждают применимую редакцию.', {'topic': 'int'}),
+    ('garant_excerpt', 'Читает один наиболее релевантный фрагмент акта в ГАРАНТе. topic — номер из garant_search, query — номер статьи или слова из нужного фрагмента. Возвращает текст и прямую ссылку. На экспорт действуют лимиты токена.', {'topic': 'int', 'query': 'str'}),
+]:
+    BUILTINS[name] = Skill(name=name, description=description, inputs=inputs, outputs={},
+                           permissions={'network': ['api.garant.ru:443']})
+    CONNECTION_FOR[name] = 'garant'
+EXAMPLES['garant_search'] = {'query': 'Федеральный закон 127-ФЗ статья 126', 'limit': 5}
+
 for tool, (source, action) in CLOUD_TOOLS.items():
     title, kind, _ = SOURCES[source]
     inputs, key, description = TOOL_FIELDS[kind][action]
@@ -94,6 +104,35 @@ for name,description,inputs,outputs in [
     BUILTINS[name]=Skill(name=name,description=description,inputs=inputs,outputs=outputs)
 
 BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI после подтверждения платного API-запроса. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
+BUILTINS['presentation_create'] = Skill(
+    name='presentation_create',
+    description=(
+        'Создаёт редактируемую презентацию PowerPoint с дизайном и оригинальными иллюстрациями по запросу. '
+        'name — имя .pptx. design — {topic, style, theme, accent, secondary, slides}. '
+        'topic до 160, style до 350 символов; theme: light или dark; accent и secondary — цвета #RRGGBB. '
+        'slides — от 1 до 20 слайдов {layout, title, subtitle?, points?, illustration?, notes?}. '
+        'layout: cover (обложка), split (текст и изображение), columns (2–4 тезиса), statement (ключевая мысль). '
+        'title до 90, subtitle до 155 символов, points до 4 тезисов по 90 символов, notes до 2500. '
+        'Для cover и split задай illustration — бриф генерации до 1400 символов. Лимит 5 иллюстраций на файл. '
+        'Включи иллюстрации для обложки и смысловых слайдов, если пользователь не просит презентацию без картинок. '
+        'Подбирай палитру, композицию и стиль иллюстраций под тему, аудиторию и требования. '
+        'После выполнения верни file.url. Если missing_images не пуст, сообщи, какие слайды остались без картинок.'
+    ),
+    inputs={'name': 'str', 'design': 'dict'},
+    outputs={'file': 'dict', 'slide_count': 'int', 'generated_images': 'int', 'missing_images': 'list[dict]'},
+)
+BUILTINS['folder_search'] = Skill(
+    name='folder_search',
+    description='Семантический поиск по векторному индексу выбранной умной папки. folder_id — её ID, query — полный смысл вопроса, limit от 1 до 6. Возвращает несколько документов с соседними абзацами и их порядком. Для выводов по документу целиком используй folder_analyze.',
+    inputs={'folder_id': 'str', 'query': 'str', 'limit': 'int'},
+    outputs={'matches': 'list[dict]', 'index_status': 'dict'},
+)
+BUILTINS['folder_analyze'] = Skill(
+    name='folder_analyze',
+    description='Прочитывает все извлекаемые части одного документа из подключённой умной папки по порядку, затем возвращает связный отчёт с цитатами и ссылками. folder_id и file_id — из folder_documents или folder_search, task — что проанализировать. Для возражений, разбора договора и междокументной сверки вызывай для каждого относящегося к задаче документа.',
+    inputs={'folder_id': 'str', 'file_id': 'str', 'task': 'str'},
+    outputs={'report': 'str', 'unrecognized': 'int', 'parts_reviewed': 'int'},
+)
 BUILTINS['office_redline'] = Skill(
     name='office_redline',
     description='Создаёт копию DOCX с нативными исправлениями и комментариями Word. edits: непустой список объектов {old,new,path?,comment?}. Указывай минимальную правку: слово, окончание или знак. old — точный фрагмент из office_read. Для повторяющегося слова добавь ровно столько соседнего текста, сколько нужно для однозначного поиска, и сохрани этот контекст в new. Указывай path paragraph/N или table/T/R/C. Полный текст ячейки используй для изменения её структуры. new — замена или пустая строка для удаления. Для вставки включи в new исходный контекст из old и новый текст.',

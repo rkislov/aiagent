@@ -527,7 +527,7 @@ function App({accountMenu}) {
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}
-        onRuns={() => navigate('operations')} notify={notify} display={display}
+        onRuns={() => navigate('operations')} onKnowledge={() => navigate('knowledge')} notify={notify} display={display}
         preset={automationPreset?.kind === 'folder' ? automationPreset : null}/>}
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
       {page === 'releases' && workspace.current_user?.admin && <Releases api={api} onConnections={() => navigate('connections')}/>}

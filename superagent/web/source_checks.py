@@ -6,6 +6,7 @@ from superagent.integrations.cloud_sources import SOURCES
 
 PROBES = {
     'search': ('web_search', {'query': 'Python', 'limit': 1}, 'results'),
+    'garant': ('garant_search', {'query': 'Гражданский кодекс Российской Федерации', 'limit': 1}, 'results'),
     'jira': ('jira_search', {'jql': 'updated >= -30d ORDER BY updated DESC', 'cursor': '', 'limit': 1}, 'issues'),
     'confluence': ('confluence_search', {'cql': 'type = page', 'offset': 0, 'limit': 1}, 'pages'),
     'redmine': ('redmine_issues', {'filters': {}, 'offset': 0, 'limit': 1}, 'issues'),

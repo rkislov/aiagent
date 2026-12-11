@@ -3,7 +3,7 @@
 from contextlib import closing
 from uuid import uuid4
 
-from . import folder_review_queue
+from . import folder_index, folder_review_queue
 from .office_files import OfficeFiles
 
 
@@ -15,6 +15,7 @@ class SmartFolders:
             db.execute('''CREATE TABLE IF NOT EXISTS smart_folder_files (
                 folder TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY (folder, file))''')
             folder_review_queue.initialize(db)
+            folder_index.initialize(db)
 
     def list(self):
         with closing(self.store.connect()) as db:
@@ -55,6 +56,7 @@ class SmartFolders:
             db.execute('BEGIN IMMEDIATE')
             self._require(db, folder)
             folder_review_queue.cancel_pending(db, folder)
+            folder_index.remove(db, folder)
             db.execute('DELETE FROM smart_folder_files WHERE folder=?', (folder,))
             db.execute('DELETE FROM smart_folders WHERE id=?', (folder,))
 
@@ -69,6 +71,7 @@ class SmartFolders:
                 inserted = db.execute('INSERT OR IGNORE INTO smart_folder_files VALUES (?,?)', (folder, file))
                 if inserted.rowcount:
                     folder_review_queue.enqueue(db, folder, document)
+                    folder_index.enqueue(db, folder, file)
 
     def remove(self, folder, file):
         with closing(self.store.connect()) as db, db:
@@ -76,6 +79,32 @@ class SmartFolders:
             self._require(db, folder)
             db.execute('DELETE FROM smart_folder_files WHERE folder=? AND file=?', (folder, file))
             folder_review_queue.cancel_pending(db, folder, file)
+            folder_index.remove(db, folder, file)
+
+    def index_state(self, folder, config):
+        from .knowledge import signature
+        from superagent.core.providers.pool import resolve_provider
+
+        with closing(self.store.connect()) as db, db:
+            db.execute('BEGIN')
+            self._require(db, folder)
+            key = folder_index.grant(db, folder)
+            jobs = folder_index.statuses(db, folder)
+            total = db.execute('SELECT count(*) FROM smart_folder_files WHERE folder=?', (folder,)).fetchone()[0]
+        settings = config.embeddings
+        provider = resolve_provider(config, settings.provider)
+        available = settings.enabled and provider is not None and provider.type == 'openai'
+        scope_id = signature(config) if available else None
+        return {'enabled': bool(key), 'stale': bool(key) and key != scope_id, 'scope_id': scope_id,
+                'available': available, 'provider': settings.provider, 'model': settings.model,
+                'endpoint': provider.base_url if provider else '', 'total': total, 'files': jobs}
+
+    def configure_index(self, folder, config, enabled):
+        from .knowledge import signature
+        with closing(self.store.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            self._require(db, folder)
+            folder_index.configure(db, folder, signature(config) if enabled else None)
 
     def review_rule(self, folder):
         with closing(self.store.connect()) as db:

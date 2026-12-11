@@ -72,6 +72,11 @@ class Hub(WorkTools,Workflows):
         if name == 'web_read':
             from .web_read import read_page
             return read_page(payload['url'])
+        from . import garant
+        if name in garant.GARANT_TOOLS:
+            action = {'garant_search': garant.search, 'garant_info': garant.document_info,
+                      'garant_excerpt': garant.excerpt}[name]
+            return action(self.config.connections.garant, **payload)
         if name in WORKFLOWS:return getattr(self,name)(payload)
         if name in ('commitment_scan','invoice_check','reply_drafts'):
             return getattr(self,name)(payload)

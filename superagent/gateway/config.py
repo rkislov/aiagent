@@ -235,6 +235,14 @@ class ShodanConfig(StrictModel):
         return self.api_key.get_secret_value().strip() if self.api_key else ''
 
 
+class GarantConfig(StrictModel):
+    enabled: bool = False
+    api_key: SecretStr | None = None
+
+    def key(self):
+        return self.api_key.get_secret_value().strip() if self.api_key else ''
+
+
 class Connections(StrictModel):
     jira: AtlassianConfig = Field(default_factory=AtlassianConfig)
     confluence: AtlassianConfig = Field(default_factory=AtlassianConfig)
@@ -244,6 +252,7 @@ class Connections(StrictModel):
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     search: SearchConfig = Field(default_factory=SearchConfig)
     shodan: ShodanConfig = Field(default_factory=ShodanConfig)
+    garant: GarantConfig = Field(default_factory=GarantConfig)
     imap: IMAPConfig = Field(default_factory=IMAPConfig)
     caldav: CalDAVConfig = Field(default_factory=CalDAVConfig)
     rss: RSSConfig = Field(default_factory=RSSConfig)

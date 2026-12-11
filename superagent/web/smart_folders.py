@@ -19,6 +19,11 @@ class ReviewRule(StrictModel):
     model: str | None = Field(default=None, max_length=250, pattern=r'^[a-z][a-z0-9_-]*:.+$')
 
 
+class IndexRule(StrictModel):
+    enabled: bool
+    scope_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
+
+
 def register_smart_folders(app, service):
     @app.get('/api/smart-folders')
     def list_folders():
@@ -50,6 +55,25 @@ def register_smart_folders(app, service):
     def remove_document(folder: str, file: str):
         SmartFolders(service.root).remove(folder, file)
         return {'ok': True}
+
+    @app.get('/api/smart-folders/{folder}/index')
+    def get_index(folder: str):
+        return SmartFolders(service.root).index_state(folder, service.config)
+
+    @app.put('/api/smart-folders/{folder}/index')
+    def set_index(folder: str, draft: IndexRule):
+        folders = SmartFolders(service.root)
+        config = service.config
+        state = folders.index_state(folder, config)
+        if draft.enabled and (not state['available'] or state['scope_id'] != draft.scope_id):
+            raise ValueError('Настройки embedding-модели изменились. Обновите страницу папки и подтвердите индексацию.')
+        folders.configure_index(folder, config, draft.enabled)
+        return folders.index_state(folder, config)
+
+    @app.get('/api/smart-folders/{folder}/graph')
+    def graph(folder: str, offset: int = Query(0, ge=0, le=2**31 - 1)):
+        from superagent.integrations.knowledge_graph import folder_graph
+        return folder_graph(SmartFolders(service.root), folder, offset=offset)
 
     @app.get('/api/smart-folders/{folder}/review')
     def get_rule(folder: str):
