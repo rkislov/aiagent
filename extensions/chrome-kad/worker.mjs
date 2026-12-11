@@ -1,13 +1,12 @@
-import {APP_ORIGIN, documentsInCase, fetchAct, parseCourtUrl} from './court.mjs';
+import {APP_ORIGIN, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct} from './court.mjs';
 
 chrome.runtime.onConnectExternal.addListener(port => {
   if (port.name !== 'aiagent-kad-v1' || port.sender?.origin !== APP_ORIGIN || !port.sender.tab?.id) {
     port.disconnect();
     return;
   }
-  let target, browserTab, reportedUrl, selected, running, closed = false, revision = 0;
+  let target, browserTab, selected, running, closed = false, revision = 0;
   let candidates = [];
-  const lifetime = new AbortController();
   function publish(payload) {
     if (closed) return;
     try {port.postMessage(payload);}
@@ -17,7 +16,6 @@ chrome.runtime.onConnectExternal.addListener(port => {
   function stop() {
     if (closed) return;
     closed = true;
-    lifetime.abort();
     chrome.tabs.onUpdated.removeListener(updated);
     chrome.tabs.onRemoved.removeListener(removed);
   }
@@ -30,25 +28,45 @@ chrome.runtime.onConnectExternal.addListener(port => {
       const tab = await chrome.tabs.get(browserTab);
       if (closed || revisionAtStart !== revision || tab.status !== 'complete') return;
       const visible = parseCourtUrl(tab.url);
-      if (!visible || visible.caseId !== target.caseId ||
-          (target.kind === 'pdf' && visible.url !== target.url) ||
-          (selected && visible.url !== selected.url)) {
+      const cardMatches = target.kind === 'lookup' ? visible?.kind === 'card' || visible?.number === target.number :
+        visible?.caseId === target.caseId;
+      if (!visible || !cardMatches || new URL(visible.url).origin !== new URL(target.url).origin ||
+          (visible.kind === 'pdf' && !sameAct(visible, selected ?? target))) {
         publish({status: 'manual'});
         return;
       }
-      if (visible.kind === 'card') {
+      if (visible.kind !== 'pdf') {
         const [view] = await chrome.scripting.executeScript({
           target: {tabId: browserTab},
-          func: () => Array.from(document.querySelectorAll('a[href]')).slice(0, 5000).map(anchor => ({
-            url: anchor.href, title: (anchor.innerText || anchor.title || '').slice(0, 140),
-          })),
+          func: () => {
+            for (const dialog of document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"]')) {
+              const heading = dialog.querySelector('h1,h2,h3,[role="heading"]')?.textContent || '';
+              if (!/обновлени[ея]/i.test(heading) || !/систем|платформ|картотек|сервис/i.test(heading) ||
+                  /captcha|капч|подтвердите|проверка/i.test(dialog.innerText)) continue;
+              dialog.querySelector('button[aria-label="Закрыть"], button[title="Закрыть"], button[aria-label="Close"]')?.click();
+            }
+            return Array.from(document.querySelectorAll('a[href]')).slice(0, 5000).map(anchor => ({
+              url: anchor.href, title: (anchor.innerText || anchor.title || '').slice(0, 140),
+            }));
+          },
         });
         if (closed || revisionAtStart !== revision) return;
-        candidates = documentsInCase(view?.result ?? [], target.caseId);
-        publish(candidates.length ? {status: 'choose', candidates} : {status: 'manual'});
+        candidates = documentsInCase(view?.result ?? [], target);
+        if (!candidates.length) {
+          publish({status: 'manual'});
+          return;
+        }
+        if (!selected) {
+          publish({status: 'choose', candidates});
+          return;
+        }
+        publish({status: 'reading'});
+        const [download] = await chrome.scripting.executeScript({
+          target: {tabId: browserTab}, func: fetchAct, args: [selected.url, MAX_PDF, true],
+        });
+        if (!closed && revisionAtStart === revision) finishRead(download?.result, selected);
         return;
       }
-      if (visible.url === reportedUrl) return;
       const [preview] = await chrome.scripting.executeScript({
         target: {tabId: browserTab},
         func: () => document.contentType === 'application/pdf' || !!document.querySelector('embed[type="application/pdf"]'),
@@ -58,12 +76,10 @@ chrome.runtime.onConnectExternal.addListener(port => {
         publish({status: 'manual'});
         return;
       }
-      reportedUrl = visible.url;
       publish({status: 'reading'});
-      const result = await fetchAct(visible, AbortSignal.any([lifetime.signal, AbortSignal.timeout(20000)]));
+      const result = await fetchAct(tab.url.split('#', 1)[0], MAX_PDF, false);
       if (closed || revisionAtStart !== revision) return;
-      publish(result);
-      if (result.status === 'ready') stop();
+      finishRead(result, visible);
     } catch (error) {
       if (!closed && revisionAtStart === revision) publish({status: 'error', error: 'Chrome не смог прочитать ответ КАД. Проверьте открытую вкладку.'});
     } finally {
@@ -72,11 +88,21 @@ chrome.runtime.onConnectExternal.addListener(port => {
     }
   }
 
+  function finishRead(result, expected) {
+    if (result?.status === 'ready' && sameAct(parseCourtUrl(result.url), expected)) {
+      publish(result);
+      stop();
+    } else if (result?.status === 'manual' || result?.status === 'error') {
+      publish(result);
+    } else {
+      publish({status: 'error', error: 'КАД не передал выбранный акт.'});
+    }
+  }
+
   function updated(tabId, change) {
     if (tabId !== browserTab) return;
     if (change.status === 'loading') {
       revision++;
-      reportedUrl = null;
     }
     if (change.status === 'complete') void inspect();
   }
@@ -96,19 +122,24 @@ chrome.runtime.onConnectExternal.addListener(port => {
         stop();
         return;
       }
-      const tab = await chrome.tabs.create({url: target.url, active: true, openerTabId: port.sender.tab.id});
+      const origin = new URL(target.url).origin;
+      let url = target.url;
+      if (target.kind === 'pdf') {
+        selected = target;
+        if (origin === 'https://kad.arbitr.ru') url = `${origin}/Card/${target.caseId}`;
+      }
+      const tab = await chrome.tabs.create({url, active: true, openerTabId: port.sender.tab.id});
       if (closed) return;
       browserTab = tab.id;
       publish({status: 'opened'});
       void inspect();
     } else if (message?.type === 'retry' && browserTab && !running) {
-      reportedUrl = null;
       void inspect();
-    } else if (message?.type === 'select' && browserTab && candidates.some(item => item.url === message.url)) {
+    } else if (message?.type === 'select' && browserTab && !selected && !running &&
+        candidates.some(item => item.url === message.url)) {
       selected = parseCourtUrl(message.url);
       candidates = [];
-      publish({status: 'opened'});
-      await chrome.tabs.update(browserTab, {url: selected.url, active: true});
+      void inspect();
     }
   }
 

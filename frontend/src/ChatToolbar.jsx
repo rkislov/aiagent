@@ -55,11 +55,6 @@ export default function ChatToolbar({
       <p title={agent?.display_name || model}>{agent ? 'Агент · ' + agent.display_name : 'Обычный чат'}</p>
     </div>
     <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
-      {onLegalPractice && <button type="button" className="button secondary" disabled={busy}
-        aria-expanded={panel === 'legal'} aria-controls="legal-practice"
-        ref={node => {triggers.current.legal = node;}} onClick={() => toggle('legal')}>
-        <Scale size={17}/>Подобрать судебную практику
-      </button>}
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
         onClick={() => toggle('history')}><History size={17}/><span>История</span></button>
@@ -69,9 +64,6 @@ export default function ChatToolbar({
       <button type="button" className="button primary chat-new-button" title="Начать с чистого контекста. Прежний диалог останется в истории."
         disabled={busy} onClick={() => {setPanel(null); onNewChat();}}><Plus size={17}/>Новый диалог</button>
     </div>
-    {panel === 'legal' && onLegalPractice && <section id="legal-practice" className="chat-popover floating-tile">
-      <LegalPractice key={connected} busy={busy} onLaunch={draft => {setPanel(null); onLegalPractice(draft);}}/>
-    </section>}
     {panel === 'history' && <section id="chat-history" className="chat-popover floating-tile" aria-label="Недавние диалоги">
       <h2>Недавние диалоги</h2>
       <button type="button" className="button secondary" disabled={busy}
@@ -124,6 +116,12 @@ export default function ChatToolbar({
         </details>
       </div>
       {connected && <p className="chat-context-hint">Агент использует свою модель и навыки. При его отключении история диалога сохраняется.</p>}
+      {onLegalPractice && <details className="chat-sources">
+        <summary><Scale size={15}/>Судебная практика</summary>
+        <div className="chat-sources-menu" id="legal-practice">
+          <LegalPractice key={connected} busy={busy} onLaunch={draft => {setPanel(null); onLegalPractice(draft);}}/>
+        </div>
+      </details>}
       <div className="chat-settings-footer flex flex-wrap items-center justify-between gap-2"><ThemeToggle/>{accountMenu}</div>
     </section>}
   </header>;

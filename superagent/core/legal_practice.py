@@ -10,11 +10,10 @@ from superagent.integrations.word_report import report_bytes
 REPORT_SKILL = 'legal_practice_report'
 
 
-def run_practice(runner, agent, session_id, draft, cancelled, progress):
+def run_practice(runner, agent, session_id, question, draft, cancelled, progress):
     if not legal_practice.uses_legal_practice(agent):
         raise ValueError('Подключите агента-юриста')
     memory = runner.conversation_memory()
-    question = 'Подобрать судебную практику\n\n' + draft.query
     if draft.quote:
         question += '\n\nЦитата для сверки\n' + draft.quote
     memory.ensure(session_id, '__conversation__', draft.query)
@@ -28,12 +27,17 @@ def run_practice(runner, agent, session_id, draft, cancelled, progress):
         return {'type': 'phase', 'phase': phase, 'detail': detail}
 
     try:
-        yield stage('legal_search', 'Поиск в Верховном Суде и КАД')
-        candidates = legal_practice.find_candidates(runner.builtins, draft.query)
-        if stop():
-            return
+        if draft.specific_act:
+            candidates = {'kad': ([], 'Источник — акт из открытой вкладки КАД.')}
+            confirmed, unverified = [], {}
+        else:
+            yield stage('legal_search', 'Поиск в Верховном Суде и КАД')
+            candidates = legal_practice.find_candidates(runner.builtins, draft.query)
+            if stop():
+                return
         yield stage('legal_verify', 'Сверка цитат с текстами актов')
-        confirmed, unverified = legal_practice.check_candidates(candidates, draft, stop)
+        if not draft.specific_act:
+            confirmed, unverified = legal_practice.check_candidates(candidates, draft, stop)
         if stop():
             return
         store = OfficeFiles(runner.registry.root)
@@ -50,7 +54,8 @@ def run_practice(runner, agent, session_id, draft, cancelled, progress):
         data = report_bytes(markdown)
         if stop():
             return
-        file = store.save('Подборка судебной практики.docx', data, REPORT_SKILL)
+        name = 'Судебный акт КАД.docx' if draft.specific_act else 'Подборка судебной практики.docx'
+        file = store.save(name, data, REPORT_SKILL)
     except ValueError as exc:
         error = runner.audit.redact(str(exc))
         runner.audit.record(agent=agent.name, kind='skill', skill=REPORT_SKILL, status='error',

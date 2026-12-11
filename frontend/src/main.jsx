@@ -9,6 +9,9 @@ import Schedules from './Schedules';
 import Releases from './Releases';
 import {readEvents, readPollingEvents} from './stream';
 import Composer from './Composer';
+import KadChrome from './KadChrome';
+import {legalChatRequest} from './kad-request.js';
+import {uploadOfficeFile} from './officeUpload';
 import MCPAgentTools from './MCPAgentTools';
 import ContractTeam, {stopTeamSteps} from './ContractTeam';
 import ArtifactLinks from './ArtifactLinks';
@@ -103,6 +106,9 @@ function App({accountMenu}) {
   const filesByAnswer = useMemo(() => answerArtifacts(messages), [messages]);
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [courtRequest, setCourtRequest] = useState(null);
+  const courtUpload = useRef(null);
+  const legalAgent = chatMode && workspace.legal_agents?.includes(connected);
   const messageField = useRef(null);
   const [toast, setToast] = useState(''), [agentDraft, setAgentDraft] = useState(null), [skillDraft, setSkillDraft] = useState(null);
   const [skillTab, setSkillTab] = useState('python'), [testInput, setTestInput] = useState('{"messages": [{"subject": "Счёт на оплату", "body": "Оплатить до пятницы"}]}'), [testOutput, setTestOutput] = useState(null), [saving, setSaving] = useState(false);
@@ -168,11 +174,13 @@ function App({accountMenu}) {
     if (busy && value !== 'operations' && value !== 'chat') return;
     setAutomationPreset(preset);
     setPage(value);
+    if (value !== 'chat') finishCourtRequest();
     setMobileMenu('closed');
     if (!busy) setError('');
   }
   function newChat() {
     if (busy) return;
+    finishCourtRequest();
     setTrialFiles([]);
     dialogLoad.current++;
     setComposerRevision(current => current + 1);
@@ -192,6 +200,7 @@ function App({accountMenu}) {
   }
   async function chooseAgent(name) {
     if (busy) return false;
+    finishCourtRequest();
     const revision = ++dialogLoad.current;
     try {
       if (!chatMode && session) {
@@ -211,6 +220,7 @@ function App({accountMenu}) {
   }
   async function openSession(item) {
     if (busy) return;
+    finishCourtRequest();
     setTrialFiles([]);
     const revision=++dialogLoad.current;
     try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
@@ -386,8 +396,41 @@ function App({accountMenu}) {
       model, session_id: session, message_id: message.messageId, agent: chatMode ? null : agentName,
     }});
   }
+  function finishCourtRequest(restoreInput = false) {
+    courtUpload.current?.abort();
+    courtUpload.current = null;
+    if (restoreInput && courtRequest) setInput(courtRequest.text);
+    setCourtRequest(null);
+  }
+  async function readCourtAct({file, url}) {
+    const request = new AbortController();
+    courtUpload.current = request;
+    try {
+      const saved = await uploadOfficeFile(file, request.signal);
+      if (request.signal.aborted) return;
+      finishCourtRequest();
+      await send(courtRequest.text, [], webEnabled, [], false, null, null, {
+        query: courtRequest.query, quote: courtRequest.quote, uploaded_copy: {file_id: saved.id, url}, specific_act: true,
+      });
+    } catch (error) {
+      if (!request.signal.aborted) {finishCourtRequest(true); reportError(error);}
+    }
+  }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null) {
     if (!text.trim() || busy || memoryBusy || contextBusy || !agent) return;
+    if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
+      const request = legalChatRequest(text);
+      if (request?.url) {
+        setInput('');
+        setError('');
+        setCourtRequest(request);
+        return;
+      }
+      if (request) {
+        setInput('');
+        legalPractice = request;
+      }
+    }
     if (!legalPractice) {setInput(''); setTrialFiles([]);}
     setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
@@ -500,9 +543,10 @@ function App({accountMenu}) {
             disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate('folders')}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
-          onLegalPractice={chatMode && workspace.legal_agents?.includes(connected) ? draft =>
+          onLegalPractice={legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
         <div className="chat-scroll">
+          {courtRequest && <KadChrome request={courtRequest} busy={busy} onFile={readCourtAct} onCancel={() => finishCourtRequest(true)}/>}
           {attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
             <summary>Подключённый контекст · {attachedContext.source.title}</summary>
             <div className="mt-2"><Markdown text={attachedContext.summary}/></div>
@@ -518,7 +562,7 @@ function App({accountMenu}) {
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome}/>
-        <Composer key={composerRevision} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} busy={busy} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={()=>abort.current?.abort()} reportError={reportError}/>
+        <Composer key={composerRevision} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={()=>courtRequest ? finishCourtRequest(true) : abort.current?.abort()} reportError={reportError}/>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} display={display}
         preset={automationPreset?.kind === 'schedule' ? automationPreset : null} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}

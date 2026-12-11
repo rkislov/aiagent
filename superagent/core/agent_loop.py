@@ -102,7 +102,7 @@ class AgentRunner:
             with self.audit.track(selected.name) as progress:
                 if legal_practice is not None:
                     from .legal_practice import run_practice
-                    run = run_practice(self, selected, session_id, legal_practice, cancelled, progress)
+                    run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
                     run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team)
                 if contract_team is not None:

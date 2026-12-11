@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from typing import Annotated
 
 import httpx
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from superagent.gateway.models import StrictModel
 from .legal_sources import MAX_PDF_PAGES, MAX_RESPONSE, SOURCES, court_url, pdf_pages, read_court_url
@@ -39,11 +39,18 @@ class PracticeRequest(StrictModel):
     quote: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
     links: list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)]] = Field(default_factory=list, max_length=3)
     uploaded_copy: PracticeCopy | None = None
+    specific_act: bool = False
 
     @field_validator('links')
     @classmethod
     def validate_links(cls, links):
         return list(dict.fromkeys(court_url(link)[0] for link in links))
+
+    @model_validator(mode='after')
+    def require_specific_pdf(self):
+        if self.specific_act and (not self.uploaded_copy or court_url(self.uploaded_copy.url)[1:] != ('kad', 'pdf')):
+            raise ValueError('Для чтения выбранного акта нужен его PDF')
+        return self
 
 
 def uses_legal_practice(agent):
@@ -200,7 +207,8 @@ def _escape(value):
 
 def report(draft, candidates, verified, unverified):
     checked_at = datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК')
-    parts = ['# Подборка судебной практики', f'Дата проверки {checked_at}', f'**Запрос.** {_escape(draft.query)}']
+    parts = ['# Судебный акт КАД' if draft.specific_act else '# Подборка судебной практики',
+             f'Дата проверки {checked_at}', f'**Запрос.** {_escape(draft.query)}']
     if draft.quote:
         if any(not entry.copy for entry in verified):
             parts.append('Точное совпадение введённой цитаты найдено в опубликованном акте.')
@@ -211,6 +219,8 @@ def report(draft, candidates, verified, unverified):
         if verified:
             parts.append('Совпадение учитывает переносы строк и пробелы. Смысл и применимость цитаты требуют отдельной оценки.')
     for source, label in SOURCES.items():
+        if draft.specific_act and source != court_url(draft.uploaded_copy.url)[1]:
+            continue
         parts += [f'## {label}', candidates[source][1]]
         found = [entry for entry in verified if court_url(entry.url)[1] == source]
         if not found:
@@ -227,6 +237,6 @@ def report(draft, candidates, verified, unverified):
         parts.append('## Проверено без подтверждения цитаты')
         for index, (url, reason) in enumerate(unverified.items(), 1):
             parts.append(f'- [Источник {index}]({url}) — {_escape(reason)}')
-    parts.append(f'Поиск ограничен доступной выдачей и текстовым слоем первых {MAX_PDF_PAGES} страниц каждого PDF. '
+    parts.append(f'Проверен текстовый слой первых {MAX_PDF_PAGES} страниц PDF. '
                  'Подборка фиксирует найденные фрагменты. Применимость к спору и дальнейшее обжалование проверяются отдельно.')
     return '\n\n'.join(parts)
