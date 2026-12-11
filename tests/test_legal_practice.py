@@ -155,5 +155,9 @@ def test_browser_text_produces_word_in_the_current_dialog_without_upload(platfor
         assert any(p.text == SENTENCE for p in Document(io.BytesIO(word.content)).paragraphs)
         with ZipFile(io.BytesIO(word.content)) as archive:
             assert KAD in archive.read('word/_rels/document.xml.rels').decode()
+        body['legal_practice']['browser_text']['pages'] = 2
+        automatic = client.post('/api/chat', json=body)
+        assert automatic.is_success
+        assert 'Обработано страниц — 2' in automatic.text
         body['legal_practice']['browser_text']['url'] = VS
         assert client.post('/api/chat', json=body).status_code == 422

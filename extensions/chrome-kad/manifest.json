@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "aiagent — чтение актов КАД",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Передаёт выбранный судебный акт из Chrome в открытый диалог aiagent.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlgaBI0m4YJ/n9X6iRs3qGq9JGoCCe4isPw62tnt14CTAsIwHPqL7rk7UIvJmvE2HNpUMrUrco4RBqVSafZRBOFTY3H00+MAPAfPWGDt7sBdATujCeeZPtHXRaRgTCadCaqDkdWoii1+/dUEDIAFqQ+/9zUHB4YsQ7vC5b3GBvd/tbEVUc3NZfSXlURcXN33WFQgmx+zXQPg0HLlLZLgE7ZTBoSuXh3mDlAnTcwT1cCHG2G1LpzuMDZSvy2erc0ojTat4LHwlMhooQPic3/lXbzuzFYJ8JaqQHHiCd1FoIZ1VgzsZEIhJee/pS76rIS2JQnKCeKz6HRYc3xtD5JfDLwIDAQAB",
   "host_permissions": [
@@ -12,6 +12,8 @@
     "scripting",
     "contextMenus"
   ],
+  "optional_permissions": ["nativeMessaging"],
+  "options_ui": {"page": "options.html", "open_in_tab": true},
   "background": {
     "service_worker": "worker.mjs",
     "type": "module"

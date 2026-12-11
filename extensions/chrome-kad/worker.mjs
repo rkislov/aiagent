@@ -1,4 +1,5 @@
 import {APP_ORIGIN, MAX_ACT_TEXT, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct, selectedActText} from './court.mjs';
+import {nativePermission, nativeReader} from './native.mjs';
 
 const selectionCommand = 'aiagent-kad-act-selection';
 chrome.runtime.onInstalled.addListener(() => {
@@ -26,6 +27,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
     closed = true;
     chrome.tabs.onUpdated.removeListener(updated);
     chrome.tabs.onRemoved.removeListener(removed);
+    chrome.tabs.onActivated.removeListener(activated);
     chrome.contextMenus.onClicked.removeListener(copySelection);
   }
 
@@ -36,9 +38,40 @@ chrome.runtime.onConnectExternal.addListener(port => {
       publish({status: 'select_text', url: selected.url, error: 'Выделите текст нужного акта. Лимит передачи — 300 000 знаков.'});
       return;
     }
+    finishText(result);
+  }
+
+  function finishText(result) {
     publish(result);
     stop();
     void chrome.tabs.update(port.sender.tab.id, {active: true}).catch(() => {});
+  }
+
+  async function readMacTab(visible, tab, started) {
+    if ((await chrome.runtime.getPlatformInfo()).os !== 'mac') return {};
+    if (!await chrome.permissions.contains(nativePermission)) return {setup: true};
+    publish({status: 'reading_tab'});
+    const deadline = Date.now() + 18000;
+    do {
+      const current = await chrome.tabs.get(tab.id);
+      if (closed || started !== revision || !current.active || !sameAct(parseCourtUrl(current.url), visible)) return {};
+      const result = await nativeReader('read', current.url);
+      if (closed || started !== revision) return {};
+      if (result?.status === 'ready') {
+        const latest = await chrome.tabs.get(tab.id);
+        if (closed || started !== revision || !latest.active || !sameAct(parseCourtUrl(latest.url), visible)) return {};
+        if (typeof result.text === 'string' && result.text.length >= 30 && result.text.length <= MAX_ACT_TEXT &&
+            Number.isInteger(result.pages) && result.pages > 0 && result.pages <= 2000) {
+          return {text: result.text, pages: result.pages};
+        }
+        return {error: 'Помощник вернул неполный текст акта.'};
+      }
+      if (result?.status === 'missing' || result?.status === 'permission') return {setup: true};
+      if (result?.status === 'limit') return {error: 'Chrome не смог прочитать все страницы в пределах лимита.'};
+      if (!['pending', 'tab_changed'].includes(result?.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 750));
+    } while (Date.now() < deadline);
+    return {error: 'Chrome не предоставил текст всех страниц открытого акта.'};
   }
 
   async function inspect() {
@@ -113,11 +146,26 @@ chrome.runtime.onConnectExternal.addListener(port => {
       if (closed || revisionAtStart !== revision) return;
       if (view?.result?.manual) {
         publish({status: 'manual'});
+        void chrome.scripting.executeScript({
+          target: {tabId: browserTab},
+          func: () => new Promise(resolve => {
+            const check = () => document.querySelector('iframe[src*="captcha"], input[type="password"], [id*="captcha"]');
+            if (!check()) {resolve(true); return;}
+            const observer = new MutationObserver(() => {if (!check()) finish(true);});
+            const timer = setTimeout(() => finish(false), 120000);
+            function finish(result) {clearTimeout(timer); observer.disconnect(); resolve(result);}
+            observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true});
+          }),
+        }).then(([watch]) => {
+          if (!closed && revisionAtStart === revision && watch?.result) void inspect();
+        }).catch(() => {});
       } else if (view?.result?.text) {
-        publish({status: 'text_ready', url: visible.url, text: view.result.text});
-        stop();
+        finishText({status: 'text_ready', url: visible.url, text: view.result.text});
       } else {
-        publish({status: 'select_text', url: visible.url});
+        const result = await readMacTab(visible, tab, revisionAtStart);
+        if (closed || revisionAtStart !== revision) return;
+        if (result.text) finishText({status: 'text_ready', url: visible.url, text: result.text, pages: result.pages});
+        else publish({status: 'select_text', url: visible.url, ...result});
       }
     } catch (error) {
       if (!closed && revisionAtStart === revision) publish({status: 'error', error: 'Chrome не смог прочитать ответ КАД. Проверьте открытую вкладку.'});
@@ -148,6 +196,10 @@ chrome.runtime.onConnectExternal.addListener(port => {
     stop();
   }
 
+  function activated({tabId}) {
+    if (tabId === browserTab && readingTab) void inspect();
+  }
+
   async function handle(message) {
     if (closed) return;
     if (message?.type === 'open' && !target) {
@@ -172,6 +224,9 @@ chrome.runtime.onConnectExternal.addListener(port => {
       void inspect();
     } else if (message?.type === 'focus' && browserTab) {
       await chrome.tabs.update(browserTab, {active: true});
+      void inspect();
+    } else if (message?.type === 'setup' && browserTab) {
+      await chrome.runtime.openOptionsPage();
     } else if (message?.type === 'select' && browserTab && !selected && !running &&
         candidates.some(item => item.url === message.url)) {
       selected = parseCourtUrl(message.url);
@@ -182,6 +237,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
 
   chrome.tabs.onUpdated.addListener(updated);
   chrome.tabs.onRemoved.addListener(removed);
+  chrome.tabs.onActivated.addListener(activated);
   chrome.contextMenus.onClicked.addListener(copySelection);
   port.onDisconnect.addListener(stop);
   port.onMessage.addListener(message => {void handle(message).catch(() => {

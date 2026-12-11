@@ -25,7 +25,7 @@ export default function LegalPractice({busy, onLaunch}) {
     }
     if (browserCopy?.text) {
       onLaunch({query: query.trim(), quote: quote.trim(), specific_act: true,
-        browser_text: {url: browserCopy.url, text: browserCopy.text}});
+        browser_text: {url: browserCopy.url, text: browserCopy.text, pages: browserCopy.pages}});
       return;
     }
     let uploaded_copy;

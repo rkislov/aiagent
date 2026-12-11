@@ -402,12 +402,12 @@ function App({accountMenu}) {
     if (restoreInput && courtRequest) setInput(courtRequest.text);
     setCourtRequest(null);
   }
-  async function readCourtAct({file, url, text}) {
+  async function readCourtAct({file, url, text, pages}) {
     const request = new AbortController();
     courtUpload.current = request;
     try {
       const source = file ? {uploaded_copy: {file_id: (await uploadOfficeFile(file, request.signal)).id, url}} :
-        {browser_text: {text, url}};
+        {browser_text: {text, url, pages}};
       if (request.signal.aborted) return;
       finishCourtRequest();
       await send(courtRequest.text, [], webEnabled, [], false, null, null, {

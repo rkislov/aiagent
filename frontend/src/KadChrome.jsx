@@ -6,8 +6,9 @@ import {MAX_ACT_TEXT, MAX_PDF, parseCourtUrl} from '../../extensions/chrome-kad/
 const messages = {
   connecting: 'Подключаю расширение Chrome…',
   opened: 'Вкладка КАД открыта. Если появилась проверка, пройдите её в Chrome.',
-  manual: 'КАД пока не передал PDF. Если на вкладке КАД есть запрос на действие, выполните его. Затем можно повторить чтение.',
+  manual: 'Если КАД запросил проверку браузера, пройдите её в открытой вкладке. aiagent продолжит после открытия акта.',
   reading: 'Получаю PDF из Chrome…',
+  reading_tab: 'Читаю страницы открытого акта в Chrome…',
   ready: 'PDF получен. Его можно включить в подборку.',
   opening_act: 'Открываю акт во вкладке Chrome…',
   select_text: 'В открытом акте выделите текст и выберите в меню Chrome «Передать текст акта в aiagent».',
@@ -44,13 +45,13 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
     return disconnect;
   }, [request]);
 
-  function acceptText(source, text) {
+  function acceptText(source, text, pages) {
     const act = parseCourtUrl(source);
     if (act?.kind !== 'pdf' || typeof text !== 'string' || text.trim().length < 30 || text.length > MAX_ACT_TEXT) {
       throw new Error('В тексте акта должно быть от 30 до 300 000 знаков.');
     }
     setState({status: 'text_ready'});
-    loaded.current({url: act.url, text});
+    loaded.current({url: act.url, text, pages});
   }
 
   function open(source) {
@@ -89,7 +90,7 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
             setState({status: 'ready'});
             disconnect();
           } else if (result.status === 'text_ready') {
-            acceptText(result.url, result.text);
+            acceptText(result.url, result.text, result.pages);
             done = true;
             disconnect();
           } else if (result.status === 'choose' && request && result.candidates.length === 1) {
@@ -129,12 +130,18 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
         <button type="button" className="button secondary" onClick={() => connection.current?.postMessage({type: 'focus'})}>
           <ExternalLink size={16}/>К открытому акту
         </button>}
+      {connection.current && state.setup &&
+        <button type="button" className="button secondary" onClick={() => connection.current?.postMessage({type: 'setup'})}>
+          Настроить автоматическое чтение на Mac
+        </button>}
       {request && <button type="button" className="button secondary" onClick={onCancel}>Отменить</button>}
     </div>
-    {messages[state.status] && <p role="status">{messages[state.status]}</p>}
+    {state.setup ? <p role="status">Для автоматического чтения нужно один раз подключить помощник macOS.</p> :
+      messages[state.status] && <p role="status">{messages[state.status]}</p>}
     {state.error && <p role="alert" className="quick-action-error">{state.error}</p>}
     {state.status === 'select_text' && <details>
-      <summary>Вставить скопированный текст</summary>
+      <summary>Передать текст вручную</summary>
+      {state.setup && <p>{messages.select_text}</p>}
       <textarea aria-label="Вставить текст открытого акта" placeholder="Скопируйте текст в Chrome и вставьте сюда"
         value="" rows={2} onChange={() => {}} onPaste={pasteText}/>
     </details>}
