@@ -6,7 +6,7 @@ import {MAX_PDF, parseCourtUrl} from '../../extensions/chrome-kad/court.mjs';
 const messages = {
   connecting: 'Подключаю расширение Chrome…',
   opened: 'Вкладка КАД открыта. Если появилась проверка, пройдите её в Chrome.',
-  manual: 'Пока Chrome не получил акт. Проверьте вкладку КАД. После прохождения проверки можно нажать «Проверить вкладку».',
+  manual: 'КАД пока не передал PDF. Если на вкладке КАД есть запрос на действие, выполните его. Затем можно повторить чтение.',
   reading: 'Получаю PDF из Chrome…',
   ready: 'PDF получен. Его можно включить в подборку.',
 };
@@ -21,7 +21,7 @@ function browserFile(result) {
   return {file: new File([bytes], filename, {type: 'application/pdf'}), url: document.url};
 }
 
-export default function KadChrome({busy, onFile}) {
+export default function KadChrome({busy, onFile, request, onCancel}) {
   const [url, setUrl] = useState('');
   const [state, setState] = useState({});
   const connection = useRef(null);
@@ -36,10 +36,13 @@ export default function KadChrome({busy, onFile}) {
     port?.disconnect();
   }
 
-  useEffect(() => disconnect, []);
+  useEffect(() => {
+    if (request) open(request.url);
+    return disconnect;
+  }, [request]);
 
-  function open() {
-    if (!parseCourtUrl(url.trim())) {
+  function open(source) {
+    if (!parseCourtUrl(source)) {
       setState({status: 'error', error: 'Введите HTTPS-ссылку на карточку дела или PDF акта КАД.'});
       return;
     }
@@ -64,7 +67,7 @@ export default function KadChrome({busy, onFile}) {
       port.onMessage.addListener(result => {
         if (connection.current !== port) return;
         if (result.status === 'connected') {
-          port.postMessage({type: 'open', url: url.trim()});
+          port.postMessage({type: 'open', url: source});
           return;
         }
         try {
@@ -73,6 +76,12 @@ export default function KadChrome({busy, onFile}) {
             loaded.current(browserFile(result));
             setState({status: 'ready'});
             disconnect();
+          } else if (result.status === 'choose' && request && result.candidates.length === 1) {
+            port.postMessage({type: 'select', url: result.candidates[0].url});
+          } else if (result.status === 'choose' && request?.actDate) {
+            const matches = result.candidates.filter(item => parseCourtUrl(item.url)?.name.includes(`_${request.actDate}_`));
+            if (matches.length === 1) port.postMessage({type: 'select', url: matches[0].url});
+            else setState(result);
           } else {
             setState(result);
           }
@@ -85,19 +94,12 @@ export default function KadChrome({busy, onFile}) {
     }
   }
 
-  return <details>
-    <summary>Открыть КАД через Chrome</summary>
-    <p className="muted text-sm">Для первого запуска установите расширение из архива. Инструкция находится внутри.</p>
-    <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome</a>
-    <label>Ссылка на карточку дела или PDF акта
-      <input value={url} onChange={event => setUrl(event.target.value)} placeholder="https://kad.arbitr.ru/Card/…"/>
-    </label>
+  const progress = <>
     <div className="button-row">
-      <button type="button" className="button secondary" disabled={busy || !url.trim() || state.status === 'reading'}
-        onClick={open}><ExternalLink size={16}/>Открыть вкладку КАД</button>
       {connection.current && ['manual', 'error'].includes(state.status) &&
         <button type="button" className="button secondary" disabled={busy}
-          onClick={() => connection.current?.postMessage({type: 'retry'})}>Проверить вкладку</button>}
+          onClick={() => connection.current?.postMessage({type: 'retry'})}>Повторить чтение</button>}
+      {request && <button type="button" className="button secondary" onClick={onCancel}>Отменить</button>}
     </div>
     {messages[state.status] && <p role="status">{messages[state.status]}</p>}
     {state.error && <p role="alert" className="quick-action-error">{state.error}</p>}
@@ -106,5 +108,20 @@ export default function KadChrome({busy, onFile}) {
       {state.candidates.map(item => <button type="button" className="button secondary justify-start" key={item.url} disabled={busy}
         onClick={() => connection.current?.postMessage({type: 'select', url: item.url})}>{item.title}</button>)}
     </div>}
+  </>;
+  if (request) return <section className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl" aria-label="Чтение акта КАД">
+    <strong>Чтение акта КАД</strong>
+    <p className="muted text-sm">{request.text}</p>
+    {progress}
+  </section>;
+  return <details>
+    <summary>Открыть КАД через Chrome</summary>
+    <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome</a>
+    <label>Ссылка на карточку дела или PDF акта
+      <input value={url} onChange={event => setUrl(event.target.value)} placeholder="https://kad.arbitr.ru/Card/…"/>
+    </label>
+    <button type="button" className="button secondary" disabled={busy || !url.trim() || state.status === 'reading'}
+      onClick={() => open(url.trim())}><ExternalLink size={16}/>Открыть вкладку КАД</button>
+    {progress}
   </details>;
 }

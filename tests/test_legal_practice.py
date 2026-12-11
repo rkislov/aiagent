@@ -45,7 +45,7 @@ def test_quote_must_match_document_text_preserving_wording():
     assert practice.evidence(VS, pages, QUERY, '').quote == SENTENCE
 
 
-def test_legal_button_path_generates_private_report_and_keeps_real_links(platform, monkeypatch):
+def test_legal_report_is_private_and_keeps_real_links(platform, monkeypatch):
     platform.config.connections.search.enabled = True
     sent = []
 
@@ -100,3 +100,34 @@ def test_uploaded_copy_is_labeled_and_never_reported_as_official_text(monkeypatc
     report = practice.report(draft, candidates, [hit], {})
     assert 'в загруженной копии' in report and 'Сверено по загруженной копии' in report
     assert KAD in report and KAD + '#page=' not in report
+
+
+def test_report_from_a_specific_chrome_act_does_not_send_the_prompt_to_search(platform, monkeypatch):
+    platform.config.connections.search.enabled = True
+
+    def unexpected(*args):
+        pytest.fail('A selected browser act should be read without contacting external services')
+
+    monkeypatch.setattr(Hub, 'web_search', unexpected)
+    monkeypatch.setattr(practice, 'read_court_url', unexpected)
+    monkeypatch.setattr(practice, 'pdf_pages', lambda raw: [(3, SENTENCE)])
+    assert practice.PracticeRequest(query=QUERY).specific_act is False
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        upload = client.post('/api/files', content=b'%PDF-1.6 test', headers={
+            'Content-Type': 'application/octet-stream', 'X-Office-Filename': 'act.pdf',
+        })
+        assert upload.is_success
+        file_id = upload.json()['id']
+        body = {'agent': 'lawyer_rf', 'conversation': True, 'message': QUERY,
+                'legal_practice': {'query': QUERY, 'quote': SENTENCE, 'specific_act': True,
+                                   'uploaded_copy': {'file_id': file_id, 'url': KAD}}}
+        response = client.post('/api/chat', json=body)
+        assert response.is_success
+        events = [json.loads(line.removeprefix('data: ')) for line in response.text.splitlines() if line.startswith('data: ')]
+        done = events[-1]
+        assert done['type'] == 'done' and 'Сверено по загруженной копии' in done['content']
+        assert [event['phase'] for event in events if event['type'] == 'phase'] == ['legal_verify', 'legal_word']
+        word = client.get(done['files'][0]['url'])
+        assert word.is_success
+        document = Document(io.BytesIO(word.content))
+        assert any(p.text == SENTENCE for p in document.paragraphs)

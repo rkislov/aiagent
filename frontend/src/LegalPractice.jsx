@@ -49,7 +49,6 @@ export default function LegalPractice({busy, onLaunch}) {
   }
 
   return <form className="grid gap-3" onSubmit={submit}>
-    <h2>Подобрать судебную практику</h2>
     <label>Правовой вопрос
       <textarea required minLength={3} maxLength={350} rows={2} value={query} onChange={event => setQuery(event.target.value)}
         placeholder="Например, взыскание неустойки за просрочку поставки"/>
