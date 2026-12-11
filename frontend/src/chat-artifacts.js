@@ -17,7 +17,11 @@ export function answerArtifacts(messages) {
       const file = message.output?.file;
       if (artifactUrl(file)) pending.set(file.id, file);
     }
-    if (message.role === 'assistant' && message.messageId && pending.size) {
+    if (message.role === 'assistant' && message.messageId) {
+      for (const file of message.files || []) {
+        if (artifactUrl(file)) pending.set(file.id, file);
+      }
+      if (!pending.size) continue;
       answers.set(index, Array.from(pending.values()));
       pending = new Map();
     }
