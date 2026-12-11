@@ -37,6 +37,7 @@ class PracticeCopy(StrictModel):
 class PracticeBrowserText(StrictModel):
     url: str = Field(max_length=1600)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=300_000)]
+    pages: int | None = Field(default=None, ge=1, le=2000)
 
     @field_validator('url')
     @classmethod
@@ -259,7 +260,10 @@ def report(draft, candidates, verified, unverified):
         for index, (url, reason) in enumerate(unverified.items(), 1):
             parts.append(f'- [Источник {index}]({url}) — {_escape(reason)}')
     if draft.browser_text:
-        parts.append('Проверен текст, переданный из открытой вкладки. Нумерация страниц и полнота текста отдельно не проверялись.')
+        if draft.browser_text.pages:
+            parts.append(f'Chrome передал текст со всех страниц документа. Обработано страниц — {draft.browser_text.pages}.')
+        else:
+            parts.append('Проверен текст, переданный из открытой вкладки. Нумерация страниц и полнота текста отдельно не проверялись.')
     else:
         parts.append(f'Проверен текстовый слой первых {MAX_PDF_PAGES} страниц PDF. '
                      'Подборка фиксирует найденные фрагменты. Применимость к спору и дальнейшее обжалование проверяются отдельно.')
