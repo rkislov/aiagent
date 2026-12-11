@@ -3,7 +3,7 @@ setlocal
 set "AIAGENT_KAD_SOURCE=%~dp0KadReader.cs"
 powershell.exe -NoLogo -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference = 'Stop';" ^
-  "$directory = Join-Path $env:LOCALAPPDATA 'aiagentKAD Reader';" ^
+  "$directory = Join-Path $env:LOCALAPPDATA 'aiagent\KAD Reader';" ^
   "[void][IO.Directory]::CreateDirectory($directory);" ^
   "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Web.Extensions;" ^
   "$csc = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe';" ^
@@ -19,7 +19,7 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -Command ^
   "$manifest = Join-Path $directory ($name + '.json');" ^
   "$config = @{name=$name; description='Read the active KAD act in Google Chrome on Windows'; path=$binary; type='stdio'; allowed_origins=@('chrome-extension://hdbmglkhlgkkilmnebmpiclhbjdinbkp/')};" ^
   "[IO.File]::WriteAllText($manifest, ($config | ConvertTo-Json), [Text.UTF8Encoding]::new($false));" ^
-  "$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(('SoftwareGoogleChromeNativeMessagingHosts' + $name));" ^
+  "$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(('Software\Google\Chrome\NativeMessagingHosts\' + $name));" ^
   "try { $key.SetValue('', $manifest, [Microsoft.Win32.RegistryValueKind]::String) } finally { $key.Dispose() };" ^
   "Write-Host 'aiagent KAD Reader is installed for the current Windows user.'"
 exit /b %errorlevel%
