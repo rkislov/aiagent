@@ -100,7 +100,7 @@ def fetch(url):
             connection.sock = socket.create_connection((address, 443), timeout=timeout)
             connection.sock = ssl.create_default_context().wrap_socket(connection.sock, server_hostname=parsed.hostname)
             connection.request('GET', parsed.path, headers={
-                'Host': parsed.hostname, 'User-Agent': WEB_USER_AGENT, 'Accept-Encoding': 'identity',
+                'Host': parsed.hostname, 'User-Agent': WEB_USER_AGENT, 'Accept-Encoding': 'identity', 'Connection': 'close',
             })
             response = connection.getresponse()
             if response.status in (301, 302, 303, 307, 308) and response.getheader('Location'):
@@ -136,7 +136,10 @@ def read_court_url(url):
     """Return pages or official document links. Card text is never quote evidence."""
     url, source, kind = court_url(url)
     try:
-        final, media_type, raw, charset = fetch(url)
+        try:
+            final, media_type, raw, charset = fetch(url)
+        except (TimeoutError, http.client.RemoteDisconnected):
+            final, media_type, raw, charset = fetch(url)
         final, _, final_kind = court_url(final)
         if raw.startswith(b'%PDF-') and final_kind != 'card':
             pages = pdf_pages(raw)
