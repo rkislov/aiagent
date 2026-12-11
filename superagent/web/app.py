@@ -28,6 +28,7 @@ from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
+from superagent.integrations.legal_practice import PracticeRequest, uses_legal_practice
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
@@ -74,6 +75,7 @@ class ChatRequest(StrictModel):
     memory_enabled: bool | None = None
     quick_action: Literal['inbox'] | None = None
     contract_team: ContractTeamSelection | None = None
+    legal_practice: PracticeRequest | None = None
 
     @field_validator("images")
     @classmethod
@@ -863,6 +865,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared_store().list(),"agents": [a.model_dump() for a in service.registry.agents.values()],
+                    "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
@@ -1167,6 +1170,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        if draft.legal_practice and (not draft.conversation or not draft.agent or draft.quick_action
+                                     or draft.contract_team or draft.files or draft.images or draft.word_report
+                                     or getattr(request.state, 'client_token', None)):
+            raise ValueError('Подбор судебной практики доступен в веб-диалоге с агентом-юристом')
         if draft.quick_action and (not draft.conversation or draft.agent or getattr(request.state, 'client_token', None)):
             raise ValueError('Быстрый разбор входящих доступен в обычном веб-чате')
         if draft.smart_folders and not draft.conversation:
@@ -1179,11 +1186,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             Knowledge(service.root).validate_collections(draft.knowledge_collections)
         attached = []
         if draft.files:
-            from superagent.integrations.office_files import OfficeFiles
             store=OfficeFiles(service.root)
             attached=[store.info(file_id) for file_id in draft.files]
             draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
         selected_agent = service.registry.build(draft.agent) if draft.agent else None
+        if draft.legal_practice:
+            if not uses_legal_practice(selected_agent):
+                raise ValueError('Подключите агента-юриста')
+            if draft.legal_practice.uploaded_copy:
+                from superagent.integrations.legal_sources import MAX_RESPONSE
+                copy = OfficeFiles(service.root).info(draft.legal_practice.uploaded_copy.file_id)
+                if copy['extension'] != 'pdf' or copy['size'] > MAX_RESPONSE:
+                    raise ValueError('Для сверки по копии нужен PDF до 12 МиБ')
         if not selected_agent and not draft.conversation: raise ValueError('Выберите агента или обычный чат')
         if draft.conversation and not draft.agent:
             from superagent.core.providers.factory import make_provider
@@ -1257,7 +1271,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, source=source)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source)
                 with closing(run):

@@ -7,6 +7,12 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit, urljoin
 
 
+WEB_USER_AGENT = (
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+)
+
+
 def public_address(host, port):
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
@@ -47,7 +53,7 @@ def read_page(url):
                 conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=parsed.hostname)
             target = parsed.path or '/'
             if parsed.query: target += '?' + parsed.query
-            conn.request('GET', target, headers={'Host': parsed.netloc, 'User-Agent': 'AIagent-WebReader/1.0', 'Accept-Encoding': 'identity'})
+            conn.request('GET', target, headers={'Host': parsed.netloc, 'User-Agent': WEB_USER_AGENT, 'Accept-Encoding': 'identity'})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader('Location')

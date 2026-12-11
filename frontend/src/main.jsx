@@ -213,7 +213,7 @@ function App({accountMenu}) {
     if (busy) return;
     setTrialFiles([]);
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -386,9 +386,10 @@ function App({accountMenu}) {
       model, session_id: session, message_id: message.messageId, agent: chatMode ? null : agentName,
     }});
   }
-  async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null) {
+  async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null) {
     if (!text.trim() || busy || memoryBusy || contextBusy || !agent) return;
-    setInput(''); setTrialFiles([]); setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
+    if (!legalPractice) {setInput(''); setTrialFiles([]);}
+    setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const turnId = crypto.randomUUID();
     const speaker = quickAction ? 'plain_chat' : agent.name;
@@ -414,7 +415,7 @@ function App({accountMenu}) {
       }
       if(event.type==='skill_start')stage(event.skill);
       if (event.type === 'session') {setSession(event.session_id);if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
         const keepReply = event.type === 'confirmation' && event.skill === 'contract_team';
@@ -433,7 +434,7 @@ function App({accountMenu}) {
       if (event.type === 'error') throw new Error(event.error);
     };
     try {
-      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, images, files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, contract_team:team, quick_action:quickAction, transport:'poll'}), signal: abort.current.signal});
+      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, images, files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, transport:'poll'}), signal: abort.current.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       if(response.headers.get('content-type')?.includes('application/json')){
         const {run_id}=await response.json();
@@ -498,7 +499,9 @@ function App({accountMenu}) {
             onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector folders={folders} selected={folderIds}
             disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate('folders')}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
-          sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}/>
+          sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
+          onLegalPractice={chatMode && workspace.legal_agents?.includes(connected) ? draft =>
+            send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
         <div className="chat-scroll">
           {attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
             <summary>Подключённый контекст · {attachedContext.source.title}</summary>

@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Bookmark, Bot, History, Menu, MessageSquare, Plug, Plus, Search, SlidersHorizontal, Unplug} from 'lucide-react';
+import {Bookmark, Bot, History, Menu, MessageSquare, Plug, Plus, Scale, Search, SlidersHorizontal, Unplug} from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
+import LegalPractice from './LegalPractice';
 
 export function NavigationToggle({open, onToggle}) {
   const label = open ? 'Скрыть боковую панель' : 'Открыть боковую панель';
@@ -14,7 +15,7 @@ export default function ChatToolbar({
   models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
-  sessions, session, title, accountMenu,
+  sessions, session, title, accountMenu, onLegalPractice,
 }) {
   const [panel, setPanel] = useState(null);
   const toolbar = useRef(null);
@@ -53,7 +54,12 @@ export default function ChatToolbar({
       <h1 title={title}>{title || (legacy ? 'Диалог агента' : 'Новый диалог')}</h1>
       <p title={agent?.display_name || model}>{agent ? 'Агент · ' + agent.display_name : 'Обычный чат'}</p>
     </div>
-    <div className="chat-header-actions flex items-center gap-1.5">
+    <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
+      {onLegalPractice && <button type="button" className="button secondary" disabled={busy}
+        aria-expanded={panel === 'legal'} aria-controls="legal-practice"
+        ref={node => {triggers.current.legal = node;}} onClick={() => toggle('legal')}>
+        <Scale size={17}/>Подобрать судебную практику
+      </button>}
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
         onClick={() => toggle('history')}><History size={17}/><span>История</span></button>
@@ -63,6 +69,9 @@ export default function ChatToolbar({
       <button type="button" className="button primary chat-new-button" title="Начать с чистого контекста. Прежний диалог останется в истории."
         disabled={busy} onClick={() => {setPanel(null); onNewChat();}}><Plus size={17}/>Новый диалог</button>
     </div>
+    {panel === 'legal' && onLegalPractice && <section id="legal-practice" className="chat-popover floating-tile">
+      <LegalPractice key={connected} busy={busy} onLaunch={draft => {setPanel(null); onLegalPractice(draft);}}/>
+    </section>}
     {panel === 'history' && <section id="chat-history" className="chat-popover floating-tile" aria-label="Недавние диалоги">
       <h2>Недавние диалоги</h2>
       <button type="button" className="button secondary" disabled={busy}
