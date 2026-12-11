@@ -1,11 +1,19 @@
-import {APP_ORIGIN, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct} from './court.mjs';
+import {APP_ORIGIN, MAX_ACT_TEXT, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct, selectedActText} from './court.mjs';
+
+const selectionCommand = 'aiagent-kad-act-selection';
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({
+    id: selectionCommand, title: 'Передать текст акта в aiagent', contexts: ['selection'],
+    documentUrlPatterns: ['https://kad.arbitr.ru/*', 'https://ras.arbitr.ru/*'],
+  }));
+});
 
 chrome.runtime.onConnectExternal.addListener(port => {
   if (port.name !== 'aiagent-kad-v1' || port.sender?.origin !== APP_ORIGIN || !port.sender.tab?.id) {
     port.disconnect();
     return;
   }
-  let target, browserTab, selected, running, closed = false, revision = 0;
+  let target, browserTab, selected, running, readingTab = false, closed = false, revision = 0;
   let candidates = [];
   function publish(payload) {
     if (closed) return;
@@ -18,6 +26,19 @@ chrome.runtime.onConnectExternal.addListener(port => {
     closed = true;
     chrome.tabs.onUpdated.removeListener(updated);
     chrome.tabs.onRemoved.removeListener(removed);
+    chrome.contextMenus.onClicked.removeListener(copySelection);
+  }
+
+  function copySelection(info, tab) {
+    if (closed || !readingTab || info.menuItemId !== selectionCommand || tab?.id !== browserTab) return;
+    const result = selectedActText(info, tab, selected, browserTab);
+    if (!result) {
+      publish({status: 'select_text', url: selected.url, error: 'Выделите текст нужного акта. Лимит передачи — 300 000 знаков.'});
+      return;
+    }
+    publish(result);
+    stop();
+    void chrome.tabs.update(port.sender.tab.id, {active: true}).catch(() => {});
   }
 
   async function inspect() {
@@ -28,10 +49,9 @@ chrome.runtime.onConnectExternal.addListener(port => {
       const tab = await chrome.tabs.get(browserTab);
       if (closed || revisionAtStart !== revision || tab.status !== 'complete') return;
       const visible = parseCourtUrl(tab.url);
-      const cardMatches = target.kind === 'lookup' ? visible?.kind === 'card' || visible?.number === target.number :
-        visible?.caseId === target.caseId;
-      if (!visible || !cardMatches || new URL(visible.url).origin !== new URL(target.url).origin ||
-          (visible.kind === 'pdf' && !sameAct(visible, selected ?? target))) {
+      const matches = visible?.kind === 'pdf' ? sameAct(visible, selected ?? target) : target.kind === 'lookup'
+        ? visible?.kind === 'card' || visible?.number === target.number : visible?.caseId === target.caseId;
+      if (!visible || !matches || new URL(visible.url).origin !== new URL(target.url).origin) {
         publish({status: 'manual'});
         return;
       }
@@ -63,23 +83,42 @@ chrome.runtime.onConnectExternal.addListener(port => {
         publish({status: 'reading'});
         const [download] = await chrome.scripting.executeScript({
           target: {tabId: browserTab}, func: fetchAct, args: [selected.url, MAX_PDF, true],
-        });
-        if (!closed && revisionAtStart === revision) finishRead(download?.result, selected);
+        }).catch(() => []);
+        if (!closed && revisionAtStart === revision && !finishPdf(download?.result, selected)) {
+          readingTab = true;
+          publish({status: 'opening_act'});
+          await chrome.tabs.update(browserTab, {url: selected.url, active: true});
+        }
         return;
       }
-      const [preview] = await chrome.scripting.executeScript({
+      if (!readingTab) {
+        publish({status: 'reading'});
+        const result = await fetchAct(tab.url.split('#', 1)[0], MAX_PDF, false).catch(() => null);
+        if (closed || revisionAtStart !== revision || finishPdf(result, visible)) return;
+      }
+      readingTab = true;
+      const [view] = await chrome.scripting.executeScript({
         target: {tabId: browserTab},
-        func: () => document.contentType === 'application/pdf' || !!document.querySelector('embed[type="application/pdf"]'),
+        args: [visible.name, MAX_ACT_TEXT],
+        func: (name, limit) => {
+          if (document.contentType === 'application/pdf' || document.querySelector('embed[type="application/pdf"]')) return {};
+          const number = name.match(/^[АA](\d{1,3}-\d{1,9})-(\d{2,4})_/i);
+          const text = document.querySelector('article, main, [role="main"]')?.innerText.trim();
+          if (document.querySelector('iframe[src*="captcha"], input[type="password"], [id*="captcha"]')) return {manual: true};
+          if (number && text?.length <= limit && text.includes(`${number[1]}/${number[2]}`) &&
+              /(?:^|\n)\s*(?:ОПРЕДЕЛИЛ|РЕШИЛ|ПОСТАНОВИЛ)\s*:/im.test(text)) return {text};
+          return {};
+        },
       }).catch(() => []); // Chrome's built-in PDF viewer may not allow script injection.
       if (closed || revisionAtStart !== revision) return;
-      if (preview?.result === false) {
+      if (view?.result?.manual) {
         publish({status: 'manual'});
-        return;
+      } else if (view?.result?.text) {
+        publish({status: 'text_ready', url: visible.url, text: view.result.text});
+        stop();
+      } else {
+        publish({status: 'select_text', url: visible.url});
       }
-      publish({status: 'reading'});
-      const result = await fetchAct(tab.url.split('#', 1)[0], MAX_PDF, false);
-      if (closed || revisionAtStart !== revision) return;
-      finishRead(result, visible);
     } catch (error) {
       if (!closed && revisionAtStart === revision) publish({status: 'error', error: 'Chrome не смог прочитать ответ КАД. Проверьте открытую вкладку.'});
     } finally {
@@ -88,15 +127,11 @@ chrome.runtime.onConnectExternal.addListener(port => {
     }
   }
 
-  function finishRead(result, expected) {
-    if (result?.status === 'ready' && sameAct(parseCourtUrl(result.url), expected)) {
-      publish(result);
-      stop();
-    } else if (result?.status === 'manual' || result?.status === 'error') {
-      publish(result);
-    } else {
-      publish({status: 'error', error: 'КАД не передал выбранный акт.'});
-    }
+  function finishPdf(result, expected) {
+    if (result?.status !== 'ready' || !sameAct(parseCourtUrl(result.url), expected)) return false;
+    publish(result);
+    stop();
+    return true;
   }
 
   function updated(tabId, change) {
@@ -135,6 +170,8 @@ chrome.runtime.onConnectExternal.addListener(port => {
       void inspect();
     } else if (message?.type === 'retry' && browserTab && !running) {
       void inspect();
+    } else if (message?.type === 'focus' && browserTab) {
+      await chrome.tabs.update(browserTab, {active: true});
     } else if (message?.type === 'select' && browserTab && !selected && !running &&
         candidates.some(item => item.url === message.url)) {
       selected = parseCourtUrl(message.url);
@@ -145,6 +182,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
 
   chrome.tabs.onUpdated.addListener(updated);
   chrome.tabs.onRemoved.addListener(removed);
+  chrome.contextMenus.onClicked.addListener(copySelection);
   port.onDisconnect.addListener(stop);
   port.onMessage.addListener(message => {void handle(message).catch(() => {
     publish({status: 'error', error: 'Не удалось открыть выбранный акт в Chrome.'});

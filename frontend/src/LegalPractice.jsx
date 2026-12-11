@@ -23,6 +23,11 @@ export default function LegalPractice({busy, onLaunch}) {
       setError('Можно добавить до трёх ссылок.');
       return;
     }
+    if (browserCopy?.text) {
+      onLaunch({query: query.trim(), quote: quote.trim(), specific_act: true,
+        browser_text: {url: browserCopy.url, text: browserCopy.text}});
+      return;
+    }
     let uploaded_copy;
     if (browserCopy || copy || copyUrl.trim()) {
       const fileToUpload = browserCopy?.file || copy;
@@ -55,7 +60,7 @@ export default function LegalPractice({busy, onLaunch}) {
     </label>
     <p className="muted text-sm">В поисковый сервис уйдёт только текст правового вопроса. Поиск охватывает Верховный Суд и КАД.</p>
     <KadChrome busy={busy || uploading} onFile={setBrowserCopy}/>
-    {browserCopy && <p role="status">Из Chrome получен акт {browserCopy.file.name}.{' '}
+    {browserCopy && <p role="status">{browserCopy.file ? `Из Chrome получен акт ${browserCopy.file.name}.` : 'Получен текст акта из Chrome.'}{' '}
       <button type="button" className="button secondary" onClick={() => setBrowserCopy(null)}>Убрать</button></p>}
     <details>
       <summary>Сверить цитату или проверить известные акты</summary>

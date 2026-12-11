@@ -1,5 +1,6 @@
 export const APP_ORIGIN = 'https://ai.kislovs.ru';
 export const MAX_PDF = 12 * 1024 * 1024;
+export const MAX_ACT_TEXT = 300_000;
 const hosts = new Set(['kad.arbitr.ru', 'ras.arbitr.ru']);
 const guid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const cardPath = new RegExp('^/Card/(' + guid + ')/?$', 'i');
@@ -46,6 +47,14 @@ export function documentsInCase(anchors, {caseId, number, url}) {
 export function sameAct(left, right) {
   return left?.kind === 'pdf' && right?.kind === 'pdf' && left.caseId === right.caseId &&
     left.actId === right.actId && new URL(left.url).origin === new URL(right.url).origin;
+}
+
+export function selectedActText(info, tab, selected, tabId) {
+  if (tab?.id !== tabId || !sameAct(parseCourtUrl(tab.url), selected) ||
+      !sameAct(parseCourtUrl(info.pageUrl), selected)) return null;
+  const text = info.selectionText?.trim();
+  if (!text || text.length < 30 || text.length > MAX_ACT_TEXT) return null;
+  return {status: 'text_ready', url: selected.url, text};
 }
 
 // Chrome serializes this function for execution in the case tab. Keep it self-contained.

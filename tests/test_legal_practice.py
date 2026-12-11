@@ -131,3 +131,29 @@ def test_report_from_a_specific_chrome_act_does_not_send_the_prompt_to_search(pl
         assert word.is_success
         document = Document(io.BytesIO(word.content))
         assert any(p.text == SENTENCE for p in document.paragraphs)
+
+
+def test_browser_text_produces_word_in_the_current_dialog_without_upload(platform, monkeypatch):
+    def unexpected(*args):
+        pytest.fail('A selected browser text must not fetch the source or parse a PDF')
+
+    monkeypatch.setattr(Hub, 'web_search', unexpected)
+    monkeypatch.setattr(practice, 'read_court_url', unexpected)
+    monkeypatch.setattr(practice, 'pdf_pages', unexpected)
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        body = {'agent': 'lawyer_rf', 'conversation': True, 'message': QUERY,
+                'legal_practice': {'query': QUERY, 'quote': SENTENCE, 'specific_act': True,
+                                   'browser_text': {'url': KAD, 'text': 'Дело № А50-12345/2025\n' + SENTENCE}}}
+        response = client.post('/api/chat', json=body)
+        assert response.is_success
+        events = [json.loads(line.removeprefix('data: ')) for line in response.text.splitlines() if line.startswith('data: ')]
+        done = events[-1]
+        assert done['type'] == 'done' and 'Сверено по переданному тексту из Chrome' in done['content']
+        assert 'стр.' not in done['content']
+        word = client.get(done['files'][0]['url'])
+        assert word.is_success
+        assert any(p.text == SENTENCE for p in Document(io.BytesIO(word.content)).paragraphs)
+        with ZipFile(io.BytesIO(word.content)) as archive:
+            assert KAD in archive.read('word/_rels/document.xml.rels').decode()
+        body['legal_practice']['browser_text']['url'] = VS
+        assert client.post('/api/chat', json=body).status_code == 422

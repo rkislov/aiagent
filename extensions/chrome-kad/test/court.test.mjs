@@ -1,10 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct} from '../court.mjs';
+import {MAX_ACT_TEXT, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct, selectedActText} from '../court.mjs';
 
 const caseId = 'a0e3ca9d-056b-4aa9-b26a-57c0b9a2c992';
 const act = 'b7fcc959-8dc8-4721-9747-57cadca2c68d';
 const url = `https://kad.arbitr.ru/Document/Pdf/${caseId}/${act}/decision.pdf`;
+
+test('only transfers explicit Chrome selections from the selected act and request tab', () => {
+  const selected = parseCourtUrl(url.replace('/Document/Pdf/', '/Kad/PdfDocument/'));
+  const tab = {id: 42, url: url + '?isAddStamp=True'};
+  const info = {pageUrl: tab.url, selectionText: 'Суд установил обстоятельства и вынес определение.'};
+  assert.deepEqual(selectedActText(info, tab, selected, 42), {status: 'text_ready', url: selected.url, text: info.selectionText});
+  assert.equal(selectedActText(info, tab, selected, 17), null);
+  assert.equal(selectedActText({...info, pageUrl: url.replace(act, caseId)}, tab, selected, 42), null);
+  assert.equal(selectedActText({...info, selectionText: 'a'.repeat(MAX_ACT_TEXT + 1)}, tab, selected, 42), null);
+});
 
 test('only approved HTTPS card and act URLs of the selected case are returned', () => {
   const valid = parseCourtUrl(url + '?isAddStamp=True#page=1');

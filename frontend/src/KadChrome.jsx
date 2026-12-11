@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ExternalLink} from 'lucide-react';
 import {id as extensionId} from '../../extensions/chrome-kad/identity.json';
-import {MAX_PDF, parseCourtUrl} from '../../extensions/chrome-kad/court.mjs';
+import {MAX_ACT_TEXT, MAX_PDF, parseCourtUrl} from '../../extensions/chrome-kad/court.mjs';
 
 const messages = {
   connecting: 'Подключаю расширение Chrome…',
@@ -9,6 +9,9 @@ const messages = {
   manual: 'КАД пока не передал PDF. Если на вкладке КАД есть запрос на действие, выполните его. Затем можно повторить чтение.',
   reading: 'Получаю PDF из Chrome…',
   ready: 'PDF получен. Его можно включить в подборку.',
+  opening_act: 'Открываю акт во вкладке Chrome…',
+  select_text: 'В открытом акте выделите текст и выберите в меню Chrome «Передать текст акта в aiagent».',
+  text_ready: 'Текст акта получен из Chrome.',
 };
 
 function browserFile(result) {
@@ -40,6 +43,15 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
     if (request) open(request.url);
     return disconnect;
   }, [request]);
+
+  function acceptText(source, text) {
+    const act = parseCourtUrl(source);
+    if (act?.kind !== 'pdf' || typeof text !== 'string' || text.trim().length < 30 || text.length > MAX_ACT_TEXT) {
+      throw new Error('В тексте акта должно быть от 30 до 300 000 знаков.');
+    }
+    setState({status: 'text_ready'});
+    loaded.current({url: act.url, text});
+  }
 
   function open(source) {
     if (!parseCourtUrl(source)) {
@@ -76,6 +88,10 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
             loaded.current(browserFile(result));
             setState({status: 'ready'});
             disconnect();
+          } else if (result.status === 'text_ready') {
+            acceptText(result.url, result.text);
+            done = true;
+            disconnect();
           } else if (result.status === 'choose' && request && result.candidates.length === 1) {
             port.postMessage({type: 'select', url: result.candidates[0].url});
           } else if (result.status === 'choose' && request?.actDate) {
@@ -94,15 +110,34 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
     }
   }
 
+  function pasteText(event) {
+    event.preventDefault();
+    try {
+      acceptText(state.url, event.clipboardData.getData('text/plain'));
+      disconnect();
+    } catch (failure) {
+      setState({...state, error: failure.message});
+    }
+  }
+
   const progress = <>
     <div className="button-row">
       {connection.current && ['manual', 'error'].includes(state.status) &&
         <button type="button" className="button secondary" disabled={busy}
           onClick={() => connection.current?.postMessage({type: 'retry'})}>Повторить чтение</button>}
+      {connection.current && state.status === 'select_text' &&
+        <button type="button" className="button secondary" onClick={() => connection.current?.postMessage({type: 'focus'})}>
+          <ExternalLink size={16}/>К открытому акту
+        </button>}
       {request && <button type="button" className="button secondary" onClick={onCancel}>Отменить</button>}
     </div>
     {messages[state.status] && <p role="status">{messages[state.status]}</p>}
     {state.error && <p role="alert" className="quick-action-error">{state.error}</p>}
+    {state.status === 'select_text' && <details>
+      <summary>Вставить скопированный текст</summary>
+      <textarea aria-label="Вставить текст открытого акта" placeholder="Скопируйте текст в Chrome и вставьте сюда"
+        value="" rows={2} onChange={() => {}} onPaste={pasteText}/>
+    </details>}
     {state.status === 'choose' && <div className="grid gap-2">
       <strong>Выберите акт из открытого дела</strong>
       {state.candidates.map(item => <button type="button" className="button secondary justify-start" key={item.url} disabled={busy}
