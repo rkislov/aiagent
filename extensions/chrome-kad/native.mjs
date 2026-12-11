@@ -1,4 +1,5 @@
 export const nativePermission = {permissions: ['nativeMessaging']};
+export const supportsNativeReader = os => os === 'mac' || os === 'win';
 
 export async function nativeReader(action, url) {
   try {

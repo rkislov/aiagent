@@ -7,11 +7,11 @@
 </head>
 <body>
   <main>
-    <h1>Автоматическое чтение КАД в Chrome на Mac</h1>
-    <p>Помощник читает текст открытого акта через интерфейс доступности macOS. Chrome передаёт этот текст в запущенный диалог aiagent.</p>
-    <button id="enable" type="button">Подключить помощник macOS</button>
+    <h1>Автоматическое чтение КАД в Chrome</h1>
+    <p>Помощник читает открытый акт через интерфейс доступности системы. Chrome передаёт этот текст в запущенный диалог aiagent.</p>
+    <button id="enable" type="button" disabled>Подключить помощник</button>
     <p id="status" role="status"></p>
-    <p>Для первого запуска установите помощник из папки <code>macos</code> в архиве расширения. Затем разрешите «aiagent KAD Reader» в разделе «Конфиденциальность и безопасность → Универсальный доступ».</p>
+    <p id="instructions"></p>
   </main>
   <script type="module" src="options.mjs"></script>
 </body>

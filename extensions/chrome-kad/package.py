@@ -8,8 +8,12 @@ directory = Path(__file__).resolve().parent
 destination = directory.parents[1] / 'superagent/web/static/aiagent-chrome-kad.zip'
 with ZipFile(destination, 'w', compression=ZIP_DEFLATED) as archive:
     for name in ('manifest.json', 'worker.mjs', 'court.mjs', 'README.txt', 'native.mjs', 'options.html', 'options.mjs',
-                 'macos/KadReader.swift', 'macos/Info.plist', 'macos/install.sh'):
+                 'macos/KadReader.swift', 'macos/Info.plist', 'macos/install.sh',
+                 'windows/KadReader.cs', 'windows/Install.cmd'):
         info = ZipInfo('aiagent-kad/' + name)
         info.compress_type = ZIP_DEFLATED
         info.external_attr = 0o644 << 16
-        archive.writestr(info, (directory / name).read_bytes())
+        data = (directory / name).read_bytes()
+        if name.endswith('.cmd'):
+            data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        archive.writestr(info, data)

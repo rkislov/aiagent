@@ -32,3 +32,12 @@ jobs:
         working-directory: frontend
       - run: node --test extensions/chrome-kad/test/*.test.mjs
       - run: node --test extensions/vscode/test/*.test.js
+  windows-kad:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build and verify the Chrome native helper
+        run: python extensions/chrome-kad/test/windows-native.py
