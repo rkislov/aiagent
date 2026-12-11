@@ -109,3 +109,14 @@ class SmartFolders:
                 LIMIT ? OFFSET ?''', (folder, limit + 1, offset)).fetchall()
         return {'files': [{**dict(row), 'url': f"/api/files/{row['id']}/download"} for row in rows[:limit]],
                 'next_offset': offset + limit if len(rows) > limit else -1}
+
+    def memberships(self, file, selected):
+        if not selected:
+            return []
+        placeholders = ','.join('?' for _ in selected)
+        with closing(self.store.connect()) as db:
+            rows = db.execute(f'''SELECT f.id,f.name FROM smart_folder_files m
+                JOIN smart_folders f ON f.id=m.folder WHERE m.file=? AND m.folder IN ({placeholders})''',
+                              [file, *selected])
+            names = {row['id']: row['name'] for row in rows}
+        return [{'id': folder, 'name': names[folder]} for folder in selected if folder in names]

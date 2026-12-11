@@ -1,8 +1,20 @@
 import React from 'react';
-export default function ArtifactLinks({output}){
- const file=output?.file;
- if(!file||!/^[a-f0-9]{32}$/.test(file.id))return null;
- const image=file.extension==='png';
- const url=image?'/api/images/'+file.id:'/api/files/'+file.id+'/download';
- return <div className="artifact-result">{image&&<img src={url} alt="Сгенерированное изображение"/>}<a className="button secondary" href={url} download={file.name}>Скачать {file.name}</a></div>
+import {Download} from 'lucide-react';
+import {artifactUrl} from './chat-artifacts';
+
+export default function ArtifactLinks({output, files}) {
+  const artifacts = (files || [output?.file]).filter(artifactUrl);
+  if (!artifacts.length) return null;
+  return <div className="artifact-result" aria-label={files ? 'Подготовленные файлы' : undefined}>
+    {files && <strong>Подготовленные файлы</strong>}
+    {artifacts.map(file => {
+      const url = artifactUrl(file);
+      return <React.Fragment key={file.id}>
+        {!files && file.extension === 'png' && <img src={url} alt="Сгенерированное изображение"/>}
+        <a className="button secondary max-w-full" href={url} download={file.name}>
+          <Download size={16} className="shrink-0"/>Скачать {file.name}
+        </a>
+      </React.Fragment>;
+    })}
+  </div>;
 }
