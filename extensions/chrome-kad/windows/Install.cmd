@@ -11,7 +11,7 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -Command ^
   "$binary = Join-Path $directory 'KadReader.exe';" ^
   "$staged = Join-Path $directory ('KadReader.' + [Guid]::NewGuid().ToString('N') + '.exe');" ^
   "try {" ^
-  "  & $csc /nologo /target:winexe /codepage:65001 /optimize+ ('/out:' + $staged) @refs $env:AIAGENT_KAD_SOURCE;" ^
+  "  & $csc /nologo /noconfig /reference:System.dll /reference:System.Core.dll /target:winexe /codepage:65001 /optimize+ ('/out:' + $staged) @refs $env:AIAGENT_KAD_SOURCE;" ^
   "  if ($LASTEXITCODE -ne 0) { throw 'Could not compile the Windows reader.' };" ^
   "  if ([IO.File]::Exists($binary)) { [IO.File]::Replace($staged, $binary, [NullString]::Value) } else { [IO.File]::Move($staged, $binary) };" ^
   "} finally { if ([IO.File]::Exists($staged)) { [IO.File]::Delete($staged) } };" ^
