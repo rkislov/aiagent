@@ -130,7 +130,7 @@ def add_excel_charts(sheet, specs, data):
         sheet.add_chart(chart, get_column_letter(sheet.max_column + 2) + str(2 + 16 * index))
 
 
-def create_bytes(extension,content):
+def create_bytes(extension,content, *, body_tabs=True):
     bounded(content)
     if extension=='docx':
         from docx import Document
@@ -140,7 +140,7 @@ def create_bytes(extension,content):
         document=Document()
         document.styles['Normal'].font.name='Arial';document.styles['Normal'].font.size=Pt(11)
         if content.get('title'):document.add_heading(text(content['title']),0)
-        add_blocks(document,content.get('blocks',[]), paragraph_alignment=WD_ALIGN_PARAGRAPH.JUSTIFY, body_tabs=True)
+        add_blocks(document,content.get('blocks',[]), paragraph_alignment=WD_ALIGN_PARAGRAPH.JUSTIFY, body_tabs=body_tabs)
     elif extension=='xlsx':
         from openpyxl import Workbook
         from openpyxl.styles import Font,PatternFill

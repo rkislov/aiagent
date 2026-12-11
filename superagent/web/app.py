@@ -496,7 +496,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if not content.strip():
             raise HTTPException(400, 'В Word выделите текст для рецензирования')
         blocks = [{'type': 'paragraph', 'text': line} for line in content.split('\n')]
-        return OfficeFiles(service.root).save('Выделение Word.docx', create_bytes('docx', {'blocks': blocks}))
+        return OfficeFiles(service.root).save('Выделение Word.docx', create_bytes('docx', {'blocks': blocks}, body_tabs=False))
 
     @app.get(WORD_FILES_PATH + '/{file_id}/download')
     def download_word_file(file_id: str, request: Request):
