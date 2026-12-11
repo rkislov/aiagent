@@ -1,0 +1,110 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {ExternalLink} from 'lucide-react';
+import {id as extensionId} from '../../extensions/chrome-kad/identity.json';
+import {MAX_PDF, parseCourtUrl} from '../../extensions/chrome-kad/court.mjs';
+
+const messages = {
+  connecting: 'Подключаю расширение Chrome…',
+  opened: 'Вкладка КАД открыта. Если появилась проверка, пройдите её в Chrome.',
+  manual: 'Пока Chrome не получил акт. Проверьте вкладку КАД. После прохождения проверки можно нажать «Проверить вкладку».',
+  reading: 'Получаю PDF из Chrome…',
+  ready: 'PDF получен. Его можно включить в подборку.',
+};
+
+function browserFile(result) {
+  const document = parseCourtUrl(result.url);
+  if (document?.kind !== 'pdf' || typeof result.data !== 'string' || result.data.length > Math.ceil(MAX_PDF / 3) * 4) {
+    throw new Error('Расширение вернуло некорректный акт.');
+  }
+  const bytes = Uint8Array.from(atob(result.data), char => char.charCodeAt(0));
+  const filename = document.name.slice(0, -4).slice(0, 170) + '.pdf';
+  return {file: new File([bytes], filename, {type: 'application/pdf'}), url: document.url};
+}
+
+export default function KadChrome({busy, onFile}) {
+  const [url, setUrl] = useState('');
+  const [state, setState] = useState({});
+  const connection = useRef(null);
+  const heartbeat = useRef(null);
+  const loaded = useRef(onFile);
+  loaded.current = onFile;
+
+  function disconnect() {
+    clearInterval(heartbeat.current);
+    const port = connection.current;
+    connection.current = null;
+    port?.disconnect();
+  }
+
+  useEffect(() => disconnect, []);
+
+  function open() {
+    if (!parseCourtUrl(url.trim())) {
+      setState({status: 'error', error: 'Введите HTTPS-ссылку на карточку дела или PDF акта КАД.'});
+      return;
+    }
+    const runtime = globalThis.chrome?.runtime;
+    if (!runtime?.connect) {
+      setState({status: 'error', error: 'Установите расширение aiagent в Google Chrome и обновите страницу.'});
+      return;
+    }
+    disconnect();
+    setState({status: 'connecting'});
+    try {
+      const port = runtime.connect(extensionId, {name: 'aiagent-kad-v1'});
+      connection.current = port;
+      heartbeat.current = setInterval(() => port.postMessage({type: 'ping'}), 12000);
+      let done = false;
+      port.onDisconnect.addListener(() => {
+        if (connection.current !== port) return;
+        connection.current = null;
+        clearInterval(heartbeat.current);
+        if (!done) setState({status: 'error', error: 'Связь с расширением прервана. Проверьте, что оно включено в Chrome.'});
+      });
+      port.onMessage.addListener(result => {
+        if (connection.current !== port) return;
+        if (result.status === 'connected') {
+          port.postMessage({type: 'open', url: url.trim()});
+          return;
+        }
+        try {
+          if (result.status === 'ready') {
+            done = true;
+            loaded.current(browserFile(result));
+            setState({status: 'ready'});
+            disconnect();
+          } else {
+            setState(result);
+          }
+        } catch (failure) {
+          setState({status: 'error', error: failure.message});
+        }
+      });
+    } catch {
+      setState({status: 'error', error: 'Не удалось связаться с расширением Chrome.'});
+    }
+  }
+
+  return <details>
+    <summary>Открыть КАД через Chrome</summary>
+    <p className="muted text-sm">Для первого запуска установите расширение из архива. Инструкция находится внутри.</p>
+    <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome</a>
+    <label>Ссылка на карточку дела или PDF акта
+      <input value={url} onChange={event => setUrl(event.target.value)} placeholder="https://kad.arbitr.ru/Card/…"/>
+    </label>
+    <div className="button-row">
+      <button type="button" className="button secondary" disabled={busy || !url.trim() || state.status === 'reading'}
+        onClick={open}><ExternalLink size={16}/>Открыть вкладку КАД</button>
+      {connection.current && ['manual', 'error'].includes(state.status) &&
+        <button type="button" className="button secondary" disabled={busy}
+          onClick={() => connection.current?.postMessage({type: 'retry'})}>Проверить вкладку</button>}
+    </div>
+    {messages[state.status] && <p role="status">{messages[state.status]}</p>}
+    {state.error && <p role="alert" className="quick-action-error">{state.error}</p>}
+    {state.status === 'choose' && <div className="grid gap-2">
+      <strong>Выберите акт из открытого дела</strong>
+      {state.candidates.map(item => <button type="button" className="button secondary justify-start" key={item.url} disabled={busy}
+        onClick={() => connection.current?.postMessage({type: 'select', url: item.url})}>{item.title}</button>)}
+    </div>}
+  </details>;
+}

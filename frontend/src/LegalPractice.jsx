@@ -1,12 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Search} from 'lucide-react';
 import {uploadOfficeFile} from './officeUpload';
+import KadChrome from './KadChrome';
 
 export default function LegalPractice({busy, onLaunch}) {
   const [query, setQuery] = useState('');
   const [quote, setQuote] = useState('');
   const [links, setLinks] = useState('');
   const [copy, setCopy] = useState(null);
+  const [browserCopy, setBrowserCopy] = useState(null);
   const [copyUrl, setCopyUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -22,8 +24,10 @@ export default function LegalPractice({busy, onLaunch}) {
       return;
     }
     let uploaded_copy;
-    if (copy || copyUrl.trim()) {
-      if (!copy || !copyUrl.trim() || !/\.pdf$/i.test(copy.name) || copy.size > 12 * 1024 * 1024) {
+    if (browserCopy || copy || copyUrl.trim()) {
+      const fileToUpload = browserCopy?.file || copy;
+      const sourceUrl = browserCopy?.url || copyUrl.trim();
+      if (!fileToUpload || !sourceUrl || !/\.pdf$/i.test(fileToUpload.name) || fileToUpload.size > 12 * 1024 * 1024) {
         setError('Укажите ссылку на акт и приложите его PDF до 12 МиБ.');
         return;
       }
@@ -31,9 +35,9 @@ export default function LegalPractice({busy, onLaunch}) {
       upload.current = request;
       setUploading(true);
       try {
-        const file = await uploadOfficeFile(copy, request.signal);
+        const file = await uploadOfficeFile(fileToUpload, request.signal);
         if (request.signal.aborted) return;
-        uploaded_copy = {file_id: file.id, url: copyUrl.trim()};
+        uploaded_copy = {file_id: file.id, url: sourceUrl};
       } catch (failure) {
         if (!request.signal.aborted) setError(failure.message);
         return;
@@ -51,6 +55,9 @@ export default function LegalPractice({busy, onLaunch}) {
         placeholder="Например, взыскание неустойки за просрочку поставки"/>
     </label>
     <p className="muted text-sm">В поисковый сервис уйдёт только текст правового вопроса. Поиск охватывает Верховный Суд и КАД.</p>
+    <KadChrome busy={busy || uploading} onFile={setBrowserCopy}/>
+    {browserCopy && <p role="status">Из Chrome получен акт {browserCopy.file.name}.{' '}
+      <button type="button" className="button secondary" onClick={() => setBrowserCopy(null)}>Убрать</button></p>}
     <details>
       <summary>Сверить цитату или проверить известные акты</summary>
       <label>Точная цитата, если есть
@@ -61,10 +68,10 @@ export default function LegalPractice({busy, onLaunch}) {
           value={links} onChange={event => setLinks(event.target.value)}/>
       </label>
       <label>Ссылка на акт в загружаемой копии
-        <input type="url" maxLength={1600} value={copyUrl} onChange={event => setCopyUrl(event.target.value)}/>
+        <input type="url" disabled={!!browserCopy} maxLength={1600} value={copyUrl} onChange={event => setCopyUrl(event.target.value)}/>
       </label>
       <label>PDF акта, скачанный вручную
-        <input type="file" accept=".pdf" onChange={event => setCopy(event.target.files[0] || null)}/>
+        <input type="file" disabled={!!browserCopy} accept=".pdf" onChange={event => setCopy(event.target.files[0] || null)}/>
       </label>
     </details>
     {error && <p role="alert" className="quick-action-error">{error}</p>}
