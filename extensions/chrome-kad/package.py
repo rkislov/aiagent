@@ -13,4 +13,7 @@ with ZipFile(destination, 'w', compression=ZIP_DEFLATED) as archive:
         info = ZipInfo('aiagent-kad/' + name)
         info.compress_type = ZIP_DEFLATED
         info.external_attr = 0o644 << 16
-        archive.writestr(info, (directory / name).read_bytes())
+        data = (directory / name).read_bytes()
+        if name.endswith('.cmd'):
+            data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        archive.writestr(info, data)

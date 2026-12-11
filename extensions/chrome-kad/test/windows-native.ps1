@@ -1,6 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
-$installer = Join-Path $PSScriptRoot '..\windows\Install.cmd'
+$archive = Join-Path $PSScriptRoot '..\..\..\superagent\web\static\aiagent-chrome-kad.zip'
+$expanded = Join-Path $env:RUNNER_TEMP ('aiagent KAD ' + [Guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath $archive -DestinationPath $expanded
+$installer = Join-Path $expanded 'aiagent-kad\windows\Install.cmd'
 & $installer
 if ($LASTEXITCODE -ne 0) { throw 'Windows helper installation failed' }
 
