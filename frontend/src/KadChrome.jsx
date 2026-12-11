@@ -132,11 +132,11 @@ export default function KadChrome({busy, onFile, request, onCancel}) {
         </button>}
       {connection.current && state.setup &&
         <button type="button" className="button secondary" onClick={() => connection.current?.postMessage({type: 'setup'})}>
-          Настроить автоматическое чтение на Mac
+          Настроить автоматическое чтение
         </button>}
       {request && <button type="button" className="button secondary" onClick={onCancel}>Отменить</button>}
     </div>
-    {state.setup ? <p role="status">Для автоматического чтения нужно один раз подключить помощник macOS.</p> :
+    {state.setup ? <p role="status">Для автоматического чтения нужно один раз подключить помощник.</p> :
       messages[state.status] && <p role="status">{messages[state.status]}</p>}
     {state.error && <p role="alert" className="quick-action-error">{state.error}</p>}
     {state.status === 'select_text' && <details>

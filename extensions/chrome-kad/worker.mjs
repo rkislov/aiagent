@@ -1,5 +1,5 @@
 import {APP_ORIGIN, MAX_ACT_TEXT, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct, selectedActText} from './court.mjs';
-import {nativePermission, nativeReader} from './native.mjs';
+import {nativePermission, nativeReader, supportsNativeReader} from './native.mjs';
 
 const selectionCommand = 'aiagent-kad-act-selection';
 chrome.runtime.onInstalled.addListener(() => {
@@ -47,8 +47,8 @@ chrome.runtime.onConnectExternal.addListener(port => {
     void chrome.tabs.update(port.sender.tab.id, {active: true}).catch(() => {});
   }
 
-  async function readMacTab(visible, tab, started) {
-    if ((await chrome.runtime.getPlatformInfo()).os !== 'mac') return {};
+  async function readNativeTab(visible, tab, started) {
+    if (!supportsNativeReader((await chrome.runtime.getPlatformInfo()).os)) return {};
     if (!await chrome.permissions.contains(nativePermission)) return {setup: true};
     publish({status: 'reading_tab'});
     const deadline = Date.now() + 18000;
@@ -162,7 +162,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
       } else if (view?.result?.text) {
         finishText({status: 'text_ready', url: visible.url, text: view.result.text});
       } else {
-        const result = await readMacTab(visible, tab, revisionAtStart);
+        const result = await readNativeTab(visible, tab, revisionAtStart);
         if (closed || revisionAtStart !== revision) return;
         if (result.text) finishText({status: 'text_ready', url: visible.url, text: result.text, pages: result.pages});
         else publish({status: 'select_text', url: visible.url, ...result});
