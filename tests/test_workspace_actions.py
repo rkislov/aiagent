@@ -144,3 +144,49 @@ def test_quick_inbox_access_comes_from_confirmed_imap(platform, monkeypatch):
     events = list(run)
     assert reads == [{'folder': 'Work', 'query': 'ALL', 'limit': 10}]
     assert any(event.get('output') == {'messages': [{'subject': 'Письмо из IMAP'}]} for event in events)
+
+
+def test_smart_folder_read_confirmation_is_scoped_to_the_current_request(platform):
+    files = OfficeFiles(platform.root)
+    first, second, unrelated = [files.save(name + '.txt', name.encode()) for name in ('first', 'second', 'unrelated')]
+    store = SmartFolders(platform.root)
+    folder = store.save('Проект')
+    store.add(folder['id'], [first['id'], second['id']])
+
+    class Reader:
+        def chat(self, messages, tools):
+            if messages[-1]['role'] == 'tool':
+                return {'role': 'assistant', 'content': 'Готово'}
+            return {'role': 'assistant', 'tool_calls': [
+                {'id': f'read-{i}', 'type': 'function', 'function': {'name': 'office_read',
+                   'arguments': json.dumps({'file_id': row['id'], 'limit': 1, 'offset': 0})}}
+                for i, row in enumerate((first, second, first, unrelated))
+            ]}
+
+    def run(confirm, **options):
+        events = list(platform.runner.run_conversation('Прочитай документы', 'demo:office', provider=Reader(),
+                                                       folders=[folder['id']], confirm=confirm, **options))
+        approvals = [event for event in events if event['type'] == 'confirmation']
+        results = [event['status'] for event in events if event['type'] == 'skill_result']
+        return events[0]['session_id'], approvals, results
+
+    session, approvals, results = run(lambda event: True)
+    assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read']
+    assert approvals[0]['preview']['folder'] == 'Проект'
+    assert approvals[1]['input']['file_id'] == unrelated['id']
+    assert results == ['ok', 'ok', 'ok', 'ok']
+
+    _, approvals, results = run(lambda event: event['skill'] != 'smart_folder_read', session_id=session)
+    assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read']
+    assert results == ['denied', 'denied', 'denied', 'ok']
+
+    def remove_during_approval(event):
+        if event['skill'] == 'smart_folder_read':
+            store.remove(folder['id'], first['id'])
+        return True
+
+    _, approvals, results = run(remove_during_approval, session_id=session)
+    assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read', 'office_read']
+    assert results == ['denied', 'ok', 'ok', 'ok']
+    scopes = platform.audit.query(skill='smart_folder_read')
+    assert [item['status'] for item in scopes] == ['ok', 'denied', 'ok']

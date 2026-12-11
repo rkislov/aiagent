@@ -2,6 +2,7 @@ import React from 'react';
 import {skillLabel} from './SkillActivity';
 
 const actionLabels = {
+  smart_folder_read: 'прочитать документы умной папки',
   contract_team: 'проверить договор и сверить приложения командой',
   imap_read: 'прочитать письма из вашей почты', caldav_read: 'прочитать события календаря',
   rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',

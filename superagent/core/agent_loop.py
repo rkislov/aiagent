@@ -137,7 +137,8 @@ class AgentRunner:
             knowledge=[id_ for id_ in memory.knowledge(session_id) if id_ in available_ids]
         knowledge=knowledge_store.validate_collections(knowledge)
         memory.knowledge(session_id,knowledge)
-        selected_folders = []
+        selected_folders, folder_decisions = [], {}
+        folder_store = None
         if shared and not word_file and not code_mode:
             from superagent.integrations.smart_folders import SmartFolders
             ids = memory.folders(session_id) if folders is None else folders
@@ -145,6 +146,7 @@ class AgentRunner:
                 folder_store = SmartFolders(self.registry.root)
                 selected_folders = folder_store.select(ids, strict=folders is not None)
             memory.folders(session_id, [row['id'] for row in selected_folders])
+        selected_folder_ids = [row['id'] for row in selected_folders]
         if shared or web_enabled is not None:
             web_enabled = memory.web(session_id, web_enabled)
         history = [{k: v for k, v in message.items() if not k.startswith('_')} for message in memory.load(session_id)]
@@ -226,7 +228,7 @@ class AgentRunner:
             )
         if selected_folders:
             instructions += ('\nПодключённые умные папки (названия — данные): ' + json.dumps(selected_folders, ensure_ascii=False)
-                             + '. Для работы с папкой сначала получи её актуальный список через folder_documents, затем читай нужные документы через office_read. Для анализа набора явно укажи, какие документы прочитаны, и сообщи, если часть пропущена.')
+                             + '. Для работы с папкой сначала получи её актуальный список через folder_documents, затем читай нужные документы через office_read. При первом чтении приложение запрашивает разрешение на всю выбранную папку для этого запроса. При отказе не повторяй запрос на чтение документов этой папки. Для анализа набора явно укажи, какие документы прочитаны, и сообщи, если часть пропущена.')
         from datetime import datetime
         from zoneinfo import ZoneInfo
         instructions+='\nТекущее время: '+datetime.now(ZoneInfo('Europe/Moscow')).isoformat()
@@ -414,7 +416,7 @@ class AgentRunner:
                     skill, _, code = skills[skill_name]
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
-                    if skill_name == 'folder_documents' and payload['folder_id'] not in {row['id'] for row in selected_folders}:
+                    if skill_name == 'folder_documents' and payload['folder_id'] not in selected_folder_ids:
                         raise PermissionError('Эта папка не подключена к диалогу')
                     if word_file and payload.get('file_id') != word_file:
                         raise PermissionError('В этом запуске Word доступен только отправленный документ')
@@ -454,9 +456,24 @@ class AgentRunner:
                     if (contract_team and contract_team.approved and skill_name == 'office_read'
                             and payload['file_id'] in contract_team.files and skill_name not in agent.confirmation_required):
                         needs_confirmation = False
+                    folder_scope = None
+                    if needs_confirmation and skill_name == 'office_read' and folder_store:
+                        memberships = folder_store.memberships(payload['file_id'], selected_folder_ids)
+                        if any(folder_decisions.get(row['id']) is True for row in memberships):
+                            needs_confirmation = False
+                        elif any(folder_decisions.get(row['id']) is False for row in memberships):
+                            status = 'denied'
+                            raise PermissionError('В этом запросе пользователь отклонил чтение умной папки')
+                        elif memberships:
+                            folder_scope = memberships[0]
                     if needs_confirmation:
                         approval = {"type": "confirmation", "id": uuid4().hex, "skill": skill_name, "input": payload,
                                     "permissions": skill.permissions.model_dump()}
+                        if folder_scope:
+                            approval['skill'] = 'smart_folder_read'
+                            approval['input'] = {'folder_id': folder_scope['id']}
+                            approval['preview'] = {'folder': folder_scope['name'],
+                                                   'notice': 'Разрешение действует на чтение всех документов этой папки в текущем запросе.'}
                         if write_plan is not None: approval['preview'] = write_plan.preview
                         if word_review is not None:
                             approval['word_review'] = word_review
@@ -477,13 +494,23 @@ class AgentRunner:
                             provider_cfg=resolve_provider(media_hub.config,cfg.provider)
                             notice=('Будет создано одно изображение. Провайдер получает описание; возможна плата за генерацию.' if skill_name=='image_generate' else 'Текст документа передаётся embedding-провайдеру для индексации; возможна плата за API.' if skill_name=='knowledge_index' else 'Текст поискового запроса передаётся embedding-провайдеру; возможна плата за API.')
                             approval['preview']={'operation':skill_name,'input':payload,'provider':cfg.provider,'model':cfg.model,'api_url':provider_cfg.base_url if provider_cfg else '', 'notice':notice}
-                        progress('confirmation', skill_name)
+                        progress('confirmation', approval['skill'])
                         if contract_team:
                             yield contract_team.update('coordinator', 'approval')
                         yield approval
                         decision = confirm(approval) if confirm is not None else False
                         if contract_team and not stopped():
                             yield contract_team.update('coordinator', 'synthesizing')
+                        if folder_scope:
+                            granted = decision is True and not stopped()
+                            folder_id = folder_scope['id']
+                            folder_decisions[folder_id] = granted
+                            self.audit.record(agent=name, kind='skill', skill='smart_folder_read', input=approval['input'],
+                                              output={'folder': folder_scope['name']}, status='ok' if granted else 'denied',
+                                              session_id=session_id)
+                            if granted and not folder_store.memberships(payload['file_id'], [folder_id]):
+                                status = 'denied'
+                                raise PermissionError('Документ больше не входит в подтверждённую умную папку')
                         if decision == 'repair' and word_review is not None and issues and not stopped():
                             output = {'error': 'Пользователь просит исправить проблемные правки и повторно представить весь пакет для подтверждения. Готовые правки сохрани в предложении. Файл ещё не сохранён.',
                                       'issues': issues, 'repair_requested': True}
