@@ -315,6 +315,7 @@ class AgentRunner:
             )})
         word_read = word_saved = word_declined = word_retried = False
         has_word_file = False
+        inbox_skill = None
         for step in range(agent.max_steps):
             if stopped():
                 yield {"type": "error", "error": "Run cancelled"}
@@ -326,12 +327,11 @@ class AgentRunner:
             partial = ""
             try:
                 if step == 0 and quick_action == 'inbox':
-                    config = self.registry.config.connections.imap
-                    if 'imap_read' not in skills or not config.enabled:
-                        raise ValueError('Включите Почту IMAP в подключениях этого диалога.')
+                    from .chat_connections import inbox_call
+                    inbox_skill, arguments = inbox_call(self.registry.config, skills)
                     message = {'role': 'assistant', 'content': None, 'tool_calls': [{
-                        'id': 'inbox_' + uuid4().hex, 'type': 'function', 'function': {'name': 'imap_read',
-                        'arguments': json.dumps({'folder': config.folders[0], 'query': 'ALL', 'limit': 10})},
+                        'id': 'inbox_' + uuid4().hex, 'type': 'function', 'function': {'name': inbox_skill,
+                        'arguments': json.dumps(arguments)},
                     }]}
                 elif hasattr(model, "stream"):
                     for event in model.stream(messages, tools):
@@ -542,7 +542,7 @@ class AgentRunner:
                 if word_review is not None and status == 'error' and 'issues' in output:
                     event['word_review'] = word_review
                 yield event
-                if step == 0 and quick_action == 'inbox' and skill_name == 'imap_read':
+                if step == 0 and skill_name == inbox_skill:
                     count = len(output.get('messages', []))
                     if status == 'denied':
                         notice = 'Чтение почты не было подтверждено.'

@@ -80,7 +80,7 @@ function App({accountMenu}) {
   const [automationPreset, setAutomationPreset] = useState(null);
   const [trialFiles, setTrialFiles] = useState([]);
   const [workspace, setWorkspace] = useState({agents: [], skills: [], models: [], errors: {}});
-  const [page, setPage] = useState(() => new URLSearchParams(location.search).get('cloud') === 'google' ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
+  const [page, setPage] = useState(() => ['google', 'exchange'].includes(new URLSearchParams(location.search).get('cloud')) ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
   const [chatMode,setChatMode]=useState(true),[connected,setConnected]=useState(''),[chatModel,setChatModel]=useState(''),[chatConnections,setChatConnections]=useState(null);
   const [webEnabled,setWebEnabled]=useState(false),[webBusy,setWebBusy]=useState(false);
   const [memoryEnabled, setMemoryEnabled] = useState(true), [memoryBusy, setMemoryBusy] = useState(false);
@@ -363,13 +363,14 @@ function App({accountMenu}) {
       return;
     }
     if (action.mode !== 'inbox') return send(action.prompt);
-    if (!workspace.chat_connections?.some(source => source.id === 'imap' && source.enabled)) {
+    const inboxSources = workspace.chat_connections?.filter(source => source.inbox && source.enabled) || [];
+    if (!inboxSources.length) {
       navigate('connections');
-      notify('Подключите Почту IMAP, чтобы разобрать входящие');
+      notify('Подключите почту, чтобы разобрать входящие');
       return;
     }
-    if (chatConnections && !chatConnections.includes('imap')) {
-      reportError(new Error('Включите «Почта IMAP» в настройках подключений диалога.'));
+    if (chatConnections && !inboxSources.some(source => chatConnections.includes(source.id))) {
+      reportError(new Error('Включите почту в настройках подключений диалога.'));
       return;
     }
     setConnected('');

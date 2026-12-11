@@ -86,7 +86,7 @@ DOCUMENT_ACTION = QuickAction(
 
 
 DEFAULT_ACTIONS = QuickActions(actions=[
-    QuickAction(title='Разобрать входящие', description='Прочитать свежие письма IMAP и выделить задачи', mode='inbox', pinned=True, category='Почта',
+    QuickAction(title='Разобрать входящие', description='Прочитать свежие письма и выделить задачи', mode='inbox', pinned=True, category='Почта',
                 prompt='Разбери входящие письма. По полученным письмам выдели срочные вопросы, задачи и сроки. Если писем нет или чтение не состоялось, скажи об этом.'),
     QuickAction(title='Сохранить результат', description='Подготовить документ Word', pinned=True, category='Документы',
                 prompt='Подготовь документ Word по материалам диалога. Если материалов ещё нет, уточни, о чём должен быть документ.'),

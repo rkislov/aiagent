@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from ipaddress import ip_address
 from pathlib import Path
 
@@ -97,6 +98,52 @@ class GoogleAPIConfig(StrictModel):
     def credentials(self):
         if self.enabled and not (self.client_id and self.client_secret and self.refresh_token):
             raise ValueError('Укажите Client ID, Client Secret и refresh token Google')
+        return self
+
+
+MICROSOFT_GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+
+
+class ExchangeOnlineConfig(StrictModel):
+    enabled: bool = False
+    tenant_id: str = Field(default='organizations', pattern=rf'^(organizations|{MICROSOFT_GUID})$')
+    client_id: str = Field(default='', max_length=36)
+    client_secret: SecretStr | None = None
+    refresh_token: SecretStr | None = None
+
+    def key(self):
+        return self.refresh_token.get_secret_value() if self.refresh_token else ''
+
+    @model_validator(mode='after')
+    def credentials(self):
+        if self.client_id and not re.fullmatch(MICROSOFT_GUID, self.client_id):
+            raise ValueError('Укажите Client ID приложения Microsoft Entra в формате UUID')
+        if self.enabled and not (self.client_id and self.client_secret and self.refresh_token):
+            raise ValueError('Сначала войдите в рабочую учётную запись Microsoft')
+        return self
+
+
+class ExchangeServerConfig(PasswordConnection):
+    url: str = Field(default='', max_length=512)
+    auth_mode: Literal['ntlm', 'basic'] = 'ntlm'
+
+    @field_validator('url')
+    @classmethod
+    def ews_endpoint(cls, value):
+        if not value:
+            return value
+        parsed = urlsplit(value)
+        if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None
+                or parsed.port not in (None, 443) or parsed.query or parsed.fragment
+                or parsed.path.rstrip('/').lower() not in ('', '/ews/exchange.asmx')
+                or any(c.isspace() or c in '\\' for c in value)):
+            raise ValueError('Укажите HTTPS-адрес Exchange или /EWS/Exchange.asmx на порту 443')
+        return 'https://' + parsed.netloc + '/EWS/Exchange.asmx'
+
+    @model_validator(mode='after')
+    def credentials(self):
+        if self.enabled and not (self.url and self.username and self.key()):
+            raise ValueError('Укажите сервер Exchange, логин и пароль')
         return self
 
 
@@ -209,6 +256,8 @@ class Connections(StrictModel):
     mailru_cloud: PasswordConnection = Field(default_factory=PasswordConnection)
     google_calendar: GoogleAPIConfig = Field(default_factory=GoogleAPIConfig)
     google_drive: GoogleAPIConfig = Field(default_factory=GoogleAPIConfig)
+    exchange_online: ExchangeOnlineConfig = Field(default_factory=ExchangeOnlineConfig)
+    exchange_server: ExchangeServerConfig = Field(default_factory=ExchangeServerConfig)
 
 
 class ChannelConfig(StrictModel):

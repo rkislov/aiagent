@@ -24,7 +24,7 @@ for tool, (source, action) in CLOUD_TOOLS.items():
     title, kind, _ = SOURCES[source]
     inputs, key, description = TOOL_FIELDS[kind][action]
     BUILTINS[tool] = Skill(name=tool, description=f'{title}. {description}', inputs=inputs,
-                           outputs={key: 'dict' if action == 'import' else 'list[dict]'},
+                           outputs={key: 'dict' if action in ('import', 'message') else 'list[dict]'},
                            irreversible=action == 'import')
     CONNECTION_FOR[tool] = source
 
