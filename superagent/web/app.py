@@ -28,6 +28,7 @@ from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
+from superagent.integrations.image_files import IMAGE_MIME, image_preview
 from superagent.integrations.legal_practice import PracticeRequest, uses_legal_practice
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
@@ -465,6 +466,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/files/{file_id}/download')
     def download_file(file_id: str):
         return office_download(file_id)
+
+    @app.get('/api/files/{file_id}/preview')
+    def preview_photo(file_id: str):
+        store = OfficeFiles(service.root)
+        if store.info(file_id)['extension'] not in IMAGE_MIME:
+            raise HTTPException(404, 'Превью доступно для изображений')
+        with store.open(file_id) as (info, stream):
+            preview = image_preview(stream, info['extension'])
+        return Response(preview, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/api/files/{file_id}/fragments/{index}')
     def file_fragment(file_id: str, index: int):

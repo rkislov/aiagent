@@ -23,7 +23,7 @@ def validate_images(values):
                 raise ValueError("Превышен размер фотографий")
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(io.BytesIO(raw)) as image:
+                with Image.open(io.BytesIO(raw), formats=(formats[header],)) as image:
                     if image.format != formats[header] or image.width * image.height > 16_000_000:
                         raise ValueError("Неверный формат или слишком большое разрешение фото")
                     image.verify()

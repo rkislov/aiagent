@@ -214,3 +214,18 @@ def pdf_entries(stream):
                 yield f'page/{page}/1', '', 'pdf_empty'
             for start in range(0, len(value), 3500):
                 yield f'page/{page}/{start // 3500 + 1}', value[start:start + 3500], kind
+
+
+def image_entries(extension, stream):
+    from .image_files import resized_image
+
+    with TemporaryDirectory(prefix='aiagent-image-') as temporary:
+        work = Path(temporary).resolve()
+        raster = work / 'image.png'
+        with resized_image(stream, extension, 3600) as image:
+            image.save(raster, 'PNG')
+        value = _run('tesseract', [str(raster), 'stdout', '-l', 'rus+eng'], work, 30).strip()
+    if not value:
+        yield 'image/1', '', 'image_empty'
+    for start in range(0, len(value), 3500):
+        yield f'image/{start // 3500 + 1}', value[start:start + 3500], 'image_ocr'

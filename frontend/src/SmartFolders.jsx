@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Activity, Download, FileText, FolderOpen, FolderPlus, Plus, Upload, Workflow} from 'lucide-react';
-import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile} from './officeUpload';
+import {Activity, Download, FileImage, FileText, FolderOpen, FolderPlus, Plus, Upload, Workflow} from 'lucide-react';
+import {WORKSPACE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile} from './officeUpload';
 import Progress from './Progress';
 
 const json = (method, body = {}) => ({method, body: JSON.stringify(body)});
@@ -152,7 +152,7 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
     const files = Array.from(event.target.files);
     event.target.value = '';
     if (!files.length) return;
-    run('Загружаем документы', async () => {
+    run('Загружаем файлы', async () => {
       const errors = [];
       for (const [index, file] of files.entries()) {
         setBusy(`Загружаем ${index + 1} из ${files.length} · ${file.name}`);
@@ -167,7 +167,7 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
   }
 
   return <div className="workspace-page">
-    <div className="page-heading"><div><h1>Умные папки</h1><p>Соберите документы по теме и подключайте их к диалогу.</p></div>
+    <div className="page-heading"><div><h1>Умные папки</h1><p>Соберите документы и фото по теме и подключайте их к диалогу.</p></div>
       <button type="button" className="button primary" disabled={!!busy} onClick={() => setForm({name: ''})}><FolderPlus size={18}/>Новая папка</button></div>
     {form && <form className="panel smart-folder-form" onSubmit={saveName}><label>Название папки<input autoFocus required maxLength={100}
       value={form.name} onChange={event => setForm({...form, name: event.target.value})}/></label>
@@ -181,15 +181,15 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
         <div className="source-form-heading"><h2>{folder.name}</h2><button className="button secondary" disabled={!!busy}
           onClick={() => setForm({id: folderId, name: folder.name})}>Переименовать</button></div>
         <div className="button-row source-actions">
-          <button type="button" className="button primary" disabled={!!busy} onClick={() => fileInput.current.click()}><Upload size={16}/>Загрузить документы</button>
-          <input ref={fileInput} type="file" multiple accept={OFFICE_FILE_ACCEPT} hidden aria-label="Выбрать документы" onChange={upload}/>
+          <button type="button" className="button primary" disabled={!!busy} onClick={() => fileInput.current.click()}><Upload size={16}/>Загрузить файлы</button>
+          <input ref={fileInput} type="file" multiple accept={WORKSPACE_FILE_ACCEPT} hidden aria-label="Выбрать документы или фото" onChange={upload}/>
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Открываем личные файлы', async () => {
             setSelectedFiles([]); setLibrary(await api('/files'));
           })}><Plus size={16}/>Из личных файлов</button>
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Подключаем папку', () => onConnect(folderId))}>
             {selected.includes(folderId) ? 'Перейти в диалог' : 'Подключить к диалогу'}</button>
         </div>
-        <p className="muted">Office, OpenDocument, PDF и текстовые файлы до {OFFICE_FILE_LIMIT_MIB} МиБ каждый.</p>
+        <p className="muted">Документы и фото HEIC, HEIF, JPEG, PNG или WebP до {OFFICE_FILE_LIMIT_MIB} МиБ на файл.</p>
         <FolderReview key={folderId} api={api} folder={folderId} reportError={reportError} agents={agents}
           models={models} onRuns={onRuns} notify={notify} display={display}
           preset={preset && (!preset.folder || preset.folder === folderId) ? preset : null}/>
@@ -202,13 +202,14 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
             onClick={() => run('Добавляем документы', async () => {await api(pathFor(folderId) + '/files', json('POST', {files: selectedFiles})); setLibrary(null); await reloadDocuments();})}>Добавить выбранные</button>
             <button type="button" className="button secondary" disabled={!!busy} onClick={() => setLibrary(null)}>Закрыть</button></div>
         </section>}
-        <ul className="smart-file-list">{documents.files.map(file => <li key={file.id}><FileText size={17}/><span>{file.name}</span>
+        <ul className="smart-file-list">{documents.files.map(file => <li key={file.id}>
+          {isImageFile(file) ? <><FileImage size={17}/><span><a href={imagePreviewUrl(file)} target="_blank" rel="noopener">{file.name}</a></span></> : <><FileText size={17}/><span>{file.name}</span></>}
           <a className="button secondary" href={file.url} aria-label={`Скачать ${file.name}`} title="Скачать"><Download size={15}/></a>
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Убираем документ', async () => {
             await api(pathFor(folderId) + '/files/' + file.id, json('DELETE')); await reloadDocuments();
           })}>Убрать из папки</button></li>)}</ul>
         {loading && <p role="status">Загружаем список…</p>}
-        {!loading && !documents.files.length && <p className="muted">В папке пока нет документов.</p>}
+        {!loading && !documents.files.length && <p className="muted">В папке пока нет файлов.</p>}
         {documents.next_offset >= 0 && <button className="button secondary" disabled={!!busy} onClick={() => run('Загружаем список', async () => {
           const next = await api(pathFor(folderId) + '/files?offset=' + documents.next_offset);
           setDocuments({...next, files: [...documents.files, ...next.files]});
