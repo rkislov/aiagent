@@ -36,6 +36,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Build and verify the Chrome native helper
-        shell: powershell
-        run: ./extensions/chrome-kad/test/windows-native.ps1
+        run: python extensions/chrome-kad/test/windows-native.py
