@@ -6,6 +6,7 @@ import re
 
 from .document_import import CONVERT_FORMATS, TEXT_MIME, convert_document, pdf_entries, text_entries
 from .office_files import OfficeFiles, check_package
+from .word_layout import add_body_tab, body_text
 
 OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline','office_compare_redline'}
 
@@ -43,14 +44,20 @@ def rows(value):
     return [[cell(v) for v in row] for row in value]
 
 
-def add_blocks(document,blocks, *, paragraph_alignment=None):
+def add_blocks(document,blocks, *, paragraph_alignment=None, body_tabs=False):
     if not isinstance(blocks,list) or len(blocks)>500:raise ValueError('Не более 500 блоков Word')
     for block in blocks:
         fields(block,{'type','text','level','rows'})
         kind=block.get('type')
         if kind=='paragraph':
-            paragraph = document.add_paragraph(text(block.get('text','')))
+            value = text(block.get('text',''))
+            paragraph = document.add_paragraph()
             paragraph.alignment = paragraph_alignment
+            if body_tabs and value.strip():
+                add_body_tab(paragraph)
+                value = value.lstrip(' \t')
+            if value:
+                paragraph.add_run(value)
         elif kind=='heading':
             level=block.get('level',1)
             if type(level) is not int or not 1<=level<=3:raise ValueError('Уровень заголовка: 1–3')
@@ -123,7 +130,7 @@ def add_excel_charts(sheet, specs, data):
         sheet.add_chart(chart, get_column_letter(sheet.max_column + 2) + str(2 + 16 * index))
 
 
-def create_bytes(extension,content):
+def create_bytes(extension,content, *, body_tabs=True):
     bounded(content)
     if extension=='docx':
         from docx import Document
@@ -133,7 +140,7 @@ def create_bytes(extension,content):
         document=Document()
         document.styles['Normal'].font.name='Arial';document.styles['Normal'].font.size=Pt(11)
         if content.get('title'):document.add_heading(text(content['title']),0)
-        add_blocks(document,content.get('blocks',[]), paragraph_alignment=WD_ALIGN_PARAGRAPH.JUSTIFY)
+        add_blocks(document,content.get('blocks',[]), paragraph_alignment=WD_ALIGN_PARAGRAPH.JUSTIFY, body_tabs=body_tabs)
     elif extension=='xlsx':
         from openpyxl import Workbook
         from openpyxl.styles import Font,PatternFill
@@ -271,7 +278,7 @@ def extract(extension,data):
     elif extension=='docx':
         from docx import Document
         document=Document(stream)
-        for i,p in enumerate(document.paragraphs):add(f'paragraph/{i+1}',p.text)
+        for i,p in enumerate(document.paragraphs):add(f'paragraph/{i+1}',body_text(p))
         for t,table in enumerate(document.tables):
             for i,row in enumerate(table.rows):
                 for j,c in enumerate(row.cells):add(f'table/{t+1}/{i+1}/{j+1}',c.text)

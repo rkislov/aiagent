@@ -71,7 +71,10 @@ def test_chat_creates_new_office_file_without_confirming_but_confirms_edits(plat
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         response = client.get(file['url'])
         assert response.is_success, response.text
-        assert Document(io.BytesIO(response.content)).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
+        paragraph = Document(io.BytesIO(response.content)).paragraphs[0]
+        assert paragraph.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
+        assert paragraph.runs[0]._r.xpath('./w:tab')
+        assert extract('docx', response.content)[0]['value'] == 'Первый отчёт'
 
 
 def test_office_cannot_access_another_root_and_rejects_active_content(platform,tmp_path):

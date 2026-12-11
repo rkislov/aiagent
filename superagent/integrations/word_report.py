@@ -7,6 +7,7 @@ from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
 from .document_sources import SOURCE_URL
+from .word_layout import add_body_tab
 
 
 MAX_REPORT_LENGTH = 500_000
@@ -113,6 +114,8 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
                 paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 if quote or depth:
                     paragraph.paragraph_format.left_indent = Inches(0.25 * (min(depth, 3) + int(quote)))
+                else:
+                    add_body_tab(paragraph)
             _inline(paragraph, node.children)
 
 

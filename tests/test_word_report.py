@@ -70,6 +70,8 @@ def test_attachment_answer_downloads_as_word_and_stays_private(platform, monkeyp
         assert report.paragraphs[0].style.name == 'Title'
         assert report.paragraphs[1].style.name == 'Heading 2'
         assert all(paragraph.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY for paragraph in report.paragraphs[2:])
+        assert report.paragraphs[2].runs[0]._r.xpath('./w:tab')
+        assert not report.paragraphs[3]._p.xpath('./w:r/w:tab')
         assert report.paragraphs[2].hyperlinks[0].url == 'https://example.com/reference'
         assert any(run.bold and run.text == 'два раздела' for run in report.paragraphs[2].runs)
         assert report.paragraphs[3].style.name == 'List Number'
@@ -90,7 +92,7 @@ def test_preexisting_agent_answer_can_be_downloaded(platform):
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         downloaded = client.get(f'/api/sessions/{agent.name}/old/messages/{message}/word')
         assert downloaded.is_success, downloaded.text
-        assert Document(io.BytesIO(downloaded.content)).paragraphs[0].text == 'Ранее сохранённый ответ.'
+        assert Document(io.BytesIO(downloaded.content)).paragraphs[0].text == '\tРанее сохранённый ответ.'
         assert client.get(f'/api/sessions/{agent.name}/other/messages/{message}/word').status_code == 404
 
 
