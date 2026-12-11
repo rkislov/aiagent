@@ -1,5 +1,6 @@
 """Read-only tools exposed by the current user's enabled connections."""
 from superagent.integrations.cloud_sources import SOURCES, TOOL_FIELDS
+from superagent.integrations.garant import GARANT_TOOLS
 
 CONNECTIONS = {
     'imap': ('Почта IMAP', ['imap_read']),
@@ -10,6 +11,7 @@ CONNECTIONS = {
     'confluence': ('Confluence', ['confluence_search', 'confluence_page']),
     'redmine': ('Redmine', ['redmine_issues', 'redmine_issue']),
     'bitrix24': ('Bitrix24', ['bitrix24_tasks', 'bitrix24_task', 'bitrix24_leads']),
+    'garant': ('ГАРАНТ', list(GARANT_TOOLS)),
 }
 CONNECTIONS.update({source: (title, [f'{source}_{action}' for action in TOOL_FIELDS[kind]])
                     for source, (title, kind, _) in SOURCES.items()})

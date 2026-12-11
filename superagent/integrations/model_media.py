@@ -65,7 +65,7 @@ def image_path(root,file_id):
     return path
 
 
-def generate_image(root,config,payload):
+def generate_image_bytes(config, payload, *, timeout=300):
     from PIL import Image
     settings=config.image_generation
     if not settings.enabled:raise ValueError('Генерация изображений выключена в настройках')
@@ -76,19 +76,24 @@ def generate_image(root,config,payload):
     if provider and urlsplit(provider.base_url).hostname=='api.openai.com' and settings.model in RETIRED_IMAGE_MODELS:raise ValueError('Модель '+settings.model+' снята с эксплуатации. Выберите доступную модель изображений в настройках.')
     prompt=payload['prompt'];size=payload['size']
     if not 1<=len(prompt.strip())<=10000 or size not in ('1024x1024','1536x1024','1024x1536'):raise ValueError('Нужен запрос до 10000 символов и размер 1024x1024, 1536x1024 или 1024x1536')
-    directory=Path(root).resolve()/'data/images'
-    if directory.is_symlink() or not directory.resolve().is_relative_to(Path(root).resolve()/'data'):raise ValueError('Недопустимое хранилище')
-    directory.mkdir(parents=True,exist_ok=True,mode=0o700)
-    if len(list(directory.glob('*.png')))>=100:raise ValueError('Достигнут предел: 100 изображений')
-    result=model_post(config,settings.provider,'/images/generations',{'model':settings.model,'prompt':prompt,'size':size,'n':1,'output_format':'png'},timeout=300)
+    result=model_post(config,settings.provider,'/images/generations',{'model':settings.model,'prompt':prompt,'size':size,'n':1,'output_format':'png'},timeout=timeout)
     try:
         data=base64.b64decode(result['data'][0]['b64_json'],validate=True)
         if len(data)>12_000_000:raise ValueError()
         with Image.open(io.BytesIO(data)) as image:
             if image.format!='PNG' or image.width*image.height>4_000_000:raise ValueError()
             image.verify()
-    except (ValueError,KeyError,IndexError,TypeError,OSError):raise ValueError('API не вернул допустимое PNG-изображение') from None
+    except (ValueError,KeyError,IndexError,TypeError,OSError,Image.DecompressionBombError):raise ValueError('API не вернул допустимое PNG-изображение') from None
+    return data
+
+
+def generate_image(root,config,payload):
+    directory=Path(root).resolve()/'data/images'
+    if directory.is_symlink() or not directory.resolve().is_relative_to(Path(root).resolve()/'data'):raise ValueError('Недопустимое хранилище')
+    directory.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if len(list(directory.glob('*.png')))>=100:raise ValueError('Достигнут предел: 100 изображений')
+    data=generate_image_bytes(config,payload)
     file_id=uuid4().hex
     path=directory/(file_id+'.png')
     with path.open('xb') as output:path.chmod(0o600);output.write(data)
-    return {'file':{'id':file_id,'name':'image-'+file_id[:8]+'.png','extension':'png','size':len(data),'url':'/api/images/'+file_id},'model':settings.model}
+    return {'file':{'id':file_id,'name':'image-'+file_id[:8]+'.png','extension':'png','size':len(data),'url':'/api/images/'+file_id},'model':config.image_generation.model}

@@ -8,6 +8,8 @@ const actionLabels = {
   rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',
   office_compare_redline: 'сохранить сравнение документов в Word', office_edit: 'сохранить отредактированную копию',
   image_generate: 'сгенерировать изображение', knowledge_index: 'добавить документ в базу знаний',
+  presentation_create: 'собрать презентацию', garant_search: 'выполнить поиск в ГАРАНТе',
+  garant_info: 'проверить реквизиты документа в ГАРАНТе', garant_excerpt: 'прочитать фрагмент документа в ГАРАНТе',
   knowledge_search: 'выполнить поиск по базе знаний', knowledge_forget: 'удалить документ из индекса базы знаний',
   ssh_run: 'выполнить команду на SSH-сервере', confluence_publish_release: 'опубликовать заметки о релизе в Confluence',
   jira_create_issue: 'создать задачу в Jira', jira_update_issue: 'изменить задачу в Jira',
@@ -26,6 +28,8 @@ const fields = {
   task: 'Задание', message: 'Запрос агенту', next_run_local: 'Следующий запуск', automatic_source_reading: 'Фоновое чтение источников',
   web_reading: 'Веб-доступ', action: 'Операция', operation: 'Операция', network: 'Сетевые адреса',
   filesystem: 'Пути к файлам', subprocess: 'Запуск программы', inventory: 'Список адресов и ожидаемых портов',
+  slide_count: 'Слайдов', image_count: 'Иллюстраций', illustrations: 'Описания для провайдера',
+  slide: 'Слайд', topic: 'Документ ГАРАНТа',
 };
 
 export function approvalTitle(row) {

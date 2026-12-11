@@ -7,6 +7,8 @@ TITLES = {
     'rss_read': 'прочитать публикации RSS', 'web_read': 'открыть веб-страницу', 'web_search': 'выполнить поиск в интернете',
     'office_read': 'прочитать документ', 'office_edit': 'сохранить отредактированную копию',
     'office_create': 'создать документ', 'office_compare': 'сравнить документы', 'image_generate': 'сгенерировать изображение',
+    'presentation_create': 'собрать презентацию', 'garant_search': 'выполнить поиск в ГАРАНТе',
+    'garant_info': 'проверить реквизиты документа в ГАРАНТе', 'garant_excerpt': 'прочитать фрагмент документа в ГАРАНТе',
     'knowledge_search': 'выполнить поиск по базе знаний', 'knowledge_index': 'добавить документ в базу знаний',
     'knowledge_forget': 'удалить документ из индекса', 'dialog_search': 'выполнить поиск по диалогам',
 }
@@ -20,7 +22,9 @@ for source in ('exchange_online', 'exchange_server'):
     })
 LABELS = {'folder': 'Папка', 'query': 'Запрос', 'limit': 'Максимум записей', 'name': 'Название', 'file_id': 'Файл',
           'start': 'Начало периода', 'end': 'Конец периода', 'notice': 'Что произойдёт', 'input': 'Параметры запроса',
-          'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер'}
+          'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер',
+          'slide_count': 'Слайдов', 'image_count': 'Иллюстраций', 'illustrations': 'Описания для провайдера',
+          'slide': 'Слайд', 'topic': 'Документ ГАРАНТа', 'api_url': 'Адрес API'}
 
 
 def _preview_lines(value, depth=0):

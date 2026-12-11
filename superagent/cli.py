@@ -97,6 +97,12 @@ def main():
                 from .integrations.catalog import BUILTINS
                 from .integrations.task_writes import WRITE_TOOLS
                 write_plan = app.runner.builtins.prepare_write(skill.name,payload) if skill.name in WRITE_TOOLS else None
+                presentation = None
+                config = app.config
+                if skill.name == 'presentation_create':
+                    from .integrations.presentation_design import presentation_events, validate_plan
+                    presentation = validate_plan(payload)
+                    console.print_json(data=presentation.preview(config))
                 if write_plan is not None: console.print_json(data=write_plan.preview)
                 protected = skill.name != 'office_create' and (skill.name in BUILTINS or skill.irreversible or skill.permissions.subprocess or skill.permissions.filesystem or skill.permissions.network)
                 approved = not protected or input(f"Execute {skill.name} with {skill.permissions.model_dump()}? [y/N] ").strip().lower() == "y"
@@ -105,7 +111,15 @@ def main():
                     app.audit.record(agent="__test__", kind="skill", skill=skill.name, input=payload, output={"error": "Confirmation denied"}, status="denied")
                     raise ValueError("Confirmation denied")
                 try:
-                    result = write_plan.execute(confirmed=True) if write_plan is not None else app.runner.builtins.run(skill.name, payload) if skill.name in BUILTINS else app.runner.executor.run(skill, payload, code)
+                    if presentation is not None:
+                        events = presentation_events(app.root, config, presentation, lambda: False)
+                        try:
+                            while True:
+                                next(events)
+                        except StopIteration as completed:
+                            result = completed.value
+                    else:
+                        result = write_plan.execute(confirmed=True) if write_plan is not None else app.runner.builtins.run(skill.name, payload) if skill.name in BUILTINS else app.runner.executor.run(skill, payload, code)
                 except Exception as exc:
                     app.audit.record(agent="__test__", kind="skill", skill=skill.name, input=payload, output={"error": str(exc)}, status="error", duration_ms=(time.monotonic()-started)*1000)
                     raise

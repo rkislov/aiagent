@@ -15,6 +15,8 @@ const catalog = {
     fields: ['url', 'edition', 'auth_mode', 'username', 'password']},
   confluence: {title: 'Confluence', group: 'work', icon: BookOpen, capability: 'Чтение страниц, публикация с подтверждением',
     fields: ['url', 'edition', 'auth_mode', 'username', 'password']},
+  garant: {title: 'ГАРАНТ', group: 'work', icon: BookOpen, capability: 'Поиск нормативных актов и чтение фрагментов',
+    fields: ['api_key']},
   redmine: {title: 'Redmine', group: 'work', icon: ClipboardList, capability: 'Чтение задач, запись с подтверждением',
     fields: ['url', 'auth_mode', 'username', 'password']},
   bitrix24: {title: 'Битрикс24', group: 'work', icon: Workflow, capability: 'Задачи и лиды CRM',
@@ -93,6 +95,8 @@ function SourceField({source, name, entry, onChange}) {
     label = entry.auth_mode === 'bearer' ? 'Персональный токен (PAT)' : entry.edition === 'cloud' ? 'API-токен Atlassian' : label;
   } else if (source === 'redmine' && entry.auth_mode === 'api_key' && name === 'password') {
     label = 'API-ключ Redmine';
+  } else if (source === 'garant' && name === 'api_key') {
+    label = 'API-токен «Гарант Коннект»';
   }
   const options = name === 'auth_mode'
     ? (source === 'redmine' ? {basic: 'Логин и пароль', api_key: 'API-ключ'}
@@ -113,6 +117,9 @@ function SourceField({source, name, entry, onChange}) {
         placeholder={secret && entry[name + '_present'] ? 'Сохранён. Заполните, если хотите заменить' : undefined}
         onChange={event => onChange(name === 'port' ? (event.target.value === '' ? '' : event.target.valueAsNumber) : event.target.value)}/>}
     {hints[name] && <small className="source-hint">{hints[name]}</small>}
+    {source === 'garant' && name === 'api_key' && <small className="source-hint">
+      Токен выдаёт ваша обслуживающая организация ГАРАНТа.
+    </small>}
   </label>;
 }
 
