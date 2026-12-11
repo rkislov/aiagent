@@ -4,7 +4,8 @@ import json
 import math
 import re
 
-from .document_import import CONVERT_FORMATS, TEXT_MIME, convert_document, pdf_entries, text_entries
+from .document_import import CONVERT_FORMATS, TEXT_MIME, convert_document, image_entries, pdf_entries, text_entries
+from .image_files import IMAGE_MIME
 from .office_files import OfficeFiles, check_package
 from .word_layout import add_body_tab, body_text
 
@@ -272,6 +273,9 @@ def extract(extension,data):
     if extension == 'pdf':
         for path, value, kind in pdf_entries(stream):
             add(path, value, kind=kind)
+    elif extension in IMAGE_MIME:
+        for path, value, kind in image_entries(extension, stream):
+            add(path, value, kind=kind)
     elif extension in TEXT_MIME:
         for path, value, kind in text_entries(extension, stream):
             add(path, value, kind=kind)
@@ -370,7 +374,7 @@ def run_office(root,name,payload):
     if name=='office_read':
         start,limit=payload['offset'],payload['limit']
         if not 0<=start<=20000 or not 1<=limit<=500:raise ValueError('offset: 0–20000; limit: 1–500')
-        if row['extension'] == 'pdf':
+        if row['extension'] == 'pdf' or row['extension'] in IMAGE_MIME:
             # Keep each model response within a predictable size even with a large limit.
             stop = start
             characters = 0
@@ -380,7 +384,10 @@ def run_office(root,name,payload):
                     break
                 characters += length
                 stop += 1
-            scope = 'PDF по страницам. pdf_ocr — результат распознавания, pdf_empty — страница без распознанного текста.'
+            if row['extension'] in IMAGE_MIME:
+                scope = 'Распознанный текст изображения. image_empty — текст не распознан.'
+            else:
+                scope = 'PDF по страницам. pdf_ocr — результат распознавания, pdf_empty — страница без распознанного текста.'
         else:
             stop = start + limit
             scope = 'Текст, таблицы и формулы. Формулы не пересчитываются.'

@@ -1,6 +1,6 @@
 import React,{useState,useRef,useEffect,useLayoutEffect} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle,UsersRound} from 'lucide-react';
-import {OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, uploadOfficeFile, validateOfficeFile} from './officeUpload';
+import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
 
@@ -10,16 +10,19 @@ const dictationStatus = {
  stopping:'Завершаю распознавание…',
 };
 
-async function photo(file){
- if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15_000_000)throw Error('Выберите JPEG, PNG или WebP размером до 15 МБ');
- const bitmap=await createImageBitmap(file);
- try{
-  const scale=Math.min(1,1536/Math.max(bitmap.width,bitmap.height));
-  const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
-  const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-  let data;for(const quality of [.85,.7,.5,.3]){data=canvas.toDataURL('image/jpeg',quality);if(data.length<=400023)return {name:file.name,url:data};}
-  throw Error('Фото слишком детализировано. Выберите изображение меньшего размера.');
- }finally{bitmap.close();}
+async function photo(file, signal){
+ if(!isImageFile(file))throw Error('Выберите HEIC, HEIF, JPEG, PNG или WebP');
+ const uploaded = await uploadOfficeFile(file, signal);
+ const response = await fetch(imagePreviewUrl(uploaded), {signal});
+ if (!response.ok) throw Error('Не удалось подготовить превью фотографии');
+ const blob = await response.blob();
+ const url = await new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(Error('Не удалось прочитать превью фотографии'));
+  reader.readAsDataURL(blob);
+ });
+ return {name: uploaded.name, url};
 }
 
 const noFiles = [];
@@ -62,7 +65,16 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   if(images.length+files.length>4){reportError(Error('Можно прикрепить до четырёх фотографий'));return;}
   const signal=lifetime.current.signal;
   setLoading(true);
-  try{const selected=await Promise.all(files.map(photo));if(!signal.aborted)setImages(current=>[...current,...selected].slice(0,4));}
+  try{
+   const errors=[];
+   for(const file of files){
+    try {
+     const selected=await photo(file,signal);
+     if(!signal.aborted)setImages(current=>[...current,selected].slice(0,4));
+    }catch(error){if(signal.aborted)return;errors.push(`${file.name}: ${error.message}`);}
+   }
+   if(errors.length)throw Error(errors.join('\n'));
+  }
   catch(error){if(!signal.aborted)reportError(error)}
   finally{if(!signal.aborted)setLoading(false)}
  }
@@ -129,9 +141,9 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
-  <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={choose}/>
+  <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
-   <button type="button" className="composer-tool" title="Прикрепить фото (до 4). После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||team||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
+   <button type="button" className="composer-tool" title="Прикрепить до четырёх фото HEIC, HEIF, JPEG, PNG или WebP. После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||team||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
    {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"

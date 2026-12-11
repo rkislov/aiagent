@@ -20,6 +20,7 @@ from .document_import import (
     CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, MAX_FILE, MAX_FILE_MIB, ODF_MIME,
     OOXML_IMPORT_PARTS, TEXT_MIME, decode_text,
 )
+from .image_files import IMAGE_MIME, check_image
 
 MAX_EXPANDED_MIB = 2 * MAX_FILE_MIB
 MAX_STORAGE_BYTES = 1024 ** 3
@@ -27,7 +28,7 @@ COPY_CHUNK_SIZE = 1024 * 1024
 HYPERLINK_PREFIXES = ('https://', 'http://', 'mailto:', 'consultantplus://')
 MIME = {'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'} | IMPORT_MIME
+        'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'} | IMPORT_MIME | IMAGE_MIME
 OOXML_PARTS = {'docx': 'word/document.xml', 'xlsx': 'xl/workbook.xml',
                'pptx': 'ppt/presentation.xml'} | OOXML_IMPORT_PARTS
 ANALYSIS_VERSION = 1
@@ -113,6 +114,12 @@ def _check_package(stream, size, extension):
 
 
 def _check_non_zip(stream, extension):
+    if extension in IMAGE_MIME:
+        try:
+            check_image(stream, extension)
+        except ValueError as exc:
+            raise OfficeFileError(str(exc)) from None
+        return
     head = stream.read(1024)
     if extension == 'pdf':
         valid = b'%PDF-' in head
@@ -187,8 +194,9 @@ class OfficeFiles:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != row['sha256']:
                 raise ValueError('Содержимое файла изменилось')
             stream.seek(0)
-            _check_package(stream, size, row['extension'])
-            stream.seek(0)
+            if row['extension'] not in IMAGE_MIME:
+                _check_package(stream, size, row['extension'])
+                stream.seek(0)
             yield row, stream
 
     def read(self,file_id):
@@ -199,7 +207,7 @@ class OfficeFiles:
         from .office import extract
 
         extension = row['extension']
-        if extension != 'pdf' and extension not in CONVERT_FORMATS:
+        if extension != 'pdf' and extension not in CONVERT_FORMATS and extension not in IMAGE_MIME:
             return extract(extension, stream)
         key = (row['id'], row['sha256'], ANALYSIS_VERSION)
         with self.connect() as db:

@@ -4,6 +4,7 @@ import json
 import re
 
 from .document_import import CONVERT_FORMATS
+from .image_files import IMAGE_MIME
 
 
 MARKER = re.compile(r'\[\[D([1-9][0-9]{0,5})\]\]')
@@ -16,6 +17,8 @@ def location_label(extension, entry):
     kind, *indices = parts
     if extension == 'pdf':
         return f'страница {indices[0]}'
+    if extension in IMAGE_MIME:
+        return f'распознанный текст, фрагмент {indices[0]}'
     if extension == 'txt':
         return f'строка {indices[0]}'
     if extension in {'csv', 'tsv'}:
