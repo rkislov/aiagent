@@ -41,6 +41,13 @@ def run_practice(runner, agent, session_id, question, draft, cancelled, progress
         if stop():
             return
         store = OfficeFiles(runner.registry.root)
+        if draft.browser_text:
+            source = draft.browser_text
+            hit = legal_practice.evidence(source.url, [(None, source.text)], draft.query, draft.quote)
+            if hit:
+                confirmed.append(hit)
+            else:
+                unverified[source.url] = 'В переданном тексте совпадение не найдено.'
         if draft.uploaded_copy and not any(hit.url == draft.uploaded_copy.url for hit in confirmed):
             copied, reason = legal_practice.check_copy(store, draft)
             if copied:
@@ -63,8 +70,10 @@ def run_practice(runner, agent, session_id, question, draft, cancelled, progress
         yield {'type': 'error', 'error': error}
         return
 
-    summary = {'file': file, 'verified': sum(not hit.copy for hit in confirmed),
-               'verified_from_copy': sum(hit.copy for hit in confirmed), 'without_citation': len(unverified)}
+    summary = {'file': file, 'verified': 0 if draft.browser_text else sum(not hit.copy for hit in confirmed),
+               'verified_from_copy': sum(hit.copy for hit in confirmed),
+               'verified_from_browser_text': len(confirmed) if draft.browser_text else 0,
+               'without_citation': len(unverified)}
     runner.audit.record(agent=agent.name, kind='skill', skill=REPORT_SKILL, output=summary, session_id=session_id,
                         duration_ms=(time.monotonic() - started) * 1000)
     message_id = memory.append(session_id, {'role': 'assistant', 'content': markdown, '_speaker': agent.name, '_files': [file]})

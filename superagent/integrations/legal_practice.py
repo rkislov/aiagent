@@ -34,11 +34,25 @@ class PracticeCopy(StrictModel):
         return court_url(value)[0]
 
 
+class PracticeBrowserText(StrictModel):
+    url: str = Field(max_length=1600)
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=300_000)]
+
+    @field_validator('url')
+    @classmethod
+    def validate_url(cls, value):
+        url, source, kind = court_url(value)
+        if (source, kind) != ('kad', 'pdf'):
+            raise ValueError('Укажите ссылку на судебный акт КАД')
+        return url
+
+
 class PracticeRequest(StrictModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=350)]
     quote: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ''
     links: list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)]] = Field(default_factory=list, max_length=3)
     uploaded_copy: PracticeCopy | None = None
+    browser_text: PracticeBrowserText | None = None
     specific_act: bool = False
 
     @field_validator('links')
@@ -47,9 +61,12 @@ class PracticeRequest(StrictModel):
         return list(dict.fromkeys(court_url(link)[0] for link in links))
 
     @model_validator(mode='after')
-    def require_specific_pdf(self):
-        if self.specific_act and (not self.uploaded_copy or court_url(self.uploaded_copy.url)[1:] != ('kad', 'pdf')):
-            raise ValueError('Для чтения выбранного акта нужен его PDF')
+    def validate_specific_act(self):
+        if self.browser_text and (not self.specific_act or self.uploaded_copy or self.links):
+            raise ValueError('Текст из Chrome можно использовать для одного выбранного акта')
+        if self.specific_act and not self.browser_text:
+            if not self.uploaded_copy or court_url(self.uploaded_copy.url)[1:] != ('kad', 'pdf'):
+                raise ValueError('Для чтения выбранного акта нужен его PDF или текст из Chrome')
         return self
 
 
@@ -210,7 +227,9 @@ def report(draft, candidates, verified, unverified):
     parts = ['# Судебный акт КАД' if draft.specific_act else '# Подборка судебной практики',
              f'Дата проверки {checked_at}', f'**Запрос.** {_escape(draft.query)}']
     if draft.quote:
-        if any(not entry.copy for entry in verified):
+        if draft.browser_text and verified:
+            parts.append('Точное совпадение цитаты найдено в тексте из вкладки Chrome.')
+        elif any(not entry.copy for entry in verified):
             parts.append('Точное совпадение введённой цитаты найдено в опубликованном акте.')
         elif verified:
             parts.append('Точное совпадение введённой цитаты найдено в загруженной копии.')
@@ -219,7 +238,7 @@ def report(draft, candidates, verified, unverified):
         if verified:
             parts.append('Совпадение учитывает переносы строк и пробелы. Смысл и применимость цитаты требуют отдельной оценки.')
     for source, label in SOURCES.items():
-        if draft.specific_act and source != court_url(draft.uploaded_copy.url)[1]:
+        if draft.specific_act and source != 'kad':
             continue
         parts += [f'## {label}', candidates[source][1]]
         found = [entry for entry in verified if court_url(entry.url)[1] == source]
@@ -228,7 +247,9 @@ def report(draft, candidates, verified, unverified):
         for item in found:
             page = f', стр. {item.page}' if item.page else ''
             href = item.url + (f'#page={item.page}' if item.page and not item.copy else '')
-            if item.copy:
+            if draft.browser_text:
+                parts.append(f'**{_escape(item.heading)}.** Сверено по переданному тексту из Chrome. [Открыть акт в КАД]({href})')
+            elif item.copy:
                 parts.append(f'**{_escape(item.heading)}{page}.** Сверено по загруженной копии. [Указанная ссылка на акт]({href})')
             else:
                 parts.append(f'**{_escape(item.heading)}{page}.** [Текст акта]({href})')
@@ -237,6 +258,9 @@ def report(draft, candidates, verified, unverified):
         parts.append('## Проверено без подтверждения цитаты')
         for index, (url, reason) in enumerate(unverified.items(), 1):
             parts.append(f'- [Источник {index}]({url}) — {_escape(reason)}')
-    parts.append(f'Проверен текстовый слой первых {MAX_PDF_PAGES} страниц PDF. '
-                 'Подборка фиксирует найденные фрагменты. Применимость к спору и дальнейшее обжалование проверяются отдельно.')
+    if draft.browser_text:
+        parts.append('Проверен текст, переданный из открытой вкладки. Нумерация страниц и полнота текста отдельно не проверялись.')
+    else:
+        parts.append(f'Проверен текстовый слой первых {MAX_PDF_PAGES} страниц PDF. '
+                     'Подборка фиксирует найденные фрагменты. Применимость к спору и дальнейшее обжалование проверяются отдельно.')
     return '\n\n'.join(parts)

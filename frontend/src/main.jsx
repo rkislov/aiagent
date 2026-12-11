@@ -402,15 +402,16 @@ function App({accountMenu}) {
     if (restoreInput && courtRequest) setInput(courtRequest.text);
     setCourtRequest(null);
   }
-  async function readCourtAct({file, url}) {
+  async function readCourtAct({file, url, text}) {
     const request = new AbortController();
     courtUpload.current = request;
     try {
-      const saved = await uploadOfficeFile(file, request.signal);
+      const source = file ? {uploaded_copy: {file_id: (await uploadOfficeFile(file, request.signal)).id, url}} :
+        {browser_text: {text, url}};
       if (request.signal.aborted) return;
       finishCourtRequest();
       await send(courtRequest.text, [], webEnabled, [], false, null, null, {
-        query: courtRequest.query, quote: courtRequest.quote, uploaded_copy: {file_id: saved.id, url}, specific_act: true,
+        query: courtRequest.query, quote: courtRequest.quote, ...source, specific_act: true,
       });
     } catch (error) {
       if (!request.signal.aborted) {finishCourtRequest(true); reportError(error);}
