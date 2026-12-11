@@ -8,8 +8,8 @@ from . import agent_templates
 from .models import Agent, MemoryConfig
 
 
-MAIL = ('imap', 'gmail', 'yandex_mail', 'mailru_mail')
-CALENDAR = ('caldav', 'google_calendar', 'yandex_calendar', 'mailru_calendar')
+MAIL = ('imap', 'gmail', 'yandex_mail', 'mailru_mail', 'exchange_online', 'exchange_server')
+CALENDAR = ('caldav', 'google_calendar', 'yandex_calendar', 'mailru_calendar', 'exchange_online', 'exchange_server')
 
 
 @dataclass(frozen=True)
@@ -125,7 +125,7 @@ CATALOG = {item.id: item for item in (
              (MORNING,),
              'Собери новую почту и календарь на сегодня из доступных подключений или из переданных материалов. '
              'Сопоставь сроки и встречи, предупреди о конфликтах и предложи три приоритета дня. Назови использованные источники.',
-             ('office_read',), MAIL + CALENDAR,
+             ('office_read',), tuple(dict.fromkeys(MAIL + CALENDAR)),
              schedule='Собери утреннюю сводку из доступной почты и календаря. Укажи срочные дела и предстоящие встречи.'),
     Template('excel_analyst', 'Аналитик Excel', 'Данные',
              'Таблица Excel и вопрос к данным', 'Сводная таблица, расчёты и графики в отчёте',

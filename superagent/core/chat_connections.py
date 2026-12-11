@@ -14,9 +14,26 @@ CONNECTIONS = {
 CONNECTIONS.update({source: (title, [f'{source}_{action}' for action in TOOL_FIELDS[kind]])
                     for source, (title, kind, _) in SOURCES.items()})
 
+INBOX_TOOLS = {
+    'imap': 'imap_read',
+    **{source: f'{source}_{"read" if kind == "imap" else "inbox"}'
+       for source, (_, kind, _) in SOURCES.items() if kind in ('imap', 'exchange')},
+}
+
 
 def available(config):
-    return [{'id': name, 'title': title, 'enabled': bool(getattr(config.connections, name).enabled), 'tools': tools[:]} for name, (title, tools) in CONNECTIONS.items()]
+    return [{'id': name, 'title': title, 'enabled': bool(getattr(config.connections, name).enabled),
+             'tools': tools[:], 'inbox': name in INBOX_TOOLS} for name, (title, tools) in CONNECTIONS.items()]
+
+
+def inbox_call(config, allowed):
+    for source, tool in INBOX_TOOLS.items():
+        connection = getattr(config.connections, source)
+        if tool in allowed and connection.enabled:
+            arguments = ({'folder': connection.folders[0], 'query': 'ALL', 'limit': 10}
+                         if hasattr(connection, 'folders') else {'unread': False, 'limit': 10})
+            return tool, arguments
+    raise ValueError('Включите почтовое подключение в настройках диалога.')
 
 
 def tools_for(config, selected=None):

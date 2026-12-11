@@ -9,6 +9,14 @@ TITLES = {
     'knowledge_search': 'выполнить поиск по базе знаний', 'knowledge_index': 'добавить документ в базу знаний',
     'knowledge_forget': 'удалить документ из индекса', 'dialog_search': 'выполнить поиск по диалогам',
 }
+for source in ('exchange_online', 'exchange_server'):
+    TITLES.update({
+        f'{source}_inbox': 'прочитать входящие письма Exchange',
+        f'{source}_message': 'прочитать письмо Exchange',
+        f'{source}_calendars': 'посмотреть список календарей Exchange',
+        f'{source}_calendar': 'прочитать события календаря Exchange',
+        f'{source}_contacts': 'прочитать личные контакты Exchange',
+    })
 LABELS = {'folder': 'Папка', 'query': 'Запрос', 'limit': 'Максимум записей', 'name': 'Название', 'file_id': 'Файл',
           'start': 'Начало периода', 'end': 'Конец периода', 'notice': 'Что произойдёт', 'input': 'Параметры запроса',
           'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер'}

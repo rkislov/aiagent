@@ -26,9 +26,14 @@ def update(service, draft):
     for section in ('providers', 'connections', 'channels'):
         for name, entry in draft.get(section, {}).items():
             old = previous[section].get(name, {})
+            exchange_fields = {field for field in ('tenant_id', 'client_id') if field in entry and entry[field] != old.get(field)
+                               } if section == 'connections' and name == 'exchange_online' else set()
             for key in SECRETS:
                 entry.pop(key + '_present', None)
-                if key in old and not entry.get(key): entry[key] = old[key]
+                if key in old and not entry.get(key) and not (key == 'client_secret' and 'client_id' in exchange_fields):
+                    entry[key] = old[key]
+            if exchange_fields:
+                entry.update(enabled=False, refresh_token=None)
     candidate = Config.model_validate({**previous, **draft})
     candidate._model_pool=service.config._model_pool.copy()
     candidate._record_usage=service.config._record_usage

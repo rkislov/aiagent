@@ -147,7 +147,7 @@ export default function QuickActions({api, agents, onRun, disabled, reportError}
             <label>Краткое описание<input maxLength={160} value={editing.action.description} onChange={event => change('description', event.target.value)}/></label>
             <label>При нажатии<select value={editing.action.mode} onChange={event => change('mode', event.target.value)}>
               <option value="prompt">Отправить запрос</option><option value="draft">Подготовить запрос в поле ввода</option>
-              <option value="inbox">Разобрать почту IMAP</option></select></label>
+              <option value="inbox">Разобрать входящие письма</option></select></label>
             {editing.action.mode === 'draft' && <label>Агент<select value={editing.action.agent || ''} onChange={event => change('agent', event.target.value || null)}>
               <option value="">Текущий агент или обычный чат</option>
               {editing.action.agent && !agents.some(agent => agent.name === editing.action.agent) &&

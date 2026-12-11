@@ -376,6 +376,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_mcp_connections(app, service, registry_lock)
     from superagent.web.google_cloud import register_google_cloud
     register_google_cloud(app, service, registry_lock)
+    from superagent.web.exchange import register_exchange
+    register_exchange(app, service, registry_lock, tests_lock)
 
     async def upload_office_binary(request, name):
         async with office_upload_slots:
