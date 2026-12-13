@@ -1,5 +1,6 @@
 import {APP_ORIGIN, MAX_ACT_TEXT, MAX_PDF, documentsInCase, fetchAct, parseCourtUrl, sameAct, selectedActText} from './court.mjs';
 import {nativePermission, nativeReader, supportsNativeReader} from './native.mjs';
+import {connectGarant} from './garant.mjs';
 
 const selectionCommand = 'aiagent-kad-act-selection';
 chrome.runtime.onInstalled.addListener(() => {
@@ -10,8 +11,12 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.runtime.onConnectExternal.addListener(port => {
-  if (port.name !== 'aiagent-kad-v1' || port.sender?.origin !== APP_ORIGIN || !port.sender.tab?.id) {
+  if (!['aiagent-kad-v1', 'aiagent-garant-v1'].includes(port.name) || port.sender?.origin !== APP_ORIGIN || !port.sender.tab?.id) {
     port.disconnect();
+    return;
+  }
+  if (port.name === 'aiagent-garant-v1') {
+    connectGarant(port);
     return;
   }
   let target, browserTab, selected, running, readingTab = false, closed = false, revision = 0;

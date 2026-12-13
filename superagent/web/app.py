@@ -30,6 +30,7 @@ from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
 from superagent.integrations.image_files import IMAGE_MIME, image_preview
 from superagent.integrations.legal_practice import PracticeRequest, uses_legal_practice
+from superagent.integrations.garant import BrowserResult
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
@@ -77,6 +78,7 @@ class ChatRequest(StrictModel):
     quick_action: Literal['inbox'] | None = None
     contract_team: ContractTeamSelection | None = None
     legal_practice: PracticeRequest | None = None
+    garant_browser: bool = False
 
     @field_validator("images")
     @classmethod
@@ -111,6 +113,7 @@ class Pending:
     cancelled: threading.Event | None = None
     owner: str | None = None
     word_run: str | None = None
+    browser_result: dict | None = None
 
 
 def create_app(platform: Platform | None = None, root: Path | None = None, *, authentication: bool = True):
@@ -1118,6 +1121,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 raise HTTPException(404,"Confirmation not found")
             if item is None or not approval_open(item):
                 raise HTTPException(404, "Confirmation expired or already resolved")
+            if decision.approved and 'garant_browser' in item.details:
+                raise HTTPException(409, 'Для этого действия ожидается результат из вкладки ГАРАНТа.')
             if word_run is not None and (item.word_run != word_run or item.details['skill'] not in {'office_read', 'office_redline'}):
                 raise HTTPException(404, 'Подтверждение не относится к этому запросу Word')
             if decision.repair and (decision.approved or not any(
@@ -1132,6 +1137,21 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.post("/api/confirmations/{approval_id}")
     def decide(approval_id: str, decision: Decision, request: Request):
         return decide_confirmation(approval_id, decision, request)
+
+    @app.post('/api/confirmations/{approval_id}/garant')
+    def receive_garant(approval_id: str, result: BrowserResult, request: Request):
+        requester = request.state.user['id'] if auth else None
+        with pending_lock:
+            item = pending.get(approval_id)
+            if item is None or item.owner != requester or 'garant_browser' not in item.details or not approval_open(item):
+                raise HTTPException(404, 'Запрос к ГАРАНТу истёк или уже завершён.')
+            config = service.config.connections.garant
+            if not config.enabled or config.auth_mode != 'browser':
+                raise HTTPException(409, 'Обновились настройки ГАРАНТа. Повторите запрос в диалоге.')
+            item.browser_result = result.for_request(item.details['garant_browser'])
+            item.approved = True
+            item.event.set()
+        return {'ok': True}
 
     def find_poll_run(run_id, request, *, word=False):
         with streams_lock:
@@ -1223,6 +1243,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         code_mode = getattr(request.state, 'code_mode', None)
         is_word = word_file or getattr(request.state, 'user', {}).get('word')
         source = 'word' if is_word else 'vscode' if code_mode else 'api' if client_token else 'chat'
+        garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
         if draft.contract_team:
             if not draft.conversation or draft.quick_action or client_token or word_file or code_agent or code_mode or draft.images:
@@ -1280,14 +1301,16 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             approved = not expired and item.approved and not cancellation.is_set()
             repair = not expired and item.repair and not cancellation.is_set()
             emit({'type': 'confirmation_result', 'id': event['id'], 'approved': approved, 'expired': expired, 'repair': repair})
+            if approved and item.browser_result is not None:
+                return item.browser_result
             return 'repair' if repair else approved
 
         def worker():
             try:
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():

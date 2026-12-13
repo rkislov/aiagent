@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {BookOpen, Calendar, ClipboardList, Globe, Mail, Rss, Search, Server, Shield, Workflow} from 'lucide-react';
 import ConnectionWizard from './ConnectionWizard';
 import Progress from './Progress';
+import GarantChrome from './GarantChrome';
 
 const catalog = {
   imap: {title: 'Почта IMAP', group: 'communication', icon: Mail, capability: 'Чтение и поиск писем',
@@ -16,7 +17,7 @@ const catalog = {
   confluence: {title: 'Confluence', group: 'work', icon: BookOpen, capability: 'Чтение страниц, публикация с подтверждением',
     fields: ['url', 'edition', 'auth_mode', 'username', 'password']},
   garant: {title: 'ГАРАНТ', group: 'work', icon: BookOpen, capability: 'Поиск нормативных актов и чтение фрагментов',
-    fields: ['api_key']},
+    fields: ['auth_mode', 'api_key']},
   redmine: {title: 'Redmine', group: 'work', icon: ClipboardList, capability: 'Чтение задач, запись с подтверждением',
     fields: ['url', 'auth_mode', 'username', 'password']},
   bitrix24: {title: 'Битрикс24', group: 'work', icon: Workflow, capability: 'Задачи и лиды CRM',
@@ -99,7 +100,8 @@ function SourceField({source, name, entry, onChange}) {
     label = 'API-токен «Гарант Коннект»';
   }
   const options = name === 'auth_mode'
-    ? (source === 'redmine' ? {basic: 'Логин и пароль', api_key: 'API-ключ'}
+    ? (source === 'garant' ? {browser: 'Логин и пароль в Chrome', api: 'Гарант Коннект'}
+      : source === 'redmine' ? {basic: 'Логин и пароль', api_key: 'API-ключ'}
       : {basic: 'Логин и пароль / API-токен', bearer: 'Персональный токен (PAT)'})
     : choices[name];
   const hideUsername = ['jira', 'confluence', 'redmine'].includes(source) && entry.auth_mode !== 'basic';
@@ -141,7 +143,8 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
   const entry = drafts[name] || sources[name];
   const result = results[name];
   const changed = Boolean(drafts[name]);
-  const checkable = !['ssh', 'shodan'].includes(name);
+  const garantBrowser = name === 'garant' && entry.auth_mode === 'browser';
+  const checkable = !['ssh', 'shodan'].includes(name) && !garantBrowser;
   const wizardOpen = wizard === name;
 
   function applySaved(updated) {
@@ -234,7 +237,17 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
                 onChange={event => change('enabled', event.target.checked)}/>Включено</label>
             </div>
           </div>
-          {sourceFields(definition.fields)}
+          {sourceFields(garantBrowser ? ['auth_mode'] : definition.fields)}
+          {garantBrowser && <>
+            <p className="muted">Войдите с логином и паролем на сайте ГАРАНТа. Поиск и чтение документов используют открытую вкладку Chrome.</p>
+            <div className="button-row source-actions">
+              <a className="button secondary" href="https://internet.garant.ru/" target="_blank" rel="noopener noreferrer">Войти в ГАРАНТ</a>
+              <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome</a>
+            </div>
+            {entry.enabled && <GarantChrome label="Проверить подключение в Chrome"
+              request={{action: 'search', query: 'Гражданский кодекс Российской Федерации', limit: 1}}
+              onResult={() => {}}/>}
+          </>}
           {definition.advanced && <details className="source-advanced">
             <summary>Дополнительные параметры</summary>
             {sourceFields(definition.advanced)}

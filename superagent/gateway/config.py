@@ -237,7 +237,15 @@ class ShodanConfig(StrictModel):
 
 class GarantConfig(StrictModel):
     enabled: bool = False
+    auth_mode: Literal['browser', 'api'] = 'browser'
     api_key: SecretStr | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def preserve_api_connections(cls, value):
+        if isinstance(value, dict) and 'auth_mode' not in value and value.get('api_key'):
+            return {**value, 'auth_mode': 'api'}
+        return value
 
     def key(self):
         return self.api_key.get_secret_value().strip() if self.api_key else ''

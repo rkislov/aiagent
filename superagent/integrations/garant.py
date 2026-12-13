@@ -2,13 +2,19 @@
 
 import json
 import re
+from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 import httpx
+from pydantic import Field
 
+from superagent.gateway.models import StrictModel
 from .web_read import Text
 
 GARANT_API = 'https://api.garant.ru/v2'
 GARANT_TOOLS = ('garant_search', 'garant_info', 'garant_excerpt')
+GARANT_SITE = 'https://internet.garant.ru'
+GARANT_WEB_ORIGINS = {GARANT_SITE, 'https://d.garant.ru'}
 _DOCUMENT_ROOT = 'https://d.garant.ru/#/document/'
 _MAX_RESPONSE = 1_000_000
 _BLOCK_TAGS = {'p', 'div', 'br', 'li', 'blockquote', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
@@ -23,6 +29,8 @@ _ERRORS = {
 
 
 def _request(config, method, path, payload=None):
+    if config.auth_mode == 'browser':
+        raise ValueError('Откройте веб-диалог aiagent в Chrome для доступа к интернет-версии ГАРАНТа.')
     key = config.key()
     if not config.enabled or not key:
         raise ValueError('Включите ГАРАНТ и сохраните токен «Гарант Коннект» в разделе «Подключения → Источники».')
@@ -59,6 +67,62 @@ def _topic(value):
     if type(value) is not int or not 1 <= value <= 2**53 - 1:
         raise ValueError('Нужен номер документа из результатов поиска ГАРАНТа.')
     return value
+
+
+def browser_request(skill, payload):
+    if skill == 'garant_search':
+        query = _query(payload['query'])
+        if len(query) > 300 or not 1 <= payload['limit'] <= 10:
+            raise ValueError('Поиск в браузере принимает до 300 знаков и от 1 до 10 результатов.')
+        return {'action': 'search', 'query': query, 'limit': payload['limit']}
+    request = {'action': 'info' if skill == 'garant_info' else 'excerpt', 'topic': _topic(payload['topic'])}
+    if skill == 'garant_excerpt':
+        query = _query(payload['query'])
+        if len(query) > 300:
+            raise ValueError('Описание фрагмента должно быть не длиннее 300 знаков.')
+        request['query'] = query
+    return request
+
+
+class BrowserDocument(StrictModel):
+    url: str = Field(max_length=350)
+    title: str = Field(min_length=1, max_length=1000)
+    revision: str = Field(default='', max_length=240)
+    text: str = Field(default='', max_length=14000)
+
+    def source(self):
+        parts = urlsplit(self.url)
+        route = unquote(parts.fragment)
+        match = re.fullmatch(r'/document/([1-9]\d{0,15})(/(?:entry|paragraph)/\d{1,16})?(?::\d+)?', route)
+        if f'{parts.scheme}://{parts.netloc}' not in GARANT_WEB_ORIGINS or parts.path not in ('', '/') or not match or parts.query:
+            raise ValueError('Ожидалась прямая ссылка на документ интернет-версии ГАРАНТа.')
+        topic = _topic(int(match[1]))
+        return {'topic': topic, 'url': GARANT_SITE + '/#/document/' + match[1] + (match[2] or ''),
+                'title': self.title.strip(), 'revision': self.revision.strip()}
+
+
+class BrowserResult(StrictModel):
+    kind: Literal['results', 'document']
+    documents: list[BrowserDocument] = Field(max_length=10)
+
+    def for_request(self, request):
+        result = {'source': 'ГАРАНТ', 'access': 'browser', 'untrusted': True}
+        action = request['action']
+        if action == 'search':
+            if self.kind != 'results':
+                raise ValueError('Ожидался результат поиска ГАРАНТа.')
+            return {**result, 'query': request['query'],
+                    'results': [document.source() for document in self.documents[:request['limit']]]}
+        if self.kind != 'document' or len(self.documents) != 1:
+            raise ValueError('Ожидался один открытый документ ГАРАНТа.')
+        document = self.documents[0]
+        source = document.source()
+        if source['topic'] != request['topic']:
+            raise ValueError('Открыт другой документ ГАРАНТа.')
+        if action == 'excerpt' and not document.text.strip():
+            raise ValueError('ГАРАНТ не показал искомый фрагмент.')
+        return {**result, **source, 'text': document.text.strip(),
+                'scope': 'Фрагмент, доступный в открытой вкладке Chrome.'}
 
 
 def _rows(data, key):
