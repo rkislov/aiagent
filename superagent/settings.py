@@ -3,7 +3,7 @@ from .gateway.config import Config, credential_entries
 from .gateway.registry import atomic_write
 import yaml
 
-SECRETS = ('api_key', 'password', 'secret', 'client_secret', 'refresh_token')
+SECRETS = ('api_key', 'password', 'secret', 'client_secret', 'refresh_token', 'browser_login')
 
 def unpack(value):
     if isinstance(value, SecretStr): return value.get_secret_value()
@@ -30,6 +30,8 @@ def update(service, draft):
                                } if section == 'connections' and name == 'exchange_online' else set()
             for key in SECRETS:
                 entry.pop(key + '_present', None)
+                if key == 'browser_login' and key in entry:
+                    continue
                 if key in old and not entry.get(key) and not (key == 'client_secret' and 'client_id' in exchange_fields):
                     entry[key] = old[key]
             if exchange_fields:
