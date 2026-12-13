@@ -1,6 +1,45 @@
+import {loginPublicKey, openGarantLogin} from './garant-credentials.mjs';
+
 export const garantOrigins = ['https://internet.garant.ru', 'https://d.garant.ru'];
 export const garantPermission = {origins: garantOrigins.map(origin => origin + '/*')};
 const loginOrigin = 'https://account.garant.ru';
+const loginPermission = {origins: [loginOrigin + '/*']};
+export const garantSetupPermission = {origins: [...garantPermission.origins, ...loginPermission.origins]};
+
+export async function submitGarantLogin(login, attempted) {
+  const isLoginPage = () => location.origin === 'https://account.garant.ru' && location.pathname === '/login';
+  if (!isLoginPage()) return null;
+  const visible = field => field?.getClientRects().length > 0;
+  const fieldFor = selector => Array.from(document.querySelectorAll(selector)).find(visible);
+  if (fieldFor('input[autocomplete="one-time-code"], iframe[src*="captcha"]')) return 'manual';
+  const password = fieldFor('input[type="password"][autocomplete="current-password"], input[type="password"][name="password"]');
+  const username = fieldFor('input[name="username"][autocomplete="username"]');
+  const step = password ? 'password' : username ? 'username' : null;
+  if (!step || attempted.includes(step)) return null;
+  const field = password || username;
+  const form = field.form;
+  const button = form && Array.from(form.elements).find(control => control.type === 'submit' && visible(control));
+  if (!button || (button.getAttribute('formtarget') || form.target || '_self') !== '_self') return null;
+  const action = new URL(button.getAttribute('formaction') || form.action, location.href);
+  if (action.origin !== location.origin) return 'manual';
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  function fill(input, value) {
+    setValue.call(input, value);
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  if (username?.form === form) fill(username, login.username);
+  if (password) fill(password, login.password);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  if (!isLoginPage() || !form.isConnected || button.disabled) return null;
+  // The account site handles its GET form in JavaScript. Prevent native
+  // submission of its fields into the address bar if that handler is absent.
+  const preventGet = event => {if (event.target === form) event.preventDefault();};
+  const method = (button.getAttribute('formmethod') || form.method).toLowerCase();
+  if (method !== 'post') window.addEventListener('submit', preventGet, true);
+  try {form.requestSubmit(button);}
+  finally {window.removeEventListener('submit', preventGet, true);}
+  return step;
+}
 
 // Runs against the rendered search and document views in the authorised tab.
 export function readGarantPage(request, origins, submitSearch) {
@@ -111,6 +150,7 @@ function requestFrom(message) {
 
 export function connectGarant(port) {
   let closed = false, started = false, browserTab, submitted = false, jumped = false;
+  let login, loginRequested = false, loginReceived = false, loginMismatch = false;
   let lastStatus, manualCheck = false;
   port.onDisconnect.addListener(() => {closed = true;});
   function publish(message) {
@@ -129,14 +169,38 @@ export function connectGarant(port) {
     const deadline = Date.now() + 235000;
     let activeSince = Date.now();
     let sawLogin = false, restoredDocument = false;
+    const attempted = [];
+    let submittedAt = 0, firstLoginAt = 0;
     while (!closed && Date.now() < deadline) {
       const tab = await chrome.tabs.get(browserTab);
       const origin = tab.url && new URL(tab.url).origin;
       if (origin === loginOrigin) {
         sawLogin = true;
-        status('login');
+        firstLoginAt ||= Date.now();
         activeSince = Date.now();
+        if (!await chrome.permissions.contains(loginPermission)) {
+          status('login_permission');
+        } else if (!loginRequested) {
+          loginRequested = true;
+          status('credentials');
+        } else if (login && tab.status === 'complete') {
+          const [view] = await chrome.scripting.executeScript({target: {tabId: browserTab},
+            func: submitGarantLogin, args: [login, attempted]}).catch(() => []);
+          if (['username', 'password'].includes(view?.result)) {
+            attempted.push(view.result);
+            submittedAt = Date.now();
+          }
+          if (view?.result === 'manual' || Date.now() - (submittedAt || firstLoginAt) > 16000) {
+            login = null;
+            status('login_manual');
+          } else {
+            status('signing_in');
+          }
+        } else if (loginReceived && lastStatus !== 'login_manual') {
+          status(loginMismatch ? 'login_device' : 'login');
+        }
       } else if (garantOrigins.includes(origin) && tab.status === 'complete') {
+        login = null;
         const [view] = await chrome.scripting.executeScript({
           target: {tabId: browserTab}, func: readGarantPage, args: [request, garantOrigins, !submitted && !manualCheck],
         }).catch(() => []);
@@ -181,12 +245,19 @@ export function connectGarant(port) {
       if (closed) return;
       if (message?.type === 'setup') {
         await chrome.runtime.openOptionsPage();
+      } else if (message?.type === 'login-key') {
+        publish({status: 'login-key', ...await loginPublicKey()});
+      } else if (message?.type === 'credentials' && loginRequested && !loginReceived) {
+        loginReceived = true;
+        try {login = await openGarantLogin(message.login);}
+        catch {login = null;}
+        loginMismatch = !!message.login && !login;
       } else if (message?.type === 'focus' && browserTab) {
         await chrome.tabs.update(browserTab, {active: true});
       } else if (message?.type === 'read' && browserTab) {
         manualCheck = true;
       } else if (message?.type === 'open' && !started) {
-        if (!await chrome.permissions.contains(garantPermission)) {
+        if (!await chrome.permissions.contains(garantSetupPermission)) {
           status('permission');
           return;
         }

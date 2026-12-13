@@ -48,7 +48,7 @@ export default function PendingApprovals({api, revision, onDecision, reportError
     {rows.map(row => <article key={row.id} className="pending-approval">
       <strong>{approvalTitle(row)}</strong>
       {row.word_review ? <WordReview review={row.word_review}/> : <ApprovalDetails row={row}/>}
-      {row.garant_browser && <GarantChrome request={row.garant_browser}
+      {row.garant_browser && <GarantChrome api={api} request={row.garant_browser}
         label={row.garant_browser.action === 'search' ? 'Найти в ГАРАНТе через Chrome' : 'Прочитать в ГАРАНТе через Chrome'}
         onResult={async result => {
           await api('/confirmations/' + row.id + '/garant', {method: 'POST', body: JSON.stringify(result)});

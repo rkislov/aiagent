@@ -1153,6 +1153,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             item.event.set()
         return {'ok': True}
 
+    @app.get('/api/connections/garant/browser-login')
+    def garant_browser_login():
+        config = service.config.connections.garant
+        if not config.enabled or config.auth_mode != 'browser':
+            raise HTTPException(409, 'Включите вход в ГАРАНТ через Chrome в настройках подключения.')
+        login = config.browser_login
+        return JSONResponse({'login': login.model_dump() if login else None}, headers={'Cache-Control': 'no-store'})
+
     def find_poll_run(run_id, request, *, word=False):
         with streams_lock:
             item = poll_runs.get(run_id)

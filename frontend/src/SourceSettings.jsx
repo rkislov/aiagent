@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {BookOpen, Calendar, ClipboardList, Globe, Mail, Rss, Search, Server, Shield, Workflow} from 'lucide-react';
 import ConnectionWizard from './ConnectionWizard';
 import Progress from './Progress';
-import GarantChrome from './GarantChrome';
+import GarantChrome, {protectGarantLogin} from './GarantChrome';
 
 const catalog = {
   imap: {title: 'Почта IMAP', group: 'communication', icon: Mail, capability: 'Чтение и поиск писем',
@@ -96,8 +96,8 @@ function SourceField({source, name, entry, onChange}) {
     label = entry.auth_mode === 'bearer' ? 'Персональный токен (PAT)' : entry.edition === 'cloud' ? 'API-токен Atlassian' : label;
   } else if (source === 'redmine' && entry.auth_mode === 'api_key' && name === 'password') {
     label = 'API-ключ Redmine';
-  } else if (source === 'garant' && name === 'api_key') {
-    label = 'API-токен «Гарант Коннект»';
+  } else if (source === 'garant') {
+    label = ({api_key: 'API-токен «Гарант Коннект»', username: 'Логин ГАРАНТа', password: 'Пароль ГАРАНТа'})[name] || label;
   }
   const options = name === 'auth_mode'
     ? (source === 'garant' ? {browser: 'Логин и пароль в Chrome', api: 'Гарант Коннект'}
@@ -114,6 +114,7 @@ function SourceField({source, name, entry, onChange}) {
       value={list ? value.join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
       onChange={event => onChange(list ? event.target.value.split('\n') : event.target.value)}/>
       : <input type={secret ? 'password' : name === 'port' ? 'number' : 'text'} value={value ?? ''}
+        maxLength={source === 'garant' && name === 'username' ? 100 : source === 'garant' && name === 'password' ? 512 : undefined}
         min={name === 'port' ? 1 : undefined} max={name === 'port' ? 65535 : undefined}
         required={name === 'port'} autoComplete={secret ? 'new-password' : 'off'}
         placeholder={secret && entry[name + '_present'] ? 'Сохранён. Заполните, если хотите заменить' : undefined}
@@ -175,6 +176,16 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
     try {
       if (changed) {
         const payload = {...entry};
+        if (name === 'garant') {
+          const username = payload.username?.trim() || '';
+          const password = payload.password || '';
+          delete payload.username;
+          delete payload.password;
+          if (garantBrowser && (username || password)) {
+            if (!username || !password) throw new Error('Укажите логин и пароль ГАРАНТа.');
+            payload.browser_login = await protectGarantLogin(username, password);
+          }
+        }
         for (const field of ['folders', 'calendars', 'entities', 'commands']) {
           if (payload[field]) payload[field] = payload[field].filter(line => line.trim());
         }
@@ -237,14 +248,17 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
                 onChange={event => change('enabled', event.target.checked)}/>Включено</label>
             </div>
           </div>
-          {sourceFields(garantBrowser ? ['auth_mode'] : definition.fields)}
+          {sourceFields(garantBrowser ? ['auth_mode', 'username', 'password'] : definition.fields)}
           {garantBrowser && <>
-            <p className="muted">Войдите с логином и паролем на сайте ГАРАНТа. Поиск и чтение документов используют открытую вкладку Chrome.</p>
+            <p className="muted">{entry.browser_login_present && entry.browser_login !== null
+              ? 'Данные входа сохранены. Заполните оба поля, чтобы заменить их.'
+              : 'Сохраните данные, чтобы aiagent входил в ГАРАНТ в этом профиле Chrome.'}</p>
             <div className="button-row source-actions">
-              <a className="button secondary" href="https://internet.garant.ru/" target="_blank" rel="noopener noreferrer">Войти в ГАРАНТ</a>
-              <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome</a>
+              <a className="button secondary" href="/static/aiagent-chrome-kad.zip" download>Скачать расширение Chrome 0.1.7</a>
+              {entry.browser_login_present && entry.browser_login !== null && <button className="button secondary" type="button"
+                onClick={() => change('browser_login', null)}>Удалить данные входа</button>}
             </div>
-            {entry.enabled && <GarantChrome label="Проверить подключение в Chrome"
+            {entry.enabled && !changed && <GarantChrome api={api} label="Проверить подключение в Chrome"
               request={{action: 'search', query: 'Гражданский кодекс Российской Федерации', limit: 1}}
               onResult={() => {}}/>}
           </>}

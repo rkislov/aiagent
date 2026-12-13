@@ -235,10 +235,18 @@ class ShodanConfig(StrictModel):
         return self.api_key.get_secret_value().strip() if self.api_key else ''
 
 
+class GarantBrowserLogin(StrictModel):
+    key_id: str = Field(pattern=r'^[a-f0-9-]{36}$')
+    wrapped_key: str = Field(pattern=r'^[A-Za-z0-9+/]{342}==$')
+    iv: str = Field(pattern=r'^[A-Za-z0-9+/]{16}$')
+    ciphertext: str = Field(min_length=24, max_length=4600, pattern=r'^[A-Za-z0-9+/]+={0,2}$')
+
+
 class GarantConfig(StrictModel):
     enabled: bool = False
     auth_mode: Literal['browser', 'api'] = 'browser'
     api_key: SecretStr | None = None
+    browser_login: GarantBrowserLogin | None = None
 
     @model_validator(mode='before')
     @classmethod

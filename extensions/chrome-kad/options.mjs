@@ -1,5 +1,5 @@
 import {nativeReader, nativePermission, supportsNativeReader} from './native.mjs';
-import {garantPermission} from './garant.mjs';
+import {garantSetupPermission} from './garant.mjs';
 
 const button = document.querySelector('#enable');
 const status = document.querySelector('#status');
@@ -48,7 +48,7 @@ function showGarant(allowed) {
   }
 }
 garantButton.addEventListener('click', async () => {
-  try {showGarant(await chrome.permissions.request(garantPermission));}
+  try {showGarant(await chrome.permissions.request(garantSetupPermission));}
   catch {garantStatus.textContent = 'Chrome не смог выдать доступ. Повторите на этой странице.';}
 });
-void chrome.permissions.contains(garantPermission).then(showGarant);
+void chrome.permissions.contains(garantSetupPermission).then(showGarant);

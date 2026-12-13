@@ -32,7 +32,7 @@ def test_garant_settings_search_metadata_and_excerpt(platform, monkeypatch):
     client = TestClient(create_app(platform, authentication=False), base_url='http://localhost')
     path = '/api/connections/settings/garant'
     setting = client.put(path, json={'enabled': True, 'auth_mode': 'api', 'api_key': 'test-garant-secret'}).json()
-    assert setting == {'enabled': True, 'auth_mode': 'api', 'api_key_present': True}
+    assert setting == {'enabled': True, 'auth_mode': 'api', 'api_key_present': True, 'browser_login_present': False}
     assert client.post(path + '/check', json={}).json() == {'ok': True, 'sample_count': 1}
     hub = platform.runner.builtins
     search = hub.run('garant_search', {'query': 'ГК РФ', 'limit': 1})
@@ -88,3 +88,22 @@ def test_garant_browser_uses_only_validated_browser_results(platform, monkeypatc
                 break
             time.sleep(.01)
         assert any(event['type'] == 'done' and event['content'] == 'Результаты получены.' for event in events)
+
+
+def test_garant_settings_keep_encrypted_login_separate_from_public_settings(platform):
+    encrypted = {'key_id': 'a' * 36, 'wrapped_key': 'A' * 342 + '==', 'iv': 'A' * 16, 'ciphertext': 'A' * 24}
+    client = TestClient(create_app(platform, authentication=False), base_url='http://localhost')
+    settings = '/api/connections/settings/garant'
+    login = '/api/connections/garant/browser-login'
+    response = client.put(settings, json={'enabled': True, 'browser_login': encrypted})
+    assert response.json()['browser_login_present']
+    assert 'browser_login' not in response.json()
+    assert 'browser_login' not in client.get('/api/settings').json()['connections']['garant']
+    result = client.get(login)
+    assert result.json() == {'login': encrypted} and result.headers['cache-control'] == 'no-store'
+    assert client.put(settings, json={'enabled': False}).status_code == 200
+    assert client.get(login).status_code == 409
+    assert client.put(settings, json={'enabled': True}).json()['browser_login_present']
+    assert client.get(login).json() == {'login': encrypted}
+    assert not client.put(settings, json={'browser_login': None}).json()['browser_login_present']
+    assert client.get(login).json() == {'login': None}
