@@ -1,6 +1,8 @@
 import {parseCourtUrl} from '../../extensions/chrome-kad/court.mjs';
 
 export function legalChatRequest(text) {
+  if (/(?:^|[^\p{L}])(?:в|через|из)\s+(?:систем[еуые]\s+)?[«"]?гарант(?:е|а)?(?!\p{L})/iu.test(text) ||
+      /https:\/\/(?:internet|d)\.garant\.ru\//i.test(text)) return null;
   if (!/подбер|подобр|найд|найти|откро|откры|прочт|прочита|свер|посмотр|проверь|проверить|разбер|проанализир|собер|выгруз|word|docx/i.test(text)) return null;
   const courtLink = [...text.matchAll(/https:\/\/[^\s"<>\])]+/g)]
     .map(match => parseCourtUrl(match[0].replace(/[,.!?;:]+$/, ''))).find(Boolean);

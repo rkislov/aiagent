@@ -1,4 +1,5 @@
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -30,8 +31,8 @@ def test_garant_settings_search_metadata_and_excerpt(platform, monkeypatch):
     monkeypatch.setattr(garant, 'httpx', fake)
     client = TestClient(create_app(platform, authentication=False), base_url='http://localhost')
     path = '/api/connections/settings/garant'
-    setting = client.put(path, json={'enabled': True, 'api_key': 'test-garant-secret'}).json()
-    assert setting == {'enabled': True, 'api_key_present': True}
+    setting = client.put(path, json={'enabled': True, 'auth_mode': 'api', 'api_key': 'test-garant-secret'}).json()
+    assert setting == {'enabled': True, 'auth_mode': 'api', 'api_key_present': True}
     assert client.post(path + '/check', json={}).json() == {'ok': True, 'sample_count': 1}
     hub = platform.runner.builtins
     search = hub.run('garant_search', {'query': 'ГК РФ', 'limit': 1})
@@ -43,3 +44,47 @@ def test_garant_settings_search_metadata_and_excerpt(platform, monkeypatch):
     config.api_key = SecretStr('bad\0secret')
     with pytest.raises(ValueError, match='без префикса Bearer'):
         garant.search(config, 'ГК', 1)
+
+
+def test_garant_browser_uses_only_validated_browser_results(platform, monkeypatch):
+    class Model:
+        def chat(self, messages, tools):
+            output = next((message for message in messages if message['role'] == 'tool'), None)
+            if output:
+                data = json.loads(output['content'])
+                assert data['access'] == 'browser' and data['results'][0]['topic'] == 123
+                return {'role': 'assistant', 'content': 'Результаты получены.'}
+            assert 'garant_search' in {tool['function']['name'] for tool in tools}
+            return {'role': 'assistant', 'tool_calls': [{'id': 'search', 'function': {
+                'name': 'garant_search', 'arguments': json.dumps({'query': 'ГК РФ', 'limit': 1})}}]}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: Model())
+    monkeypatch.setattr(garant, 'search', lambda *_: pytest.fail('A browser connection must not call the REST API'))
+    app = create_app(platform, authentication=False)
+    with TestClient(app, base_url='http://localhost') as client:
+        settings = client.put('/api/connections/settings/garant', json={'enabled': True}).json()
+        assert settings['auth_mode'] == 'browser' and not settings['api_key_present']
+        launch = client.post('/api/chat', json={'conversation': True, 'message': 'Найди ГК РФ в ГАРАНТе',
+                                               'garant_browser': True, 'transport': 'poll'}).json()
+        run = '/api/chat/runs/' + launch['run_id']
+        deadline = time.monotonic() + 4
+        approval = None
+        while time.monotonic() < deadline and approval is None:
+            approval = next((event for event in client.get(run).json()['events'] if event['type'] == 'confirmation'), None)
+            time.sleep(.01)
+        assert approval and approval['garant_browser'] == {'action': 'search', 'query': 'ГК РФ', 'limit': 1}
+        endpoint = '/api/confirmations/' + approval['id']
+        assert client.post(endpoint, json={'approved': True}).status_code == 409
+        result = {'kind': 'results', 'documents': [{'url': 'https://other.invalid/#/document/123', 'title': 'Кодекс'}]}
+        assert client.post(endpoint + '/garant', json=result).status_code == 400
+        result['documents'][0]['url'] = 'https://internet.garant.ru/#%2Fdocument%2F123%2Fentry%2F0%3A1'
+        assert client.post(endpoint + '/garant', json=result).status_code == 200
+        assert client.post(endpoint + '/garant', json=result).status_code == 404
+        events = []
+        while time.monotonic() < deadline:
+            response = client.get(run).json()
+            events.extend(response['events'])
+            if response['done']:
+                break
+            time.sleep(.01)
+        assert any(event['type'] == 'done' and event['content'] == 'Результаты получены.' for event in events)

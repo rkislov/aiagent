@@ -1,4 +1,5 @@
 import {nativeReader, nativePermission, supportsNativeReader} from './native.mjs';
+import {garantPermission} from './garant.mjs';
 
 const button = document.querySelector('#enable');
 const status = document.querySelector('#status');
@@ -37,3 +38,17 @@ button.addEventListener('click', async () => {
 });
 
 if (supported) void show();
+
+const garantButton = document.querySelector('#enable-garant');
+const garantStatus = document.querySelector('#garant-status');
+function showGarant(allowed) {
+  if (allowed) {
+    garantStatus.textContent = 'Доступ разрешён. Вернитесь в aiagent.';
+    garantButton.disabled = true;
+  }
+}
+garantButton.addEventListener('click', async () => {
+  try {showGarant(await chrome.permissions.request(garantPermission));}
+  catch {garantStatus.textContent = 'Chrome не смог выдать доступ. Повторите на этой странице.';}
+});
+void chrome.permissions.contains(garantPermission).then(showGarant);
