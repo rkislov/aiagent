@@ -1,10 +1,12 @@
 # Развёртывание
 
+Начните с [руководства по установке](../docs/installation.md). Для новой пользовательской службы из `~/aiagent` выполните `bash install.sh --server --domain ai.example.org`, заменив домен. Сценарий создаст администратора при пустой базе. Далее приведены сведения для ручной установки.
+
 Приложение слушает только `127.0.0.1`. Перед ним должен находиться HTTPS reverse proxy.
 В приватном `config.yaml` владельца сервера задайте разрешённые имена:
 
 ```yaml
-web_hosts: [localhost, 127.0.0.1, ai.kislovs.ru]
+web_hosts: [localhost, 127.0.0.1, ai.example.org]
 ```
 
 Прокси должен сохранять `Host`, выставлять `X-Forwarded-Proto: https` и
@@ -22,7 +24,7 @@ web_hosts: [localhost, 127.0.0.1, ai.kislovs.ru]
 
 ## FESS
 
-На сервере с FESS создайте отдельный site для `ai.kislovs.ru` и backend
+На сервере с FESS создайте отдельный site для `ai.example.org` и backend
 `http://127.0.0.1:8081`. Не изменяйте существующие сайты. Если перед FESS стоит
 SNI-маршрутизатор, добавьте домен в маршрут к TLS listener FESS. После появления
 DNS A-записи выпустите сертификат ACME HTTP-01 в FESS, назначьте его новому
