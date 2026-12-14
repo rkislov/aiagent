@@ -41,3 +41,29 @@ jobs:
           python-version: '3.11'
       - name: Build and verify the Chrome native helper
         run: python extensions/chrome-kad/test/windows-native.py
+  desktop-client:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: win32
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: extensions/desktop-client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: extensions/desktop-client/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run package -- ${{ matrix.platform }} x64
+      - if: matrix.platform == 'win32'
+        run: node test/launch.mjs dist/aiagent-win32-x64/aiagent.exe
+      - if: matrix.platform == 'linux'
+        run: xvfb-run -a node test/launch.mjs dist/aiagent-linux-x64/aiagent

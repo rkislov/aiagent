@@ -95,6 +95,11 @@ class ChatRequest(StrictModel):
     session_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,80}$")
 
 
+class MaskedDocumentRequest(StrictModel):
+    model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$", max_length=256)
+    message: str = Field(min_length=1, max_length=100_000)
+
+
 class ImportConversation(StrictModel):
     agent: str
     session_id: str = Field(pattern=r'^[a-zA-Z0-9_-]{1,80}$')
@@ -268,7 +273,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response.headers["Content-Security-Policy"] = OUTLOOK_CSP
         else:
             response.headers["X-Frame-Options"] = "DENY"
-            response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+            connect = "'self' http://127.0.0.1:* http://[::1]:*" if path == '/' else "'self'"
+            response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {connect}; img-src 'self' data:; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ValueError)
@@ -1361,7 +1367,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         code_mode = getattr(request.state, 'code_mode', None)
         is_word = word_file or getattr(request.state, 'user', {}).get('word')
         source = 'word' if is_word else 'vscode' if code_mode else 'api' if client_token else 'chat'
-        masked_document = source == 'api' and getattr(request.state, 'masked_document', False)
+        masked_document = source in ('api', 'chat') and getattr(request.state, 'masked_document', False)
         garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
         if draft.contract_team:
@@ -1508,6 +1514,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             item.event.set()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post('/api/privacy/runs', status_code=202)
+    async def process_masked_document(draft: MaskedDocumentRequest, request: Request):
+        request.state.masked_document = True
+        response = await chat(ChatRequest(
+            model=draft.model, message=draft.message, conversation=True, transport='poll',
+            connections=[], web_enabled=False, knowledge_collections=[],
+        ), request)
+        response.status_code = 202
+        response.headers['Cache-Control'] = 'no-store'
+        return response
 
     app.mount("/static", StaticFiles(directory=static), name="static")
 

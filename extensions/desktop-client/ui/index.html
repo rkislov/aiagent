@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aiagent</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <aside class="surface" id="sidebar" aria-label="Боковая панель">
+    <strong class="brand"><img src="icon.png" alt="">aiagent</strong>
+    <nav aria-label="Рабочая область">
+      <button id="new" data-idle>＋ Новый диалог</button>
+      <button id="catalog-link" data-idle>Процессы</button>
+      <button id="resume" hidden data-idle>Продолжить процесс</button>
+    </nav>
+    <details open>
+      <summary>Диалоги</summary>
+      <ul id="history"></ul>
+    </details>
+  </aside>
+  <main>
+    <header class="surface toolbar">
+      <button id="toggle-sidebar" type="button" aria-controls="sidebar" aria-expanded="true">☰ <span>ai</span></button>
+      <strong id="screen-title">Чат</strong>
+      <div class="themes" role="group" aria-label="Тема оформления">
+        <button data-theme="light" data-idle>Светлая</button>
+        <button data-theme="dark" data-idle>Тёмная</button>
+        <button data-theme="auto" data-idle>Авто</button>
+      </div>
+      <button id="open-settings" data-idle>Настройки</button>
+    </header>
+    <section id="chat" class="screen" aria-label="Диалог">
+      <div id="chat-empty"><img src="icon.png" alt=""><h1>С чего начнём?</h1>
+        <p>Напишите сообщение или перетащите документы для приватной обработки.</p></div>
+      <ol id="messages" aria-label="Сообщения"></ol>
+      <form class="composer surface" id="chat-form">
+        <textarea id="message" rows="3" maxlength="100000" aria-label="Сообщение" placeholder="Напишите сообщение"></textarea>
+        <div class="actions">
+          <button type="button" id="attach" data-idle>Открыть документы</button>
+          <label class="inline">Источник<select id="provider" data-idle><option value="ollama">Ollama · локально</option><option value="aiagent">aiagent</option><option value="direct">Внешний API</option></select></label>
+          <button class="primary trailing" id="send" data-idle>Отправить</button>
+        </div>
+      </form>
+    </section>
+    <section id="catalog" class="screen content" hidden>
+      <h1>Процессы</h1>
+      <div class="cards">
+        <button class="surface card" data-workflow="mask" data-idle><strong>Обезличивание документов</strong><span>Проверить замены перед обработкой.</span></button>
+        <button class="surface card" data-workflow="contract" data-idle><strong>Проверка договора</strong><span>Свести риски и вопросы по договору и приложениям.</span></button>
+        <button class="surface card" data-workflow="summary" data-idle><strong>Сводка по документам</strong><span>Собрать факты, сроки и обязательства.</span></button>
+      </div>
+    </section>
+    <section id="workflow" class="screen content" hidden>
+      <h1 id="workflow-title">Обезличивание документов</h1>
+      <section id="drop-zone" class="surface">
+        <p><strong>Перетащите документы сюда</strong><br>TXT, DOCX и PDF с текстовым слоем</p>
+        <button id="choose" data-idle>Выбрать файлы</button>
+      </section>
+      <ul id="documents" aria-label="Документы"></ul>
+      <details class="surface paste">
+        <summary>Вставить текст вместо файла</summary>
+        <textarea id="pasted" rows="5" maxlength="100000" aria-label="Исходный текст" placeholder="Вставьте текст документа" data-idle></textarea>
+      </details>
+      <label>Задача<textarea id="task" rows="3" maxlength="4000" data-idle></textarea></label>
+      <div class="actions">
+        <label class="inline">Обработка<select id="workflow-provider" data-idle><option value="aiagent">aiagent</option><option value="ollama">Ollama · локально</option><option value="direct">Внешний API</option></select></label>
+        <button id="prepare" class="primary trailing" data-idle>Подготовить замены</button>
+      </div>
+      <div class="surface review" id="review" hidden>
+        <h2>Проверка замен</h2>
+        <p id="replacement-count"></p>
+        <label>Задача<pre id="masked-task"></pre></label>
+        <label>Документы<pre id="masked-document"></pre></label>
+        <form class="actions" id="conceal-form">
+          <input id="fragment" maxlength="2000" aria-label="Фрагмент для замены" placeholder="Скрыть дополнительный фрагмент" required data-idle>
+          <button data-idle>Заменить</button>
+        </form>
+        <label class="check"><input type="checkbox" id="confirmed" data-idle> Я проверил текст задачи и документов перед обработкой</label>
+        <button id="process" class="primary" data-idle>Обработать документ</button>
+      </div>
+      <div class="surface review" id="result" hidden>
+        <h2>Результат</h2>
+        <pre id="answer"></pre>
+        <div class="actions">
+          <button id="copy-result" data-idle>Скопировать</button>
+          <button id="export" class="primary" data-idle>Сохранить Word</button>
+        </div>
+      </div>
+    </section>
+    <footer id="progress" hidden aria-label="Ход операции">
+      <span role="status" id="status"></span>
+      <button id="cancel" class="stop" hidden>Остановить</button>
+    </footer>
+  </main>
+  <dialog id="settings">
+    <form id="settings-form" class="settings">
+      <div class="actions"><h2>Настройки</h2><button class="trailing" id="close-settings" type="button">Закрыть</button></div>
+      <fieldset><legend>Локальная Ollama</legend>
+        <label>Адрес<input id="local-address" value="http://127.0.0.1:11434" required></label>
+        <label>Модель<input id="local-model" list="local-models" required><datalist id="local-models"></datalist></label>
+        <button type="button" id="test-local">Проверить Ollama</button>
+      </fieldset>
+      <fieldset><legend>Сервер aiagent</legend>
+        <label>Адрес<input id="ai-address" type="url" required></label>
+        <label>Модель<input id="ai-model" list="ai-models" required><datalist id="ai-models"></datalist></label>
+        <label>Личный токен<input id="ai-token" type="password" maxlength="128" autocomplete="off"></label>
+        <p id="token-state"></p>
+        <label class="check"><input id="forget-token" type="checkbox"> Удалить сохранённый токен</label>
+        <button type="button" id="test-remote">Проверить aiagent</button>
+      </fieldset>
+      <fieldset><legend>Прямое подключение к API</legend>
+        <label>Формат<select id="direct-kind"><option value="openai">OpenAI-совместимый</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option></select></label>
+        <label>Базовый адрес API<input id="direct-address" type="url" required></label>
+        <label>Идентификатор модели<input id="direct-model" list="direct-models"><datalist id="direct-models"></datalist></label>
+        <label>Токен API<input id="direct-token" type="password" maxlength="4096" autocomplete="off"></label>
+        <p id="direct-token-state"></p>
+        <label class="check"><input id="forget-direct-token" type="checkbox"> Удалить токен внешнего API</label>
+        <button type="button" id="test-direct">Проверить внешний API</button>
+      </fieldset>
+      <p class="settings-status" role="status" id="settings-status"></p>
+      <button class="primary" id="save-settings">Сохранить настройки</button>
+    </form>
+  </dialog>
+</body>
+</html>

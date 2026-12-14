@@ -28,11 +28,11 @@ public enum ProviderKeychain {
             item[kSecValueData as String] = value
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw PrivacyError("Связка ключей не сохранила токен aiagent.") }
+        guard status == errSecSuccess else { throw PrivacyError("Связка ключей не сохранила токен.") }
     }
 
     public static func delete(_ account: String) throws {
         let status = SecItemDelete(query(account) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw PrivacyError("Не удалось удалить токен aiagent из связки ключей.") }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw PrivacyError("Не удалось удалить токен из Связки ключей.") }
     }
 }

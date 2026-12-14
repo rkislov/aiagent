@@ -216,12 +216,10 @@ final class Workbench: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
 
-    func send(address: String, model: String) {
+    func send(target: DesktopModelTarget) {
         guard stage == .processing, reviewed, let prepared = draft else { return }
-        perform("aiagent обрабатывает обезличенный текст…") { [self] in
-            let connection = try AiagentConnection(address: address)
-            let token = try ProviderKeychain.read(connection.credentialAccount) ?? ""
-            let response = try await connection.ask(prepared.reviewedPayload(), model: model, token: token)
+        perform("Модель обрабатывает обезличенный текст…") { [self] in
+            let response = try await target.process(prepared.reviewedPayload())
             try Task.checkCancellation()
             answer = try prepared.restore(response)
             stage = .result

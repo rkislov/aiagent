@@ -50,6 +50,14 @@ python -m superagent serve
 
 Готовый `office_assistant` использует режим **demo:office**. Чтобы проверить демонстрационную цепочку `email_filter → report_gen`, отправьте этому агенту JSON с массивом `messages` или одно письмо обычным текстом. Кнопка «Разобрать входящие» в новом диалоге читает подключённую почту IMAP после вашего согласия. Для анализа полученных писем выберите языковую модель.
 
+## Настольные клиенты и приватные процессы
+
+Готовые сборки опубликованы в [релизах aiagent](https://github.com/rkislov/aiagent/releases). В настольном клиенте можно выбрать локальную Ollama, сервер aiagent или прямое подключение к API модели. Прямое подключение поддерживает OpenAI-совместимые API, Anthropic Messages и Google Gemini. Выберите формат, базовый адрес, модель и сохраните свой токен в настройках.
+
+- [Windows и Linux](extensions/desktop-client/README.md)
+- [macOS](extensions/macos-privacy/README.md)
+- [Приватный процесс в веб-версии](docs/web-privacy.md)
+
 ## CLI
 
 ```bash

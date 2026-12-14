@@ -23,15 +23,14 @@ struct WorkspaceView: View {
     let initialTask: String
     @AppStorage("localModelAddress") private var localAddress = OllamaConnection.defaultAddress
     @AppStorage("localModelName") private var localModel = "llama3.1:8b"
-    @AppStorage("aiagentAddress") private var remoteAddress = AiagentConnection.defaultAddress
-    @AppStorage("aiagentModel") private var remoteModel = "openai:chat-latest"
+    @AppStorage("desktopWorkflowSource") private var source: DesktopModelSource = .aiagent
+    private var models = DesktopModelSettings()
     @State private var fragment = ""
     @State private var showTask = false
     @State private var isDropTarget = false
     @State private var confirmingReset = false
 
     private let accent = Color(red: 0.38, green: 0.30, blue: 0.87)
-    private var destination: String { URLComponents(string: remoteAddress)?.host ?? "aiagent" }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -119,7 +118,7 @@ struct WorkspaceView: View {
         case .document: "Добавьте договор, приложения или переписку для обработки в одном процессе."
         case .task: "Опишите, какой результат вы хотите получить по добавленным документам."
         case .preview: "Просмотрите обезличенные документы и задачу. Исходники и таблица замен остаются на Mac."
-        case .processing: "В aiagent уйдёт подготовленный текст с метками. Исходные файлы останутся на Mac."
+        case .processing: "Выбранная модель получит подготовленный текст с метками. Исходные файлы останутся на Mac."
         case .result: "Данные восстановлены на Mac. Сохраните результат отдельным документом Word."
         }
     }
@@ -257,7 +256,10 @@ struct WorkspaceView: View {
     }
 
     private var processingView: some View {
-        stageCard(icon: "paperplane", title: destination, description: remoteModel)
+        VStack(spacing: 12) {
+            ModelSourcePicker(source: $source)
+            stageCard(icon: "paperplane", title: source.title, description: models.label(source))
+        }
     }
 
     private var resultView: some View { textPanel(workbench.answer) }
@@ -345,7 +347,10 @@ struct WorkspaceView: View {
                         .buttonStyle(ActionButtonStyle(.primary))
                 }
             case .processing:
-                Button("Отправить в aiagent", systemImage: "paperplane") { workbench.send(address: remoteAddress, model: remoteModel) }
+                Button("Обработать документ", systemImage: "paperplane") {
+                    do { workbench.send(target: try models.target(source)) }
+                    catch { workbench.showError(error.localizedDescription) }
+                }
                     .buttonStyle(ActionButtonStyle(.primary))
             case .result:
                 Button("Скопировать", systemImage: "doc.on.doc") {

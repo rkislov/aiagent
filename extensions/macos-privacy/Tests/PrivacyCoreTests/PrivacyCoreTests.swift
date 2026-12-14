@@ -3,6 +3,20 @@ import XCTest
 @testable import PrivacyCore
 
 final class PrivacyCoreTests: XCTestCase {
+    func testDirectModelUsesChosenProtocolAndOnlySendsTokenInHeaders() async throws {
+        let connection = try DirectModelConnection(address: "https://models.example.test/v1/", api: .anthropic) { url, body, headers in
+            XCTAssertEqual(url.absoluteString, "https://models.example.test/v1/messages")
+            XCTAssertEqual(headers["x-api-key"], "test-token")
+            XCTAssertEqual(body?["model"] as? String, "claude-test")
+            XCTAssertEqual((body?["messages"] as? [[String: String]])?.first?["content"], "Проверка")
+            XCTAssertNil(body?["token"])
+            return Data(#"{"content":[{"type":"thinking","text":"hidden"},{"type":"text","text":"OK"}]}"#.utf8)
+        }
+        let result = try await connection.chat([ModelTurn(.user, "Проверка")], model: "claude-test", token: "test-token")
+        XCTAssertEqual(result, "OK")
+        XCTAssertThrowsError(try DirectModelConnection(address: "http://example.test/v1", api: .openai))
+    }
+
     func testDocumentAndInstructionsAreMaskedAndReversible() throws {
         let task = "Сделай отзыв для Иванова Ильи Николаевича."
         let document = "Иванов Илья Николаевич, ООО «Проба», ИНН 7701234567\nпочта example@privacy.test\nр/с 40702810000000000001."

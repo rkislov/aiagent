@@ -589,3 +589,12 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .access-checkbox-list { max-height: 14rem; overflow: auto; }
 .shared-publication { max-width: 32rem; }
 .shared-catalog .visibility-badge { display: inline-flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
+
+.privacy-page{max-width:1080px;margin-inline:auto}
+.privacy-tile{display:grid;align-items:start;gap:12px;margin-block:14px}
+.privacy-tile>button,.privacy-tile>details{justify-self:start}
+.privacy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.privacy-drop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px;border:1px dashed var(--border);border-radius:11px}
+.privacy-help p{margin-block:8px 0}
+.privacy-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--input);padding:10px;border-radius:9px}
+.privacy-conceal input{flex:1;min-width:min(100%,14rem)}
