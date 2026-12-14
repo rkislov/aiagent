@@ -239,7 +239,7 @@ struct MacHome: View {
                     Button { page = .workflow } label: {
                         Label("Продолжить · " + workflow.rawValue, systemImage: "arrow.right.circle")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ActionButtonStyle(.primary))
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 235), spacing: 14)], spacing: 14) {
                     ForEach(DocumentWorkflow.allCases) { item in

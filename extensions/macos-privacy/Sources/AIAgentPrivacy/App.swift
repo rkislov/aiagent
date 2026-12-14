@@ -91,7 +91,7 @@ struct WorkspaceView: View {
             Button("Новый процесс", systemImage: "plus.circle") {
                 if workbench.documents.isEmpty { resetWorkflow() } else { confirmingReset = true }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(ActionButtonStyle())
             .disabled(workbench.busy)
         }
         .padding(.horizontal, 18)
@@ -172,8 +172,10 @@ struct WorkspaceView: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Button("Выбрать файлы…", systemImage: "folder") { workbench.openDocuments() }
+                    .buttonStyle(ActionButtonStyle(.primary))
                     .keyboardShortcut("o")
                 Button("Вставить текст", systemImage: "clipboard") { workbench.addTextDocument() }
+                    .buttonStyle(ActionButtonStyle())
             }
         }
         .padding(workbench.documents.isEmpty ? 30 : 14)
@@ -205,6 +207,7 @@ struct WorkspaceView: View {
                     workbench.instruction = "Подготовь краткую сводку документов. Выдели главные факты, сроки и обязательства."
                 }
             }
+            .buttonStyle(ActionButtonStyle())
             .controlSize(.small)
         }
     }
@@ -234,9 +237,11 @@ struct WorkspaceView: View {
                 HStack {
                     TextField("Фрагмент для ручной замены", text: $fragment)
                         .textFieldStyle(.roundedBorder)
-                    Button("Заменить") {
+                    Button("Заменить", systemImage: "text.badge.checkmark") {
                         if workbench.conceal(fragment) { fragment = "" }
-                    }.disabled(fragment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .buttonStyle(ActionButtonStyle())
+                    .disabled(fragment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         } else {
@@ -284,14 +289,17 @@ struct WorkspaceView: View {
                 ProgressView().controlSize(.small)
                 Text(workbench.working).font(.callout)
                 Spacer()
-                Button("Остановить") { workbench.stop() }
+                Button("Остановить", systemImage: "stop.fill") { workbench.stop() }
+                    .buttonStyle(ActionButtonStyle(.stop))
             }
         } else if let error = workbench.error {
             HStack(alignment: .firstTextBaseline) {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled)
                 if workbench.stage == .preview || workbench.stage == .processing {
                     Spacer()
-                    SettingsLink { Text("Открыть настройки") }
+                    SettingsLink { Label("Настройки", systemImage: "gearshape") }
+                        .buttonStyle(ActionButtonStyle())
+                        .controlSize(.small)
                 }
             }
         } else if (workbench.stage == .document || workbench.stage == .task) && workbench.exceedsPreparationLimit {
@@ -316,28 +324,31 @@ struct WorkspaceView: View {
             switch workbench.stage {
             case .document:
                 Button("Далее", systemImage: "arrow.right") { workbench.open(.task) }
-                    .buttonStyle(.borderedProminent).disabled(!workbench.hasText || workbench.exceedsPreparationLimit)
+                    .buttonStyle(ActionButtonStyle(.primary))
+                    .disabled(!workbench.hasText || workbench.exceedsPreparationLimit)
             case .task:
                 Button("Подготовить замены", systemImage: "lock.shield") { prepare() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ActionButtonStyle(.primary))
                     .disabled(workbench.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             case .preview:
                 if workbench.draft == nil {
-                    Button("Подготовить замены", action: prepare).buttonStyle(.borderedProminent)
+                    Button("Подготовить замены", systemImage: "lock.shield", action: prepare)
+                        .buttonStyle(ActionButtonStyle(.primary))
                 } else {
                     Button("К обработке", systemImage: "arrow.right") { workbench.continueAfterReview() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ActionButtonStyle(.primary))
                 }
             case .processing:
                 Button("Отправить в aiagent", systemImage: "paperplane") { workbench.send(address: remoteAddress, model: remoteModel) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ActionButtonStyle(.primary))
             case .result:
                 Button("Скопировать", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(workbench.answer, forType: .string)
                 }
+                .buttonStyle(ActionButtonStyle())
                 Button("Сохранить Word…", systemImage: "arrow.down.doc") { workbench.saveWord() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ActionButtonStyle(.primary))
             }
         }
         .controlSize(.large)
@@ -346,6 +357,7 @@ struct WorkspaceView: View {
 
     private func back(to stage: Workbench.Stage) -> some View {
         Button("Назад", systemImage: "arrow.left") { workbench.open(stage) }
+            .buttonStyle(ActionButtonStyle())
     }
 
     private func prepare() {

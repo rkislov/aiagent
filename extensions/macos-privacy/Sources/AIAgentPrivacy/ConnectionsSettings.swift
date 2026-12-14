@@ -24,7 +24,8 @@ struct ConnectionsSettings: View {
                 labeledField("Адрес Ollama", value: $localAddress)
                     .onChange(of: localAddress) { localModels = [] }
                 modelField("Модель Ollama", value: $localModel, models: localModels)
-                Button("Проверить подключение Ollama", action: checkLocal)
+                Button("Проверить подключение Ollama", systemImage: "checkmark.circle", action: checkLocal)
+                    .buttonStyle(ActionButtonStyle(.primary))
                 Spacer(minLength: 0)
             }
             .padding(22)
@@ -41,11 +42,17 @@ struct ConnectionsSettings: View {
                     .textFieldStyle(.roundedBorder)
                 Text("Токен хранится в Связке ключей macOS.")
                     .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Сохранить токен", action: saveToken).disabled(token.isEmpty)
-                    Button("Удалить токен", role: .destructive, action: removeToken)
+                HStack(spacing: 8) {
+                    Button("Сохранить", systemImage: "key", action: saveToken)
+                        .buttonStyle(ActionButtonStyle(.primary))
+                        .accessibilityLabel("Сохранить токен")
+                        .disabled(token.isEmpty)
+                    Button("Удалить", systemImage: "trash", role: .destructive, action: removeToken)
+                        .buttonStyle(ActionButtonStyle())
+                        .accessibilityLabel("Удалить токен")
                     Spacer()
-                    Button("Проверить подключение aiagent", action: checkRemote)
+                    Button("Проверить подключение", systemImage: "checkmark.circle", action: checkRemote)
+                        .buttonStyle(ActionButtonStyle())
                 }
                 Spacer(minLength: 0)
             }
