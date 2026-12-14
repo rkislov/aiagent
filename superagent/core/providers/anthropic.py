@@ -5,6 +5,7 @@ import httpx
 
 from superagent.core.operations import token_count, token_usage
 from .base import ProviderError, stream_model_response
+from .connection import model_connection
 from .openai import OpenAIProvider
 
 
@@ -49,7 +50,7 @@ class AnthropicProvider(OpenAIProvider):
         content, calls, usage = "", {}, {}
         finished = False
         try:
-            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
+            with model_connection(self.timeout) as client:
                 with stream_model_response(client, f"{self.base_url}/v1/messages", body=body, headers=headers) as response:
                     for line in response.iter_lines():
                         if not line.startswith("data:"):

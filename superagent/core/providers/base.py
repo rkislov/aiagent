@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import re
-import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from typing import Protocol
 
-import httpx
+from .connection import wait_to_retry
 
 
 class ModelProvider(Protocol):
@@ -24,7 +23,7 @@ class ProviderError(RuntimeError):
 TRANSIENT_STATUSES = {500, 502, 503, 504, 529}
 
 
-def check_response(response: httpx.Response):
+def check_response(response):
     if response.is_error:
         status = response.status_code
         request_id = response.headers.get('x-request-id') or response.headers.get('request-id')
@@ -50,7 +49,7 @@ def stream_model_response(client, url, *, body, headers, retry_statuses=TRANSIEN
                 check_response(response)
                 yield response
                 return
-        time.sleep(max(1, int(retry_after)))
+        wait_to_retry(max(1, int(retry_after)))
 
 
 @contextmanager
