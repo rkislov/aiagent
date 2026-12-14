@@ -12,6 +12,7 @@ class Memory:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, title TEXT NOT NULL, created TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS session_archive (session_id TEXT PRIMARY KEY, archived_at TEXT NOT NULL)")
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=15)
@@ -168,6 +169,21 @@ class Memory:
             row = db.execute('SELECT folders FROM dialog_folders WHERE id=?', (session_id,)).fetchone()
             return json.loads(row[0]) if row else []
 
-    def sessions(self, agent: str):
+    def set_archived(self, session_id: str, agent: str, archived: bool):
         with self.connect() as db:
-            return [dict(zip(("id", "agent", "title", "created"), row)) for row in db.execute("SELECT * FROM sessions WHERE agent=? ORDER BY created DESC LIMIT 100", (agent,))]
+            if archived:
+                db.execute('''INSERT OR IGNORE INTO session_archive(session_id, archived_at)
+                    SELECT id, ? FROM sessions WHERE id=? AND agent=?''',
+                    (datetime.now(timezone.utc).isoformat(), session_id, agent))
+            else:
+                db.execute('''DELETE FROM session_archive WHERE session_id IN
+                    (SELECT id FROM sessions WHERE id=? AND agent=?)''', (session_id, agent))
+
+    def sessions(self, agent: str, *, archived: bool = False):
+        with self.connect() as db:
+            rows = db.execute('''SELECT s.id,s.agent,s.title,s.created,a.archived_at
+                FROM sessions s LEFT JOIN session_archive a ON a.session_id=s.id
+                WHERE s.agent=? AND (a.archived_at IS NOT NULL)=?
+                ORDER BY COALESCE(a.archived_at,s.created) DESC LIMIT ?''', (agent, archived, -1 if archived else 100))
+            return [dict(id=id_, agent=owner, title=title, created=created,
+                         **({'archived_at': archived_at} if archived else {})) for id_, owner, title, created, archived_at in rows]

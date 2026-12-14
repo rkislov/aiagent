@@ -50,7 +50,7 @@ class AnthropicProvider(OpenAIProvider):
         content, calls, usage = "", {}, {}
         finished = False
         try:
-            with model_connection(self.timeout) as client:
+            with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 with stream_model_response(client, f"{self.base_url}/v1/messages", body=body, headers=headers) as response:
                     for line in response.iter_lines():
                         if not line.startswith("data:"):

@@ -1,5 +1,5 @@
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle,UsersRound,Upload} from 'lucide-react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -11,14 +11,14 @@ const dictationStatus = {
 };
 
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
+export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
  const [team,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
- const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
+ const attachments=useRef(null),picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const dragDepth=useRef(0),uploading=useRef(false);
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
@@ -166,15 +166,26 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
   </>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
-   placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
+   placeholder="Напишите сообщение…" rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
-   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={choose}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
-   <button type="button" className="composer-tool" title={`Лимит — ${photoLimit} фото на сообщение. Форматы HEIC, HEIF, JPEG, PNG и WebP. После отправки фото получит выбранная модель.`} aria-label="Прикрепить фото" disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
+   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
+   <details ref={attachments} className="composer-attachments" onKeyDown={event=>{
+     if(event.key==='Escape'&&attachments.current.open){attachments.current.open=false;attachments.current.querySelector('summary').focus();}
+   }}>
+    <summary className="composer-tool" aria-label="Вложения" title="Вложения"><Plus size={19}/></summary>
+    <div className="composer-attachment-menu floating-tile">
+     <button type="button" aria-label="Прикрепить документ" title={`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
+       disabled={busy||loading||files.length>=4} onClick={()=>{attachments.current.open=false;filePicker.current?.click();}}><Paperclip size={17}/>Документ или PDF</button>
+     <button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
+       disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{attachments.current.open=false;picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>
+    </div>
+   </details>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
    {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"
     aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}
-   <span className="model-label"><Circle size={10}/>{agent?.model||'Выберите агента'}</span></div>
+  </div><button type="button" className="composer-model" title={agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
+    aria-haspopup="dialog" disabled={busy} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
    {busy?<button type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={stop}><Square size={15} fill="currentColor"/></button>:<button className="send-button" aria-label="Отправить" disabled={dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>

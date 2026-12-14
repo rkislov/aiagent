@@ -20,4 +20,4 @@ def make_provider(model: str, config: Config):
     if provider.type not in classes:
         raise ProviderError(f"Unsupported provider type: {provider.type}")
     return classes[provider.type](model_id, provider.base_url, provider.key(), config.model_timeout,
-                                  usage_sink=config._record_usage, model_ref=model)
+                                  usage_sink=config._record_usage, model_ref=model, verify_tls=provider.verify_tls)

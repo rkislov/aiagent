@@ -1,0 +1,80 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {Bookmark, Bot, Plug, Scale, Search, SlidersHorizontal, X} from 'lucide-react';
+import ThemeToggle from './ThemeToggle';
+import LegalPractice from './LegalPractice';
+
+export default function ChatSettings({initialSection, onClose, models, model, setModel, agents, connected, onAgent,
+  busy, sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
+  onManageMemory, accountMenu, onLegalPractice}) {
+  const dialog = useRef(null);
+  const [section, setSection] = useState(initialSection);
+  const [search, setSearch] = useState('');
+  useEffect(() => {dialog.current.showModal();}, []);
+  const close = () => dialog.current.close();
+  const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
+  const items = [
+    {id: 'assistant', title: 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент'},
+    {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
+    {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
+    ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
+    {id: 'appearance', title: 'Интерфейс и профиль', icon: SlidersHorizontal, words: 'тема светлая темная тёмная авто учетная запись аккаунт'},
+  ];
+  const query = search.trim().toLowerCase();
+  const matches = items.filter(item => `${item.title} ${item.words}`.toLowerCase().includes(query));
+  const active = matches.find(item => item.id === section) ?? matches[0];
+
+  return <dialog id="chat-settings" ref={dialog} onClose={onClose} className="dialog-settings" aria-labelledby="dialog-settings-title"
+    onClick={event => {if (event.target === event.currentTarget) close();}}>
+    <div className="dialog-settings-layout">
+      <header className="dialog-settings-heading"><h2 id="dialog-settings-title">Настройки диалога</h2>
+        <button type="button" className="chat-toolbar-button" aria-label="Закрыть настройки диалога" onClick={close}><X size={20}/></button></header>
+      <div className="dialog-settings-content">
+        <div className="dialog-settings-nav">
+          <label className="dialog-settings-search"><Search size={16}/><input autoFocus type="search" value={search}
+            aria-label="Поиск по настройкам" placeholder="Поиск по настройкам" onChange={event => setSearch(event.target.value)}/></label>
+          <nav aria-label="Разделы настроек диалога">
+            {matches.map(item => <button key={item.id} type="button" aria-current={active?.id === item.id ? 'true' : undefined}
+              onClick={() => setSection(item.id)}><item.icon size={16}/><span>{item.title}</span></button>)}
+          </nav>
+        </div>
+        <section className="dialog-settings-detail" aria-label={active?.title || 'Результаты поиска'}>
+          {active ? <h3>{active.title}</h3> : <p className="muted">Настройки не найдены.</p>}
+          {active?.id === 'assistant' && <>
+            <div className="chat-settings-grid grid gap-3">
+              <label>Модель чата<select aria-label="Модель чата" value={model} disabled={busy} onChange={event => setModel(event.target.value)}>
+                {models.map(item => <option key={item}>{item}</option>)}
+              </select></label>
+              <label>Агент<select aria-label="Подключить агента" value={connected || ''} disabled={busy} onChange={event => onAgent(event.target.value)}>
+                <option value="">Обычный чат</option>
+                {agents.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name}</option>)}
+              </select></label>
+            </div>
+            {connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
+          </>}
+          {active?.id === 'sources' && <div className="chat-context-options grid gap-2">
+            {knowledgePicker}
+            {!connected && <details className="chat-sources">
+              <summary><Plug size={15}/>Источники этого чата · {sources.filter(source => source.enabled && selected.includes(source.id)).length}</summary>
+              <div className="chat-sources-menu">
+                {sources.map(source => <label className="checkbox-label" key={source.id}>
+                  <input type="checkbox" disabled={busy || !source.enabled} checked={source.enabled && selected.includes(source.id)}
+                    onChange={event => onSources(event.target.checked ? [...selected, source.id] : selected.filter(id => id !== source.id))}/>
+                  {source.title}{!source.enabled && <small>не настроено</small>}
+                </label>)}
+                <button type="button" className="button secondary" disabled={busy} onClick={() => {close(); onSettings();}}>Настроить подключения</button>
+                <button type="button" className="button secondary" disabled={busy || !selected.length} onClick={() => onSources([])}>Отключить все в чате</button>
+              </div>
+            </details>}
+          </div>}
+          {active?.id === 'memory' && <>
+            <label className="checkbox-label"><input type="checkbox" checked={memoryEnabled} disabled={busy || memoryBusy}
+              onChange={event => onMemoryChange(event.target.checked)}/>Использовать правила в этом диалоге</label>
+            <button type="button" className="button secondary" onClick={() => {close(); onManageMemory();}}>Мои правила</button>
+          </>}
+          {active?.id === 'legal' && onLegalPractice && <LegalPractice key={connected} busy={busy} onLaunch={draft => {close(); onLegalPractice(draft);}}/>}
+          {active?.id === 'appearance' && <div className="dialog-appearance"><ThemeToggle/>{accountMenu}</div>}
+        </section>
+      </div>
+    </div>
+  </dialog>;
+}

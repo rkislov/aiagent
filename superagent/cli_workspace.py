@@ -47,7 +47,7 @@ def dispatch(args, app, console):
             if not provider: raise ValueError('Провайдер не найден')
             if args.action=='refresh':
                 from .core.providers.discovery import list_models
-                models=list_models(provider.base_url,provider.key())
+                models=list_models(provider.base_url,provider.key(),verify_tls=provider.verify_tls)
                 candidate=app.config.model_copy(deep=True);candidate.providers[args.provider].models=models
                 update(app,candidate.model_dump());console.print(f'Сохранено моделей: {len(models)}')
             else:

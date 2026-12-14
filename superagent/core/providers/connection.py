@@ -68,14 +68,15 @@ class _CancellableClient:
 
 
 @contextmanager
-def model_connection(timeout):
+def model_connection(timeout, *, verify_tls=True):
     stopped = _stop_callback.get()
+    options = dict(timeout=timeout, trust_env=False, verify=verify_tls, follow_redirects=False)
     if stopped is None:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
+        with httpx.Client(**options) as client:
             yield client
         return
     with asyncio.Runner() as loop:
-        client = httpx.AsyncClient(timeout=timeout, trust_env=False)
+        client = httpx.AsyncClient(**options)
         try:
             yield _CancellableClient(client, loop, stopped)
         finally:

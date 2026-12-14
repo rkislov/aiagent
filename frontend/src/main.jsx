@@ -1,3 +1,4 @@
+import ChatArchive from './ChatArchive';
 import ChatToolbar, {NavigationToggle} from './ChatToolbar';
 import DialogHistory from './DialogHistory';
 import WorkspaceSidebar from './WorkspaceSidebar';
@@ -91,6 +92,9 @@ function App({accountMenu}) {
   const [memoryEnabled, setMemoryEnabled] = useState(true), [memoryBusy, setMemoryBusy] = useState(false);
   const [reuseDraft, setReuseDraft] = useState(null);
   const [historySearch, setHistorySearch] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [openedArchived, setOpenedArchived] = useState(false);
+  const [settingsSection, setSettingsSection] = useState(null);
   const [attachedContext, setAttachedContext] = useState(null), [contextBusy, setContextBusy] = useState(false);
   const [knowledgeCollections,setKnowledgeCollections]=useState([]),[selectedKnowledge,setSelectedKnowledge]=useState([]),[knowledgeBusy,setKnowledgeBusy]=useState(false);
   const [folders, setFolders] = useState([]), [folderIds, setFolderIds] = useState([]), [foldersBusy, setFoldersBusy] = useState(false);
@@ -125,7 +129,7 @@ function App({accountMenu}) {
   const [sidebarGroups, setSidebarGroups] = useState(() => {
     try {
       const value = JSON.parse(localStorage.getItem('aiagent-sidebar-groups') || '{}');
-      return {agents: value.agents !== false, dialogs: value.dialogs !== false, management: value.management === true};
+      return {agents: value.agents !== false, dialogs: value.dialogs !== false, management: value.management === true, work: value.work === true};
     } catch {
       return {agents: true, dialogs: true, management: false};
     }
@@ -177,7 +181,7 @@ function App({accountMenu}) {
     if (busy && value !== 'operations' && value !== 'chat') return;
     setAutomationPreset(preset);
     setPage(value);
-    if (value !== 'chat') finishCourtRequest();
+    if (value !== 'chat') {setSettingsSection(null); finishCourtRequest();}
     setMobileMenu('closed');
     if (!busy) setError('');
   }
@@ -197,6 +201,8 @@ function App({accountMenu}) {
     setFolderIds([]);
     setSteps([]);
     setSession(null);
+    setOpenedArchived(false);
+    setSettingsSection(null);
     setMessages([]);
     setInput('');
     navigate('chat');
@@ -226,7 +232,7 @@ function App({accountMenu}) {
     finishCourtRequest();
     setTrialFiles([]);
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); setOpenedArchived(!!item.archived_at); setSettingsSection(null); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -552,6 +558,15 @@ function App({accountMenu}) {
     if (id === 'skills') setSkillDraft(null);
     navigate(id);
   }
+  async function archiveConversation(item, archived) {
+    await api('/dialog-history/archive', put({session_id: item.id, agent: item.scope === 'agent' ? item.agent : null, archived}));
+    if (item.id === session) setOpenedArchived(archived);
+    const recent = await api('/conversations');
+    setSessions(recent);
+    notify(archived ? 'Диалог перемещён в архив' : 'Диалог возвращён из архива');
+  }
+  const toggleCurrentArchive = () => archiveConversation({id: session, scope: chatMode ? 'conversation' : 'agent', agent: agentName}, !openedArchived).catch(reportError);
+  const freshChat = messages.length === 0 && !busy && !courtRequest;
   const dialogTitle = sessions.find(item => item.id === session)?.title ||
     messages.find(message => message.role === 'user')?.text.split('\n')[0];
   const chatAgents = workspace.agents.map(item => ({...item, display_name: display(item.name)}));
@@ -560,7 +575,8 @@ function App({accountMenu}) {
     <WorkspaceSidebar mode={menuMode} mobile={mobile} groups={sidebarGroups} onToggleGroup={toggleSidebarGroup}
       navigation={nav} page={page} busy={busy} onNavigate={selectPage} onResize={resizeMenu} onClose={() => setMenuMode('closed')}
       agents={chatAgents.map(item => ({name: item.name, label: item.display_name, icon: Bot}))} activeAgent={chatMode ? connected : agentName}
-      onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}/>
+      onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
+      onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>
       {page !== 'chat' && <header className="topbar workspace-topbar floating-tile">
         <div className="breadcrumb"><NavigationToggle open={menuOpen} onToggle={toggleMenu}/><strong>{page === 'releases' ? 'Проверка подготовки релиза' : nav.find(item => item.id === page)?.text}</strong></div>
@@ -590,8 +606,11 @@ function App({accountMenu}) {
             disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate('folders')}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
+          settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
+          archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
           onLegalPractice={legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
+        <div className={freshChat ? 'chat-stage chat-stage-empty' : 'chat-stage'}>
         <div className="chat-scroll">
           {courtRequest && <KadChrome request={courtRequest} busy={busy} onFile={readCourtAct} onCancel={() => finishCourtRequest(true)}/>}
           {attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
@@ -603,13 +622,15 @@ function App({accountMenu}) {
               <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
             </div>
           </details>}
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>Чем помочь?</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}/>
-        <Composer key={composerRevision} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+        <Composer key={composerRevision} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+        {freshChat && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
+        </div>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} display={display}
         preset={automationPreset?.kind === 'schedule' ? automationPreset : null} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}
@@ -630,6 +651,8 @@ function App({accountMenu}) {
       onSchedule={() => goToRule('schedule')} onFolder={folder => goToRule('folder', folder)}/>}
     {reuseDraft && <ReuseDialog api={api} request={reuseDraft} agents={chatAgents} folders={folders}
       onClose={() => setReuseDraft(null)} notify={notify}/>}
+    {archiveOpen && <ChatArchive api={api} onClose={() => setArchiveOpen(false)} onOpen={openSession}
+      onRestore={item => archiveConversation(item, false)}/>}
     {historySearch && <DialogHistory api={api} sessions={sessions} model={plainModel} onOpen={openSession} onAttach={attachHistory}
       onClose={() => setHistorySearch(false)} onKnowledge={() => {setHistorySearch(false); navigate('knowledge');}}/>}
     {toast && <div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}

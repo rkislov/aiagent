@@ -264,6 +264,19 @@ def test_poll_and_conversation_history_are_isolated(platform):
         id_=conversations[0]['id']
         assert bob.get('/api/conversations').json()==[]
         assert bob.get('/api/conversations/'+id_).json()==[]
+        archive = '/api/dialog-history/archive'
+        request = {'session_id': id_, 'archived': True}
+        original = alice.get('/api/conversations/' + id_).json()
+        assert bob.put(archive, json=request).status_code == 404
+        assert alice.put(archive, json=request).status_code == 204
+        assert alice.get('/api/conversations').json() == []
+        assert bob.get('/api/conversations?archived=true').json() == []
+        archived = alice.get('/api/conversations?archived=true').json()
+        assert len(archived) == 1 and archived[0]['id'] == id_ and archived[0]['archived_at']
+        assert alice.put(archive, json={**request, 'archived': False}).status_code == 204
+        assert alice.get('/api/conversations?archived=true').json() == []
+        assert alice.get('/api/conversations').json() == conversations
+        assert alice.get('/api/conversations/' + id_).json() == original
 
 
 def test_plain_chat_exposes_enabled_read_connections_only(platform):

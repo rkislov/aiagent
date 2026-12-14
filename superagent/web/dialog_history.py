@@ -26,6 +26,10 @@ class Source(StrictModel):
     agent: str | None = Field(default=None, pattern=NAME)
 
 
+class Archive(Source):
+    archived: bool
+
+
 class Summarize(Source):
     model: str = Field(pattern=r'^[a-z][a-z0-9_-]*:.+$', max_length=200)
     query: SearchText | None = None
@@ -79,6 +83,11 @@ def _excerpt(memory, session_id, anchor):
 
 
 def register_dialog_history(app, service):
+    @app.put('/api/dialog-history/archive', status_code=204)
+    def archive_history(draft: Archive):
+        memory, _ = _source(service, draft)
+        memory.set_archived(draft.session_id, draft.agent or '__conversation__', draft.archived)
+
     @app.get('/api/dialog-history/config')
     def history_search_config():
         config = service.config.embeddings
