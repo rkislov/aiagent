@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {FileDown, FileLock2, LockKeyhole, RotateCcw, Upload} from 'lucide-react';
-import {strFromU8, unzipSync} from 'fflate';
+import {strFromU8, unzipSync, zipSync} from 'fflate';
 import {clientRequest, DEFAULT_SETTINGS, endpoint, localModels} from '../../extensions/desktop-client/src/api.mjs';
 import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
 import {exportWord} from '../../extensions/desktop-client/src/word-export.mjs';
@@ -84,6 +84,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
   const [model, setModel] = useState(defaultModel || '');
   const [reply, setReply] = useState('');
   const [result, setResult] = useState('');
+  const [includeUnused, setIncludeUnused] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const operation = useRef(null);
@@ -123,6 +124,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
     setChecked(false);
     setReply('');
     setResult('');
+    setIncludeUnused(false);
   }
 
   function remember() {
@@ -220,7 +222,10 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
 
   function downloadWord() {
     try {
-      const bytes = exportWord(result);
+      const appendix = includeUnused && unusedValues.length
+        ? '\n\nЗначения, не использованные в анализе\n\n' + unusedValues.join('\n')
+        : '';
+      const bytes = exportWord(result + appendix, zipSync);
       const url = URL.createObjectURL(new Blob([bytes], {
         type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       }));
@@ -235,6 +240,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
   }
 
   const prepared = draft?.preview();
+  const unusedValues = result ? draft.unusedValues(reply) : [];
   return <div className="workspace-page privacy-page">
     <div className="page-heading"><div><h1>Приватные процессы</h1>
       <p>Локальная разметка документов и восстановление данных в браузере.</p>
@@ -300,7 +306,10 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
       <label>Ответ с метками<textarea rows={5} value={reply} maxLength={400000} disabled={!!busy}
         onChange={event => {setReply(event.target.value); setResult('');}}/></label>
       <button className="button secondary" disabled={!!busy || !reply.trim()} onClick={restore}>Восстановить в браузере</button>
-      {result && <><pre className="privacy-text">{result}</pre><div className="button-row">
+      {result && <><pre className="privacy-text">{result}</pre>
+        {unusedValues.length > 0 && <label className="checkbox-label"><input type="checkbox" checked={includeUnused} disabled={!!busy}
+          onChange={event => setIncludeUnused(event.target.checked)}/>Включить в Word значения, не использованные в анализе</label>}
+        <div className="button-row">
         <button className="button primary" disabled={!!busy} onClick={downloadWord}><FileDown size={16}/>Скачать Word</button>
         <button className="button secondary" disabled={!!busy} onClick={async () => {
         try {await navigator.clipboard.writeText(result); notify('Результат скопирован');}

@@ -1,9 +1,8 @@
 import {open} from 'node:fs/promises';
 import {basename, extname} from 'node:path';
-import {strFromU8, unzipSync} from 'fflate';
+import {strFromU8, unzipSync, zipSync} from 'fflate';
 import {SaxesParser} from 'saxes';
-
-export {exportWord} from './word-export.mjs';
+import {exportWord as createWord} from './word-export.mjs';
 
 const MAX_FILE = 30 * 1024 * 1024;
 const MAX_XML = 12 * 1024 * 1024;
@@ -97,3 +96,5 @@ export async function readDocument(path) {
   if (text.length > 100_000) throw new Error('В документе более 100 000 знаков. Разделите его на части.');
   return {name: basename(path), text};
 }
+
+export const exportWord = text => createWord(text, zipSync);

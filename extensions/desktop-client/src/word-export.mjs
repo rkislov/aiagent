@@ -1,11 +1,11 @@
-import {strToU8, zipSync} from 'fflate';
-
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 const xmlText = text => text.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
   .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export function exportWord(text) {
+export function exportWord(text, zipSync) {
+  const encoder = new TextEncoder();
+  const strToU8 = value => encoder.encode(value);
   const runs = line => line.split('\t').map(xmlText).map(value => '<w:t xml:space="preserve">' + value + '</w:t>').join('<w:tab/>');
   const body = text.split(/\r?\n/).map(line => '<w:p><w:pPr><w:jc w:val="both"/><w:ind w:firstLine="709"/></w:pPr><w:r>' +
     runs(line) + '</w:r></w:p>').join('');
