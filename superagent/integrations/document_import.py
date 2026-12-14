@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
+from threading import BoundedSemaphore
 
 
 CONVERT_FORMATS = {
@@ -21,6 +22,8 @@ CONVERT_FORMATS = {
     'ppt': 'pptx', 'pps': 'pptx', 'pot': 'pptx', 'ppsx': 'pptx',
     'potx': 'pptx', 'odp': 'pptx', 'otp': 'pptx', 'fodp': 'pptx',
 }
+PDF_EXPORT_FORMATS = {'docx', 'xlsx', 'pptx', *CONVERT_FORMATS}
+_PDF_EXPORT_SLOTS = BoundedSemaphore(2)
 ODF_MIME = {
     'odt': 'application/vnd.oasis.opendocument.text',
     'ott': 'application/vnd.oasis.opendocument.text-template',
@@ -161,6 +164,24 @@ def _stage_input(stream, extension, work):
 
 def convert_document(extension, stream):
     target = CONVERT_FORMATS[extension]
+    return target, _convert_office(extension, stream, target)
+
+
+def export_pdf(extension, stream):
+    if extension not in PDF_EXPORT_FORMATS:
+        raise ValueError('Для экспорта в PDF выберите документ Word, таблицу Excel или презентацию PowerPoint.')
+    if not _PDF_EXPORT_SLOTS.acquire(blocking=False):
+        raise ValueError('Сервер уже формирует PDF. Повторите экспорт чуть позже.')
+    try:
+        content = _convert_office(extension, stream, 'pdf')
+    finally:
+        _PDF_EXPORT_SLOTS.release()
+    if not content.startswith(b'%PDF-'):
+        raise ValueError('LibreOffice не вернул готовый файл PDF.')
+    return content
+
+
+def _convert_office(extension, stream, target):
     with TemporaryDirectory(prefix='aiagent-document-') as temporary:
         work = Path(temporary).resolve()
         source = _stage_input(stream, extension, work)
@@ -176,7 +197,7 @@ def convert_document(extension, stream):
         result = work / f'document.{target}'
         if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_FILE:
             raise ValueError('Не удалось преобразовать документ. Проверьте формат и защиту паролем.')
-        return target, result.read_bytes()
+        return result.read_bytes()
 
 
 def pdf_entries(stream):

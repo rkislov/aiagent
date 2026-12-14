@@ -14,6 +14,8 @@ export default function ArtifactLinks({output, files}) {
         <a className="button secondary max-w-full" href={url} download={file.name}>
           <Download size={16} className="shrink-0"/>Скачать {file.name}
         </a>
+        {['docx', 'xlsx', 'pptx'].includes(file.extension) &&
+          <a className="button secondary" href={'/api/files/' + file.id + '/pdf'} download>Скачать в PDF</a>}
       </React.Fragment>;
     })}
   </div>;

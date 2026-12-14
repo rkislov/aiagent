@@ -6,6 +6,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from superagent.auth import Auth
 from superagent.integrations.office import create_bytes
@@ -94,6 +95,41 @@ def test_preexisting_agent_answer_can_be_downloaded(platform):
         assert downloaded.is_success, downloaded.text
         assert Document(io.BytesIO(downloaded.content)).paragraphs[0].text == '\tРанее сохранённый ответ.'
         assert client.get(f'/api/sessions/{agent.name}/other/messages/{message}/word').status_code == 404
+
+
+def test_answer_pdf_preserves_a4_table_links_and_workspace_image(platform, monkeypatch):
+    image_id = 'a' * 32
+    directory = platform.root / 'data' / 'images'
+    directory.mkdir(parents=True, exist_ok=True)
+    Image.new('RGB', (160, 90), 'white').save(directory / f'{image_id}.png')
+
+    def convert(extension, source):
+        assert extension == 'docx'
+        document = Document(source)
+        section = document.sections[0]
+        assert round(section.page_width.mm) == 210
+        assert round(section.page_height.mm) == 297
+        assert document.tables[0].cell(1, 1).text == 'Требует проверки'
+        assert document.paragraphs[2].hyperlinks[0].url == 'https://example.com/reference'
+        assert len(document.inline_shapes) == 1
+        assert document.inline_shapes[0]._inline.docPr.get('descr') == 'Чертёж'
+        return b'%PDF-1.4\n%%EOF'
+
+    monkeypatch.setattr('superagent.integrations.pdf_report.export_pdf', convert)
+    memory = platform.runner.conversation_memory()
+    memory.ensure('pdf-report', '__conversation__', 'Отчёт PDF')
+    message = memory.append('pdf-report', {
+        'role': 'assistant',
+        'content': REPORT + f'\n![Чертёж](/api/images/{image_id})\n',
+    })
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        path = f'/api/conversations/pdf-report/messages/{message}/pdf'
+        response = client.get(path)
+        assert response.is_success and response.content.startswith(b'%PDF')
+        assert response.headers['content-type'] == 'application/pdf'
+        assert response.headers['content-disposition'].endswith('.pdf')
+        assert response.headers['cache-control'] == 'no-store'
+        assert client.get(path.replace('pdf-report', 'wrong-dialog')).status_code == 404
 
 
 def test_document_citation_opens_exact_private_fragment_from_chat_and_word(platform, monkeypatch):

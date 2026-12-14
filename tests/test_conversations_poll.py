@@ -1,5 +1,6 @@
 import copy
 import json
+import threading
 import time
 from fastapi.testclient import TestClient
 from superagent.web.app import create_app
@@ -83,6 +84,46 @@ def test_plain_chat_api_and_connection_examples(platform):
         history=client.get('/api/conversations/'+chats[0]['id']).json()
         assert history[0]['content']=='hello'
         assert history[1]['_speaker']=='plain_chat'
+
+
+def test_unpolled_run_finishes_and_rejects_duplicate_send(platform, monkeypatch):
+    gate = threading.Event()
+    result = 'а' * 600
+
+    class Provider:
+        def stream(self, messages, tools):
+            assert gate.wait(5)
+            for letter in result:
+                yield {'type': 'delta', 'text': letter}
+            yield {'type': 'message', 'message': {'role': 'assistant', 'content': result}}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *args: Provider())
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        draft = {'conversation': True, 'model': 'demo:office', 'message': 'first', 'transport': 'poll'}
+        first = client.post('/api/chat', json=draft)
+        assert first.status_code == 200
+        session = first.json()['session_id']
+        try:
+            duplicate = client.post('/api/chat', json={**draft, 'session_id': session, 'message': 'duplicate'})
+            assert duplicate.status_code == 409
+        finally:
+            gate.set()
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            history = client.get('/api/conversations/' + session).json()
+            if any(message['role'] == 'assistant' for message in history):
+                break
+            time.sleep(.02)
+        assert [message['content'] for message in history] == ['first', result]
+        run = first.json()['run_id']
+        while time.monotonic() < deadline:
+            batch = client.get('/api/chat/runs/' + run).json()
+            if any(event['type'] == 'done' and event['content'] == result for event in batch['events']):
+                break
+            time.sleep(.02)
+        else:
+            raise AssertionError('Run did not deliver the complete answer')
 
 
 def test_poll_and_conversation_history_are_isolated(platform):

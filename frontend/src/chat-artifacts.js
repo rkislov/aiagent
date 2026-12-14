@@ -1,5 +1,5 @@
 const artifactSkills = new Set([
-  'office_create', 'office_edit', 'office_redline', 'office_compare_redline', 'folder_review_report',
+  'office_create', 'office_export_pdf', 'office_edit', 'office_redline', 'office_compare_redline', 'folder_review_report',
   'image_generate', 'presentation_create', 'google_drive_import', 'yandex_disk_import', 'mailru_cloud_import',
 ]);
 

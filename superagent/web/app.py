@@ -7,6 +7,7 @@ import json
 import queue
 import threading
 import time
+from collections import deque
 from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
+from superagent.core.agent_loop import ActiveRunError
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.config import EmbeddingConfig
@@ -116,6 +118,25 @@ class Pending:
     browser_result: dict | None = None
 
 
+class BrowserRunEvents:
+    """Keep recent progress without making the model wait for the tab."""
+
+    def __init__(self):
+        self.events = deque(maxlen=512)
+
+    def put(self, event, timeout=None):
+        self.events.append(event)
+
+    def get_nowait(self):
+        try:
+            return self.events.popleft()
+        except IndexError:
+            raise queue.Empty from None
+
+    def empty(self):
+        return not self.events
+
+
 def create_app(platform: Platform | None = None, root: Path | None = None, *, authentication: bool = True):
     from superagent.auth import Auth, ServiceProxy, current_service
     from superagent.notifications import Mailer
@@ -132,6 +153,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     office_upload_slots = asyncio.Semaphore(4)
     streams_lock = threading.Lock()
     active_streams: set[threading.Event] = set()
+    active_chat_sessions = set()
     stream_users = {}
     poll_runs = {}
 
@@ -473,6 +495,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/files/{file_id}/download')
     def download_file(file_id: str):
         return office_download(file_id)
+
+    @app.get('/api/files/{file_id}/pdf')
+    def download_office_pdf(file_id: str):
+        from superagent.integrations.document_import import export_pdf
+
+        with OfficeFiles(service.root).open(file_id) as (info, stream):
+            data = export_pdf(info['extension'], stream)
+        name = quote(Path(info['name']).stem + '.pdf')
+        return Response(data, media_type=MIME['pdf'], headers={
+            'Content-Disposition': f"attachment; filename*=UTF-8''{name}", 'Cache-Control': 'private, no-store',
+        })
 
     @app.get('/api/files/{file_id}/preview')
     def preview_photo(file_id: str):
@@ -1053,19 +1086,29 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def conversation_feedback(session_id: str, message_id: int, draft: Feedback):
         return save_response_feedback(service.runner.conversation_memory(), '__conversation__', session_id, message_id, draft)
 
-    def download_answer(memory, agent, session_id, message_id, request):
+    def download_answer(memory, agent, session_id, message_id, request, extension='docx'):
         from superagent.integrations.word_report import report_bytes
         content = memory.answer(session_id, agent, message_id) if 1 <= message_id <= 2**63 - 1 else None
         if not content or not content.strip():
             raise HTTPException(404, 'Ответ в этом диалоге не найден')
-        filename = quote(f'Отчёт aiagent — {message_id}.docx')
-        return Response(report_bytes(content, source_origin=str(request.base_url).rstrip('/')), media_type=MIME['docx'], headers={
+        origin = str(request.base_url).rstrip('/')
+        if extension == 'pdf':
+            from superagent.integrations.pdf_report import report_pdf
+            data = report_pdf(service.root, content, source_origin=origin)
+        else:
+            data = report_bytes(content, source_origin=origin)
+        filename = quote(f'Отчёт aiagent — {message_id}.{extension}')
+        return Response(data, media_type=MIME[extension], headers={
             'Content-Disposition': f"attachment; filename*=UTF-8''{filename}", 'Cache-Control': 'no-store',
         })
 
     @app.get('/api/conversations/{session_id}/messages/{message_id}/word')
     def conversation_report(session_id: str, message_id: int, request: Request):
         return download_answer(service.runner.conversation_memory(), '__conversation__', session_id, message_id, request)
+
+    @app.get('/api/conversations/{session_id}/messages/{message_id}/pdf')
+    def conversation_pdf(session_id: str, message_id: int, request: Request):
+        return download_answer(service.runner.conversation_memory(), '__conversation__', session_id, message_id, request, 'pdf')
 
     @app.get("/api/sessions/{agent}")
     def sessions(agent: str):
@@ -1103,6 +1146,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def agent_report(agent: str, session_id: str, message_id: int, request: Request):
         entity = service.registry.build(agent)
         return download_answer(service.runner.memory(entity), agent, session_id, message_id, request)
+
+    @app.get('/api/sessions/{agent}/{session_id}/messages/{message_id}/pdf')
+    def agent_pdf(agent: str, session_id: str, message_id: int, request: Request):
+        entity = service.registry.build(agent)
+        return download_answer(service.runner.memory(entity), agent, session_id, message_id, request, 'pdf')
 
     def approval_open(item):
         return not item.event.is_set() and time.monotonic() < item.deadline and not item.cancelled.is_set()
@@ -1262,14 +1310,20 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
+        draft.session_id = draft.session_id or uuid4().hex
+        session_key = (service.root, '__conversation__' if draft.conversation else draft.agent, draft.session_id)
         with streams_lock:
+            if session_key in active_chat_sessions:
+                raise HTTPException(409, str(ActiveRunError()))
             if len(active_streams) >= 4:
                 raise HTTPException(429, "Too many active runs")
             if draft.transport == 'poll' and len(poll_runs) >= 64:
                 raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
             active_streams.add(cancellation)
+            active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
-        events = queue.Queue(maxsize=512)
+        events = (BrowserRunEvents() if source == 'chat' and draft.transport == 'poll'
+                  else queue.Queue(maxsize=512))
         ids = set()
         run_done = threading.Event()
         run_id = uuid4().hex
@@ -1332,22 +1386,26 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                                 ids.add(event['id'])
                             mailer.enqueue(service.root, 'approvals')
                         emit(event)
+            except ActiveRunError as exc:
+                emit({'type': 'error', 'error': str(exc), 'code': 'active_run'})
             except Exception as exc:
                 emit({"type": "error", "error": service.audit.redact(str(exc))})
             finally:
-                emit(None)
-                run_done.set()
                 with pending_lock:
                     for id_ in ids:
                         pending.pop(id_, None)
                 with streams_lock:
                     active_streams.discard(cancellation)
+                    active_chat_sessions.discard(session_key)
                     stream_users.pop(cancellation, None)
+                run_done.set()
+                if draft.transport != 'poll':
+                    emit(None)
 
         worker_context = contextvars.copy_context()
         if draft.transport == 'poll':
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
-            return JSONResponse({'run_id': run_id}, headers={'Cache-Control': 'no-store'})
+            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id}, headers={'Cache-Control': 'no-store'})
         async def stream():
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
             try:
