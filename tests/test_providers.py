@@ -10,8 +10,9 @@ from superagent.core.providers.openai import OpenAIProvider
 
 
 def transport(monkeypatch, handler):
-    original = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    sync_client, async_client = httpx.Client, httpx.AsyncClient
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: sync_client(transport=httpx.MockTransport(handler), **kwargs))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: async_client(transport=httpx.MockTransport(handler), **kwargs))
 
 
 def sse(items):
@@ -74,7 +75,7 @@ def test_model_http_500_retries_once_before_streaming(monkeypatch):
     ]))])
     delays = []
     transport(monkeypatch, lambda request: next(responses))
-    monkeypatch.setattr('superagent.core.providers.base.time.sleep', delays.append)
+    monkeypatch.setattr('superagent.core.providers.base.wait_to_retry', delays.append)
     assert OpenAIProvider('model', 'https://example.test', 'private').chat([], [])['content'] == 'OK'
     assert delays == [1]
 
@@ -109,7 +110,7 @@ def test_openai_chat_latest_retries_http_500_with_json(monkeypatch):
 def test_model_error_audit_retains_reference_and_request_id(platform, monkeypatch):
     responses = iter([httpx.Response(500), httpx.Response(500, headers={'x-request-id': 'req_test-1'}, text='secret response body')])
     transport(monkeypatch, lambda request: next(responses))
-    monkeypatch.setattr('superagent.core.providers.base.time.sleep', lambda delay: None)
+    monkeypatch.setattr('superagent.core.providers.base.wait_to_retry', lambda delay: None)
     provider = OpenAIProvider('model', 'https://example.test', 'private')
     model = 'openai:model'
     events = list(platform.runner.run_conversation('Проверка', model, provider=provider))

@@ -201,6 +201,6 @@ class ContractTeam:
                 if isinstance(exc, ProviderError):
                     output.update(http_status=exc.status, request_id=exc.request_id)
             self.audit.record(agent=name, kind='model', input={'role': role, 'model': worker.model, 'files': coverage},
-                              output=output, status='error' if 'error' in output else 'ok',
+                              output=output, status='cancelled' if stopped() else 'error' if 'error' in output else 'ok',
                               duration_ms=(time.monotonic()-started)*1000, session_id=self.session_id)
             return output

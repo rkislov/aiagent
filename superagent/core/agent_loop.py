@@ -14,6 +14,7 @@ from superagent.sandbox.executor import Executor
 from .cancellation import RunCancelled
 from .memory import Memory
 from .providers.base import ProviderError
+from .providers.connection import cancel_model_requests
 from .providers.factory import make_provider
 
 
@@ -74,7 +75,7 @@ class AgentRunner:
                 raise ActiveRunError()
             self._active.add(key)
         try:
-            with self.audit.track(agent.name) as progress:
+            with self.audit.track(agent.name) as progress, cancel_model_requests(cancelled):
                 run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser, source=source)
                 yield from self._observe(run, agent, session_id, text, conversation=False, source=source, cancelled=cancelled)
         finally:
@@ -106,7 +107,7 @@ class AgentRunner:
                 raise ActiveRunError()
             self._active.add(key)
         try:
-            with self.audit.track(selected.name) as progress:
+            with self.audit.track(selected.name) as progress, cancel_model_requests(cancelled):
                 if legal_practice is not None:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
@@ -410,9 +411,11 @@ class AgentRunner:
                     raise ValueError("Provider returned an invalid assistant message")
                 if code_mode and message.get('tool_calls'):
                     raise ValueError('Модель запросила недоступный инструмент')
-            except GeneratorExit:
+            except (GeneratorExit, RunCancelled) as exc:
                 self.audit.record(agent=name, kind="model", input=messages, output={"partial": partial}, status="cancelled", duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
-                raise
+                if isinstance(exc, GeneratorExit):
+                    raise
+                return
             except Exception as exc:
                 safe_error = self.audit.redact(str(exc))
                 failure = {'error': safe_error, 'model': agent.model}
@@ -424,7 +427,7 @@ class AgentRunner:
                 self.audit.record(agent=name, kind="model", input=messages, output=failure, status="error", duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
                 yield {"type": "error", "error": safe_error}
                 return
-            if contract_team and stopped():
+            if stopped():
                 return
             self.audit.record(agent=name, kind="model", input=messages, output=message, duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
             calls = message.get("tool_calls", [])
@@ -643,6 +646,10 @@ class AgentRunner:
                         t = time.monotonic()
                         try:
                             response = specialist.chat(context, [])
+                        except RunCancelled:
+                            self.audit.record(agent=name, kind="model", skill=skill_name, input=context, output={"model": ref},
+                                              status="cancelled", duration_ms=(time.monotonic()-t)*1000, session_id=session_id)
+                            raise
                         except Exception:
                             self.audit.record(agent=name, kind="model", skill=skill_name, input=context, output={"model": ref, "error": "Specialist model failed"}, status="error", session_id=session_id)
                             raise

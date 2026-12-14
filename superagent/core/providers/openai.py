@@ -9,6 +9,7 @@ import httpx
 
 from superagent.core.operations import capture_usage, token_usage
 from .base import TRANSIENT_STATUSES, ProviderError, check_response, stream_with_usage
+from .connection import model_connection
 
 
 class OpenAIProvider:
@@ -49,7 +50,7 @@ class OpenAIProvider:
         retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
         content, calls, counts = "", {}, None
         try:
-            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
+            with model_connection(self.timeout) as client:
                 try:
                     with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=retry_statuses,
                                            include_usage=self.usage_sink is not None) as response:

@@ -6,6 +6,7 @@ import httpx
 
 from superagent.core.operations import token_usage
 from .base import ProviderError, check_response
+from .connection import model_connection
 from .openai import OpenAIProvider
 
 
@@ -23,7 +24,7 @@ class OllamaProvider(OpenAIProvider):
                     call["function"]["arguments"] = json.loads(call["function"]["arguments"])
         content, calls, counts = "", [], None
         try:
-            with httpx.Client(timeout=self.timeout, trust_env=False) as client:
+            with model_connection(self.timeout) as client:
                 body = {"model": self.model, "messages": messages, "stream": True}
                 if tools:
                     body["tools"] = tools

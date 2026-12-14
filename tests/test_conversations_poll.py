@@ -4,7 +4,9 @@ import json
 import threading
 import time
 import httpx
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from superagent.web.app import create_app
 from superagent.core.conversations import import_agent_history
 from superagent.integrations.office import OFFICE_TOOLS
@@ -180,6 +182,63 @@ def test_cancel_closes_image_request_and_releases_dialog(platform, monkeypatch):
         assert not list((platform.root / 'data/images').glob('*.png'))
         response = client.post('/api/chat', json={**draft, 'session_id': session, 'message': 'next', 'transport': 'stream'})
         assert response.is_success and 'dialog is available' in response.text
+
+
+@pytest.mark.parametrize('stall_at', ['headers', 'first_token', 'fallback'])
+def test_cancel_closes_model_request_while_thinking(platform, monkeypatch, stall_at):
+    started = threading.Event()
+    closed = threading.Event()
+
+    async def stall():
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            closed.set()
+
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await stall()
+            yield b''
+
+    async def call_model(request):
+        body = json.loads(request.content)
+        if body['messages'][-1]['content'] == 'next':
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"Available"}}]}\n\ndata: [DONE]\n\n')
+        if stall_at == 'first_token':
+            return httpx.Response(200, stream=StalledStream())
+        if stall_at == 'fallback' and body['stream']:
+            return httpx.Response(500)
+        await stall()
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs:
+                        original(transport=httpx.MockTransport(call_model), **kwargs))
+    platform.config.providers['openai'].api_key = SecretStr('local-test-key')
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        draft = {'conversation': True, 'model': 'openai:chat-latest', 'message': 'think', 'transport': 'poll'}
+        first = client.post('/api/chat', json=draft)
+        assert first.is_success
+        run = '/api/chat/runs/' + first.json()['run_id']
+        session = first.json()['session_id']
+        assert started.wait(3)
+        assert client.post(run + '/cancel', json={}).is_success
+        assert closed.wait(2)
+        deadline = time.monotonic() + 3
+        events = []
+        while time.monotonic() < deadline:
+            batch = client.get(run).json()
+            events.extend(batch['events'])
+            if batch['done']:
+                break
+            time.sleep(.02)
+        else:
+            raise AssertionError('Cancellation did not complete')
+        assert [event['type'] for event in events] == ['session', 'phase', 'cancelled']
+        assert [message['role'] for message in client.get('/api/conversations/' + session).json()] == ['user']
+        assert any(row['kind'] == 'model' for row in platform.audit.query(status='cancelled'))
+        response = client.post('/api/chat', json={**draft, 'session_id': session, 'message': 'next', 'transport': 'stream'})
+        assert response.is_success and 'Available' in response.text
 
 
 def test_poll_and_conversation_history_are_isolated(platform):
