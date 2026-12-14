@@ -1,0 +1,110 @@
+import Foundation
+import XCTest
+@testable import PrivacyCore
+
+final class PrivacyCoreTests: XCTestCase {
+    func testDocumentAndInstructionsAreMaskedAndReversible() throws {
+        let task = "Сделай отзыв для Иванова Ильи Николаевича."
+        let document = "Иванов Илья Николаевич, ООО «Проба», ИНН 7701234567\nпочта example@privacy.test\nр/с 40702810000000000001."
+        let redaction = PrivacyDraft(task: task, document: document, detected: [
+            Entity(kind: .person, value: "Иванов Илья Николаевич"),
+            Entity(kind: .person, value: "Иванова Ильи Николаевича"),
+        ])
+        let outbound = try redaction.reviewedPayload()
+        for original in ["Иванов", "Проба", "7701234567", "example@privacy.test", "40702810000000000001"] {
+            XCTAssertFalse((outbound.task + outbound.document).contains(original))
+        }
+        XCTAssertEqual(try redaction.restore(outbound.task), task)
+        XCTAssertEqual(try redaction.restore(outbound.document), document)
+        XCTAssertEqual(redaction.counts[.person], 2)
+        XCTAssertEqual(redaction.counts[.bank], 1)
+    }
+
+    func testManualReplacementAndUnknownMarker() throws {
+        var redaction = PrivacyDraft(task: "Проверь", document: "Особый код МАРС-777", detected: [])
+        try redaction.conceal("МАРС-777")
+        XCTAssertFalse(redaction.maskedDocument.contains("МАРС"))
+        XCTAssertEqual(try redaction.restore(redaction.maskedDocument), "Особый код МАРС-777")
+        XCTAssertThrowsError(try redaction.restore("[[AIA-1234567890AB-PRIVATE-1]]"))
+        XCTAssertThrowsError(try redaction.restore(redaction.maskedDocument.replacingOccurrences(of: "[[", with: "[")))
+    }
+
+    func testLocalModelAcceptsOnlyNumericLoopbackAndCloudRequiresHTTPS() throws {
+        XCTAssertNoThrow(try OllamaConnection(address: "http://127.0.0.1:11434"))
+        XCTAssertNoThrow(try OllamaConnection(address: "http://[::1]:11434"))
+        for address in ["https://example.test", "http://0.0.0.0:11434", "http://127.0.0.1.example.test:11434", "http://localhost:11434", "http://127.0.0.1:11434/api", "http://secret@127.0.0.1:11434"] {
+            XCTAssertThrowsError(try OllamaConnection(address: address))
+        }
+        XCTAssertThrowsError(try AiagentConnection(address: "http://example.test"))
+        XCTAssertThrowsError(try AiagentConnection(address: "https://key@example.test"))
+        XCTAssertEqual(try AiagentConnection(address: "https://example.test/").credentialAccount, "https://example.test")
+    }
+
+    func testWordExportRoundTripsLocally() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".docx")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = "Иванова Анна Петровна\nООО «Проба» <test@example.test> & детали"
+        try LocalDocument.saveWord(source, to: url)
+        XCTAssertEqual(try LocalDocument.read(url).trimmingCharacters(in: .newlines), source)
+    }
+
+    func testAiagentReceivesOnlyMaskedTextAndAnswerRestoresLocally() async throws {
+        let name = "Петров Пётр Петрович"
+        let mail = "sample@privacy.test"
+        let draft = PrivacyDraft(task: "Проверь данные \(name).", document: "Контакт: \(mail)",
+                                 detected: [Entity(kind: .person, value: name)])
+        let run = "0123456789abcdef0123456789abcdef"
+        let connection = try AiagentConnection(address: "https://example.test") { url, body, authorization in
+            XCTAssertEqual(authorization, "test-token")
+            if url.path == "/api/v1/runs/" + run {
+                XCTAssertNil(body)
+                return try JSONSerialization.data(withJSONObject: [
+                    "events": [["type": "done", "content": draft.maskedDocument]], "done": true
+                ])
+            }
+            XCTAssertEqual(url.path, "/api/v1/runs")
+            let body = try XCTUnwrap(body)
+            XCTAssertEqual(body["masked_document"] as? Bool, true)
+            XCTAssertNil(body["agent"])
+            XCTAssertNil(body["session_id"])
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+            XCTAssertFalse(json.contains(name))
+            XCTAssertFalse(json.contains(mail))
+            XCTAssertFalse(json.contains("test-token"))
+            XCTAssertTrue(json.contains("[[AIA-"))
+            return try JSONSerialization.data(withJSONObject: ["run_id": run])
+        }
+        let answer = try await connection.ask(draft.reviewedPayload(), model: "openai:test-model", token: "test-token")
+        XCTAssertEqual(try draft.restore(answer), "Контакт: \(mail)")
+    }
+
+    func testMasksInternalRulesButKeepsPublicLegislation() throws {
+        let text = """
+        Сверь п. 2.4 СТО РЗ-12 и регламент «Порядок закупок» № РЗ-4 от 12.02.2025.
+        Ссылка https://intranet.example.test/documents/purchases.
+        Стоимость определяется статьёй 421 ГК РФ.
+        """
+        let draft = PrivacyDraft(task: "Проверь ссылки", document: text, detected: [])
+        let masked = try draft.reviewedPayload().document
+        for value in ["СТО", "Порядок закупок", "РЗ-4", "12.02.2025", "intranet"] {
+            XCTAssertFalse(masked.contains(value))
+        }
+        XCTAssertTrue(masked.contains("Стоимость определяется статьёй 421 ГК РФ"))
+        XCTAssertEqual(try draft.restore(masked), text)
+    }
+
+    func testInstalledOllamaWithSyntheticContract() async throws {
+        guard let model = ProcessInfo.processInfo.environment["AIAGENT_TEST_OLLAMA_MODEL"] else {
+            throw XCTSkip("AIAGENT_TEST_OLLAMA_MODEL enables a test of the installed local Ollama.")
+        }
+        let connection = try OllamaConnection(address: OllamaConnection.defaultAddress)
+        let document = "Договор поставки. ООО «Альфа-Проба», ИНН 7701234567. Подписал Петров Павел Петрович. Адрес электронной почты: sample@privacy.test. Цена 100 рублей."
+        let draft = try await connection.prepare(task: "Проверь сумму и реквизиты Петрова Павла Петровича.", document: document, model: model) { _, _ in }
+        let outbound = try draft.reviewedPayload()
+        XCTAssertTrue(outbound.document.contains("100 рублей"))
+        for value in ["Альфа-Проба", "7701234567", "Петров", "sample@privacy.test"] {
+            XCTAssertFalse((outbound.task + outbound.document).contains(value), "Остался фрагмент вымышленного документа: \(value)")
+        }
+        XCTAssertEqual(try draft.restore(outbound.document), document)
+    }
+}

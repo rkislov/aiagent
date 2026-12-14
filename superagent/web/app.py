@@ -1314,6 +1314,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         code_mode = getattr(request.state, 'code_mode', None)
         is_word = word_file or getattr(request.state, 'user', {}).get('word')
         source = 'word' if is_word else 'vscode' if code_mode else 'api' if client_token else 'chat'
+        masked_document = source == 'api' and getattr(request.state, 'masked_document', False)
         garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
         if draft.contract_team:
@@ -1337,7 +1338,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             active_streams.add(cancellation)
             active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
-        browser_poll = source == 'chat' and draft.transport == 'poll'
+        browser_poll = (source == 'chat' or masked_document) and draft.transport == 'poll'
         events = BrowserRunEvents() if browser_poll else queue.Queue(maxsize=512)
         ids = set()
         run_done = threading.Event()
@@ -1394,7 +1395,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             return
                         preview = photo_preview(photo_store, photo_id)
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
-                if draft.conversation:
+                if masked_document:
+                    run = service.runner.run_masked_document(draft.message, draft.model, cancellation)
+                elif draft.conversation:
                     run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)

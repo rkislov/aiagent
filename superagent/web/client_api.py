@@ -23,11 +23,14 @@ class ClientRun(StrictModel):
     model: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_-]*:.+$', max_length=256)
     session_id: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{1,40}$')
     web_enabled: bool = False
+    masked_document: bool = False
 
     @model_validator(mode='after')
     def select_target(self):
         if (self.agent is None) == (self.model is None):
             raise ValueError('Укажите агента или модель')
+        if self.masked_document and (not self.model or self.agent or self.web_enabled or self.session_id):
+            raise ValueError('Для обезличенного документа выберите модель. Инструменты и история недоступны.')
         return self
 
 
@@ -51,6 +54,7 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
             raise HTTPException(403, 'У токена нет разрешения на запуск')
         if draft.model and draft.model not in {row['id'] for row in list_models()['models']}:
             raise HTTPException(404, 'Модель недоступна')
+        request.state.masked_document = draft.masked_document
         session_id = draft.session_id or uuid4().hex
         chat = chat_type(
             agent=draft.agent, model=draft.model or 'demo:office', conversation=True, connections=[],
