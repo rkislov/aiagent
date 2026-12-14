@@ -24,7 +24,7 @@ class OllamaProvider(OpenAIProvider):
                     call["function"]["arguments"] = json.loads(call["function"]["arguments"])
         content, calls, counts = "", [], None
         try:
-            with model_connection(self.timeout) as client:
+            with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 body = {"model": self.model, "messages": messages, "stream": True}
                 if tools:
                     body["tools"] = tools

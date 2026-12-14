@@ -1,15 +1,25 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {FileLock2, LockKeyhole, RotateCcw, Upload} from 'lucide-react';
-import {strFromU8, unzipSync} from 'fflate';
+import {FileDown, FileLock2, LockKeyhole, RotateCcw, Upload} from 'lucide-react';
+import {strFromU8, unzipSync, zipSync} from 'fflate';
 import {clientRequest, DEFAULT_SETTINGS, endpoint, localModels} from '../../extensions/desktop-client/src/api.mjs';
 import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
+import {exportWord} from '../../extensions/desktop-client/src/word-export.mjs';
 import Progress from './Progress';
 import {readPollingEvents} from './stream';
 
 const STORAGE = 'aiagent-privacy-ollama';
 const request = clientRequest();
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const OFFICE_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const post = (body, options) => ({method: 'POST', body: JSON.stringify(body), ...options});
+
+function parseWordXml(bytes) {
+  const text = strFromU8(bytes);
+  if (/<!DOCTYPE/i.test(text)) throw Error('Не поддерживается внешнее описание XML.');
+  const xml = new DOMParser().parseFromString(text, 'application/xml');
+  if (xml.querySelector('parsererror')) throw Error('Не удалось разобрать структуру DOCX.');
+  return xml;
+}
 
 function localSettings() {
   try {
@@ -22,23 +32,51 @@ function localSettings() {
 
 async function documentText(file) {
   if (file.size > 30 * 1024 * 1024) throw Error('Размер документа превышает 30 МиБ.');
-  if (/\.txt$/i.test(file.name)) return new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
+  if (/\.txt$/i.test(file.name)) return {text: new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()), links: []};
   if (!/\.docx$/i.test(file.name)) throw Error('Откройте TXT или DOCX.');
-  const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: part =>
-    part.name === 'word/document.xml' && part.originalSize <= 12 * 1024 * 1024});
+  let totalSize = 0;
+  const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: part => {
+    if (!/^word\/(?:_rels\/)?(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml(?:\.rels)?$/.test(part.name)) return false;
+    totalSize += part.originalSize;
+    if (totalSize > 12 * 1024 * 1024) throw Error('Текст Word превышает допустимый размер.');
+    return true;
+  }});
   if (!parts['word/document.xml']) throw Error('Текст Word отсутствует или превышает допустимый размер.');
-  const text = strFromU8(parts['word/document.xml']);
-  if (/<!DOCTYPE/i.test(text)) throw Error('Не поддерживается внешнее описание XML.');
-  const xml = new DOMParser().parseFromString(text, 'application/xml');
-  if (xml.querySelector('parsererror')) throw Error('Не удалось разобрать структуру DOCX.');
-  return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph =>
-    Array.from(paragraph.getElementsByTagNameNS(WORD_NS, 't'), node => node.textContent).join('')).join('\n');
+  const links = new Set();
+  const names = ['word/document.xml', ...Object.keys(parts).filter(name => /^word\/(?!document\.xml$)[^/]+\.xml$/.test(name)).sort()];
+  const text = names.map(name => {
+    const xml = parseWordXml(parts[name]);
+    const relations = parts['word/_rels/' + name.split('/').pop() + '.rels'];
+    const targets = new Map(relations ? Array.from(parseWordXml(relations).getElementsByTagNameNS('*', 'Relationship'))
+      .filter(node => node.getAttribute('Type')?.endsWith('/hyperlink') && node.getAttribute('TargetMode') === 'External')
+      .map(node => [node.getAttribute('Id'), node.getAttribute('Target')?.trim()]) : []);
+    function readInline(node) {
+      if (node.namespaceURI === WORD_NS) {
+        if (node.localName === 't') return node.textContent;
+        if (node.localName === 'tab') return '\t';
+        if (node.localName === 'br' || node.localName === 'cr') return '\n';
+        if (node.localName === 'p') return '';
+        if (node.localName === 'hyperlink') {
+          const label = Array.from(node.children, readInline).join('');
+          const target = targets.get(node.getAttributeNS(OFFICE_REL_NS, 'id'));
+          if (!target) return label;
+          links.add(target);
+          return label.includes(target) ? label : label + ' (' + target + ')';
+        }
+      }
+      return Array.from(node.children, readInline).join('');
+    }
+    return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph =>
+      Array.from(paragraph.children, readInline).join('')).join('\n');
+  }).filter(part => part.trim()).join('\n\n');
+  return {text, links: [...links]};
 }
 
 export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
   const [settings, setSettings] = useState(localSettings);
   const [localChoices, setLocalChoices] = useState([]);
   const [source, setSource] = useState('');
+  const [linkTargets, setLinkTargets] = useState([]);
   const [task, setTask] = useState('Проанализируй документ. Выдели существенные условия, риски и вопросы для уточнения.');
   const [draft, setDraft] = useState(null);
   const [fragment, setFragment] = useState('');
@@ -46,6 +84,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
   const [model, setModel] = useState(defaultModel || '');
   const [reply, setReply] = useState('');
   const [result, setResult] = useState('');
+  const [includeUnused, setIncludeUnused] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const operation = useRef(null);
@@ -85,6 +124,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
     setChecked(false);
     setReply('');
     setResult('');
+    setIncludeUnused(false);
   }
 
   function remember() {
@@ -107,16 +147,19 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
     act('Читаю документы в браузере…', async ({controller}) => {
       if (files.length > 12) throw Error('Добавьте до 12 файлов за один раз.');
       const contents = [];
+      const links = new Set();
       for (const file of files) {
         controller.signal.throwIfAborted();
-        const text = (await documentText(file)).trim();
-        if (!text) throw Error('Один из документов пуст.');
-        contents.push(text);
+        const document = await documentText(file);
+        if (!document.text.trim()) throw Error('Один из документов пуст.');
+        contents.push(document.text.trim());
+        for (const link of document.links) links.add(link);
       }
       controller.signal.throwIfAborted();
       const combined = contents.length > 1 ? contents.map((text, index) => 'Документ ' + (index + 1) + '\n' + text).join('\n\n') : contents[0];
       if (combined.length > 100_000) throw Error('Общий объём документов превышает 100 000 знаков.');
       setSource(combined);
+      setLinkTargets([...links]);
       resetPreview();
     });
   }
@@ -125,7 +168,7 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
     act('Готовлю замены…', async ({controller}) => {
       remember();
       resetPreview();
-      const prepared = await prepare(request, settings, {task, document: source}, controller.signal, setBusy);
+      const prepared = await prepare(request, settings, {task, document: source, linkTargets}, controller.signal, setBusy);
       controller.signal.throwIfAborted();
       setDraft(prepared);
     });
@@ -177,11 +220,31 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
     }
   }
 
+  function downloadWord() {
+    try {
+      const appendix = includeUnused && unusedValues.length
+        ? '\n\nЗначения, не использованные в анализе\n\n' + unusedValues.join('\n')
+        : '';
+      const bytes = exportWord(result + appendix, zipSync);
+      const url = URL.createObjectURL(new Blob([bytes], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'aiagent — анализ документа.docx';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError('Не удалось сформировать Word.');
+    }
+  }
+
   const prepared = draft?.preview();
+  const unusedValues = result ? draft.unusedValues(reply) : [];
   return <div className="workspace-page privacy-page">
     <div className="page-heading"><div><h1>Приватные процессы</h1>
       <p>Локальная разметка документов и восстановление данных в браузере.</p>
-    </div><button className="button secondary" disabled={!!busy} onClick={() => {setSource(''); resetPreview(); setError('');}}>
+    </div><button className="button secondary" disabled={!!busy} onClick={() => {setSource(''); setLinkTargets([]); resetPreview(); setError('');}}>
       <RotateCcw size={16}/>Новый процесс</button></div>
     {busy && <div className="button-row" role="status"><Progress label={busy}/>
       <button className="button secondary" onClick={stop}>Остановить</button></div>}
@@ -243,10 +306,15 @@ export default function PrivacyWorkflow({api, models, defaultModel, notify}) {
       <label>Ответ с метками<textarea rows={5} value={reply} maxLength={400000} disabled={!!busy}
         onChange={event => {setReply(event.target.value); setResult('');}}/></label>
       <button className="button secondary" disabled={!!busy || !reply.trim()} onClick={restore}>Восстановить в браузере</button>
-      {result && <><pre className="privacy-text">{result}</pre><button className="button secondary" onClick={async () => {
+      {result && <><pre className="privacy-text">{result}</pre>
+        {unusedValues.length > 0 && <label className="checkbox-label"><input type="checkbox" checked={includeUnused} disabled={!!busy}
+          onChange={event => setIncludeUnused(event.target.checked)}/>Включить в Word значения, не использованные в анализе</label>}
+        <div className="button-row">
+        <button className="button primary" disabled={!!busy} onClick={downloadWord}><FileDown size={16}/>Скачать Word</button>
+        <button className="button secondary" disabled={!!busy} onClick={async () => {
         try {await navigator.clipboard.writeText(result); notify('Результат скопирован');}
         catch {setError('Не удалось скопировать результат.');}
-      }}>Скопировать результат</button></>}
+      }}>Скопировать результат</button></div></>}
     </section>}
   </div>;
 }

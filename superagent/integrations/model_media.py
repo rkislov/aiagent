@@ -37,9 +37,9 @@ def _decode_response(status, body):
     return json.loads(body)
 
 
-async def _cancellable_model_post(url, headers, payload, limit, timeout, stopped):
+async def _cancellable_model_post(url, headers, payload, limit, timeout, stopped, verify_tls):
     async def request():
-        async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False, verify=verify_tls) as client:
             async with client.stream('POST', url, headers=headers, json=payload) as response:
                 body = bytearray()
                 async for chunk in response.aiter_bytes(chunk_size=64_000):
@@ -65,9 +65,9 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120,stopp
     headers = {'Authorization': 'Bearer ' + cfg.key()}
     try:
         if stopped is not None:
-            data = asyncio.run(_cancellable_model_post(url, headers, payload, limit, timeout, stopped))
+            data = asyncio.run(_cancellable_model_post(url, headers, payload, limit, timeout, stopped, cfg.verify_tls))
         else:
-            with httpx.Client(timeout=timeout,trust_env=False,follow_redirects=False) as client:
+            with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, verify=cfg.verify_tls) as client:
                 with client.stream('POST',url,headers=headers,json=payload) as response:
                     body=bytearray()
                     for chunk in response.iter_bytes(chunk_size=64_000):

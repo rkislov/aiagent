@@ -889,7 +889,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.pool import resolve_provider
             shared=resolve_provider(service.config,name)
             if shared and shared.base_url.rstrip('/')==base.rstrip('/'):key=shared.key()
-        models = list_models(base, key)
+        configured = service.config.providers.get(name)
+        if configured and configured.base_url.rstrip('/') == base.rstrip('/') and not configured.verify_tls:
+            models = list_models(base, key, verify_tls=False)
+        else:
+            models = list_models(base, key)
         ticket = uuid4().hex
         with registry_lock:
             now = time.monotonic()
@@ -1090,13 +1094,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return JSONResponse({'text': text}, headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/conversations')
-    def conversations():
+    def conversations(archived: bool = False):
         memory = service.runner.conversation_memory()
-        items = [{**row, 'scope': 'conversation'} for row in memory.sessions('__conversation__')]
+        items = [{**row, 'scope': 'conversation'} for row in memory.sessions('__conversation__', archived=archived)]
         service.registry.scan()
         for agent in service.registry.agents.values():
-            items.extend({**row, 'scope': 'agent'} for row in service.runner.memory(agent).sessions(agent.name))
-        return sorted(items, key=lambda row: row['created'], reverse=True)[:100]
+            items.extend({**row, 'scope': 'agent'} for row in service.runner.memory(agent).sessions(agent.name, archived=archived))
+        items.sort(key=lambda row: row.get('archived_at', row['created']), reverse=True)
+        return items if archived else items[:100]
 
     @app.post('/api/conversations/import')
     def import_conversation(draft: ImportConversation):

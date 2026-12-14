@@ -13,9 +13,10 @@ from .connection import model_connection
 
 
 class OpenAIProvider:
-    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None):
+    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
+        self.verify_tls = verify_tls
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         with closing(self.stream(messages, tools)) as events:
@@ -50,7 +51,7 @@ class OpenAIProvider:
         retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
         content, calls, counts = "", {}, None
         try:
-            with model_connection(self.timeout) as client:
+            with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 try:
                     with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=retry_statuses,
                                            include_usage=self.usage_sink is not None) as response:

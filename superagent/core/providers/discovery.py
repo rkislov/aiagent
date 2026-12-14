@@ -5,14 +5,14 @@ import json
 ALLOWED_BASES = {'https://api.openai.com/v1', 'https://api.deepseek.com', 'https://api.deepseek.com/v1'}
 
 
-def list_models(base_url: str, key: str) -> list[str]:
+def list_models(base_url: str, key: str, *, verify_tls: bool = True) -> list[str]:
     base_url = base_url.rstrip('/')
     if base_url not in ALLOWED_BASES:
         raise ValueError('Автозагрузка доступна для официальных адресов OpenAI и DeepSeek')
     if not key:
         raise ValueError('Введите API-ключ')
     try:
-        with httpx.Client(timeout=20, trust_env=False, follow_redirects=False) as client:
+        with httpx.Client(timeout=20, trust_env=False, follow_redirects=False, verify=verify_tls) as client:
             with client.stream('GET', base_url + '/models', headers={'Authorization': 'Bearer ' + key}) as response:
                 if response.status_code != 200:
                     raise ValueError(f'Не удалось загрузить модели: HTTP {response.status_code}. Проверьте ключ и права доступа.')

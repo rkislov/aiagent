@@ -1,9 +1,9 @@
 import React from 'react';
-import {ChevronRight, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Settings2, ShieldCheck} from 'lucide-react';
+import {Archive, ChevronRight, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, ShieldCheck} from 'lucide-react';
 
 export default function WorkspaceSidebar({
   mode, mobile, groups, onToggleGroup, navigation, page, busy, onNavigate, onResize, onClose,
-  agents, activeAgent, onSelectAgent, onAddAgent, sessions, session, onOpenSession, onNewChat,
+  agents, activeAgent, onSelectAgent, onAddAgent, sessions, session, onOpenSession, onNewChat, onSearch, onArchive,
 }) {
   if (mode === 'closed') return null;
   const expanded = mode === 'expanded';
@@ -23,12 +23,22 @@ export default function WorkspaceSidebar({
         {expanded && <button type="button" className="sidebar-resize" aria-label="Сузить панель" title="Сузить панель" onClick={onResize}><PanelLeftClose size={18}/></button>}
       </div>
       <div className="workspace-sidebar-scroll">
-        {expanded && <span className="sidebar-caption">Работа</span>}
-        <nav aria-label="Работа" className="workspace-nav">{renderLinks(work)}</nav>
+        <nav aria-label="Диалоги" className="workspace-nav sidebar-chat-actions">
+          <button type="button" className="sidebar-new-chat" title="Новый диалог" aria-label="Новый диалог из боковой панели"
+            onClick={onNewChat} disabled={busy}><Plus size={18}/>{expanded && <span>Новый диалог</span>}</button>
+          <button type="button" title="Поиск по диалогам" aria-label="Поиск по диалогам" onClick={onSearch} disabled={busy}>
+            <Search size={18}/>{expanded && <span>Поиск по диалогам</span>}</button>
+          <button type="button" title="Архив диалогов" aria-label="Архив диалогов" onClick={onArchive} disabled={busy}>
+            <Archive size={18}/>{expanded && <span>Архив диалогов</span>}</button>
+        </nav>
+        {expanded ? <details className="sidebar-management sidebar-work" open={groups.work}
+          onToggle={event => onToggleGroup('work', event.currentTarget.open)}>
+          <summary><LayoutGrid size={17}/>Рабочее пространство<ChevronRight size={14} className="management-arrow"/></summary>
+          <nav aria-label="Рабочее пространство" className="workspace-nav">{renderLinks(work)}</nav>
+        </details> : <nav aria-label="Рабочее пространство" className="workspace-nav rail-management">{renderLinks(work)}</nav>}
         {expanded && <div className="sidebar-lists">
           <div className="sidebar-list-heading">
             <button aria-expanded={groups.dialogs} aria-controls="sidebar-dialog-list" onClick={() => onToggleGroup('dialogs')}><ChevronRight size={14}/>Недавние диалоги</button>
-            <button aria-label="Начать новый диалог" title="Начать новый диалог" disabled={busy} onClick={onNewChat}><Plus size={15}/></button>
           </div>
           {groups.dialogs && <div id="sidebar-dialog-list" className="workspace-recents">
             {sessions.map(item => <button key={item.id} title={item.title} disabled={busy} aria-current={item.id === session ? 'true' : undefined}

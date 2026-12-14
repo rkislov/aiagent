@@ -27,6 +27,7 @@ class ProviderConfig(StrictModel):
     api_key_env: str | None = "OPENAI_API_KEY"
     api_key: SecretStr | None = None
     models: list[str] = Field(default_factory=list)
+    verify_tls: bool = True
 
     _url = field_validator("base_url")(endpoint_url)
 

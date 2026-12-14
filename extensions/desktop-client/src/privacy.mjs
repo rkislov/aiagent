@@ -22,7 +22,7 @@ const RULES = [
   ['REG', /(?<!\p{L})(?:ИНН|КПП|ОГРНИП|ОГРН|ОКПО)[:\s№]*(\d{8,15})(?!\d)/giu],
   ['BANK', /(?<!\p{L})(?:БИК|IBAN|SWIFT|(?:расч[её]тный|корреспондентский) сч[её]т|[рк]\s*\/\s*с)[:\s№]*([A-Z\d]{8,34})(?![A-Z\d])/giu],
   ['BANK', /(?<!\d)\d{20}(?!\d)/gu],
-  ['ORG', /(?<!\p{L})(?:ООО|АО|ПАО|ЗАО|НКО|ИП|ФГУП|ГУП)\s+(?:«[^»\n]{2,100}»|"[^"\n]{2,100}")/giu],
+  ['ORG', /(?<!\p{L})(?:ООО|АО|ПАО|ЗАО|НКО|ИП|ФГУП|ГУП|общество с ограниченной ответственностью|(?:публичное\s+)?акционерное общество)\s+(?:«[^»\n]{2,100}»|"[^"\n]{2,100}")/giu],
   ['PERSON', /(?<!\p{L})[А-ЯЁ][а-яё-]{1,35}\s+[А-ЯЁ][а-яё-]{1,35}\s+[А-ЯЁ][а-яё-]{1,32}(?:ич(?:а|у|ем|е)?|вн(?:а|ы|е|у|ой|ою)|ичн(?:а|ы|е|у|ой|ою))(?!\p{L})/gu],
   ['PERSON', /(?<!\p{L})(?:[А-ЯЁ]\.[ \t]*[А-ЯЁ]\.[ \t]*[А-ЯЁ][а-яё-]{2,35}|[А-ЯЁ][а-яё-]{2,35}[ \t]+[А-ЯЁ]\.[ \t]*[А-ЯЁ]\.)(?!\p{L})/gu],
   ['INTERNAL', /(?<!\p{L})(?:(?:п\.|пп\.|пункт[ау]?)\s*\d+(?:\.\d+)*\s+)?(?:СТО|СТП|ПВТР|ЛНА)\s+(?:№\s*)?[А-ЯЁA-Z0-9][А-ЯЁA-Z0-9._/-]*(?:\s+от\s+\d{2}\.\d{2}\.\d{4})?/giu],
@@ -96,10 +96,14 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
       }
       return restored;
     },
+    unusedValues(answer) {
+      const restored = new Set((answer.match(TOKEN) ?? []).map(token => replacements.get(token)));
+      return [...new Set(replacements.values())].filter(value => !restored.has(value));
+    },
   };
 }
 
-export async function prepare(request, settings, {task, document}, signal, progress) {
+export async function prepare(request, settings, {task, document, linkTargets = []}, signal, progress) {
   if (!task.trim() || !document.trim()) throw new Error('Добавьте документ и укажите задачу.');
   if (task.length > 4_000 || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
   if ((task + document).includes('[[AIA-')) throw new Error('Откройте текст без меток другого сеанса.');
@@ -137,6 +141,9 @@ export async function prepare(request, settings, {task, document}, signal, progr
         unmatched++;
       }
     }
+  }
+  for (const value of linkTargets) {
+    if (value.length >= 2 && matchesValue(document, value)) entities.push({kind: 'INTERNAL', value});
   }
   return createDraft(task, document, entities, unmatched);
 }
