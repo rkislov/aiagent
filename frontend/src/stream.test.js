@@ -14,3 +14,9 @@ test('polling delivers confirmation and completed response',async(t)=>{
  await readPollingEvents('run',e=>events.push(e),new AbortController().signal);assert.deepEqual(events.map(e=>e.type),['confirmation','done']);
 });
 test('polling respects cancellation',async()=>{const c=new AbortController();c.abort();await assert.rejects(readPollingEvents('run',()=>{},c.signal),e=>e.name==='AbortError')});
+test('polling recognizes the server acknowledgment of a stopped run',async(t)=>{
+ const events=[];
+ t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({events:[{type:'cancelled'}],done:true})));
+ await readPollingEvents('run',e=>events.push(e),new AbortController().signal);
+ assert.deepEqual(events,[{type:'cancelled'}]);
+});

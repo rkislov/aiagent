@@ -1,7 +1,9 @@
+import asyncio
 import copy
 import json
 import threading
 import time
+import httpx
 from fastapi.testclient import TestClient
 from superagent.web.app import create_app
 from superagent.core.conversations import import_agent_history
@@ -124,6 +126,60 @@ def test_unpolled_run_finishes_and_rejects_duplicate_send(platform, monkeypatch)
             time.sleep(.02)
         else:
             raise AssertionError('Run did not deliver the complete answer')
+
+
+def test_cancel_closes_image_request_and_releases_dialog(platform, monkeypatch):
+    started = threading.Event()
+    closed = threading.Event()
+
+    async def stalled_request(request):
+        assert request.url.path.endswith('/images/generations')
+        started.set()
+        try:
+            await asyncio.Future()
+        finally:
+            closed.set()
+
+    http_client = httpx.AsyncClient
+    monkeypatch.setattr('superagent.integrations.model_media.httpx.AsyncClient', lambda **kwargs:
+                        http_client(transport=httpx.MockTransport(stalled_request), **kwargs))
+    platform.config.providers['openai'].base_url = 'http://localhost:9000/v1'
+
+    class Model:
+        def chat(self, messages, tools):
+            if messages[-1]['content'] == 'next':
+                return {'role': 'assistant', 'content': 'dialog is available'}
+            return {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'image', 'type': 'function', 'function': {
+                    'name': 'image_generate',
+                    'arguments': json.dumps({'prompt': 'test', 'size': '1024x1024'}),
+                },
+            }]}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *args: Model())
+    with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as client:
+        draft = {'conversation': True, 'model': 'openai:vision', 'message': 'draw', 'transport': 'poll'}
+        first = client.post('/api/chat', json=draft)
+        assert first.is_success
+        run = '/api/chat/runs/' + first.json()['run_id']
+        session = first.json()['session_id']
+        assert started.wait(3)
+        assert client.post(run + '/cancel', json={}).is_success
+        assert closed.wait(2)
+        deadline = time.monotonic() + 3
+        events = []
+        while time.monotonic() < deadline:
+            batch = client.get(run).json()
+            events.extend(batch['events'])
+            if batch['done']:
+                break
+            time.sleep(.02)
+        else:
+            raise AssertionError('Cancellation did not complete')
+        assert events[-1] == {'type': 'cancelled'}
+        assert not list((platform.root / 'data/images').glob('*.png'))
+        response = client.post('/api/chat', json={**draft, 'session_id': session, 'message': 'next', 'transport': 'stream'})
+        assert response.is_success and 'dialog is available' in response.text
 
 
 def test_poll_and_conversation_history_are_isolated(platform):

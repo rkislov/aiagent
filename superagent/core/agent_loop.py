@@ -11,6 +11,7 @@ from superagent.audit.logger import Audit
 from superagent.gateway.registry import Registry
 from superagent.integrations.document_sources import DocumentCitations
 from superagent.sandbox.executor import Executor
+from .cancellation import RunCancelled
 from .memory import Memory
 from .providers.base import ProviderError
 from .providers.factory import make_provider
@@ -625,6 +626,8 @@ class AgentRunner:
                         output = {'shodan': check_inventory(shodan_config)}
                     elif presentation is not None:
                         output = yield from presentation_events(media_hub.root, media_hub.config, presentation, stopped)
+                    elif skill_name == 'image_generate' and media_hub is not None:
+                        output = media_hub.run(skill_name, payload, stopped=stopped)
                     elif word_review is not None:
                         output = {**save_word(), 'skipped_edits': [issue['number'] for issue in issues],
                                   'unchanged_edits': [check['number'] for check in checks if check['status'] == 'unchanged']}
@@ -645,6 +648,8 @@ class AgentRunner:
                             raise
                         self.audit.record(agent=name, kind="model", skill=skill_name, input=context, output={"model": ref, "response": response}, duration_ms=(time.monotonic()-t)*1000, session_id=session_id)
                         output = {**output, "model_analysis": response.get("content"), "analysis_model": ref}
+                except RunCancelled as exc:
+                    status, output = 'cancelled', {'error': str(exc), 'cancelled': True}
                 except Exception as exc:
                     status = status if status == "denied" else "error"
                     if not output or 'issues' not in output:

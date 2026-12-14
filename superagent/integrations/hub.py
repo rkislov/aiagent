@@ -37,7 +37,7 @@ class Hub(WorkTools,Workflows):
             return ConfluencePublishPlan(snapshot,json.loads(json.dumps(payload)))
         return WritePlan(snapshot,name,json.loads(json.dumps(payload)))
 
-    def run(self, name, payload):
+    def run(self, name, payload, *, stopped=None):
         from .task_writes import WRITE_TOOLS
         if name in WRITE_TOOLS:raise PermissionError('Запись выполняется только через подтверждённый план')
         validate_payload(payload, BUILTINS[name].inputs)
@@ -53,7 +53,7 @@ class Hub(WorkTools,Workflows):
         if name=='image_generate':
             from .model_media import generate_image
             if self.root is None:raise ValueError('Нужно личное пространство')
-            return generate_image(self.root,self.config,payload)
+            return generate_image(self.root,self.config,payload,stopped=stopped)
         from .knowledge import KNOWLEDGE_TOOLS,run_knowledge
         if name in KNOWLEDGE_TOOLS:
             if self.root is None:raise ValueError('Нужно личное пространство')

@@ -230,7 +230,7 @@ def presentation_events(root, config, plan, stopped):
             raise PermissionError('Генерация презентации остановлена')
         yield {'type': 'phase', 'phase': 'presentation_illustrating'}
         try:
-            pictures[index] = generate_image_bytes(config, plan.image_request(slide), timeout=115)
+            pictures[index] = generate_image_bytes(config, plan.image_request(slide), timeout=115, stopped=stopped)
         except ValueError as exc:
             missing.append({'slide': index, 'reason': str(exc)})
     if stopped():
