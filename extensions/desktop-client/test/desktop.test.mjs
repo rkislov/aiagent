@@ -32,6 +32,25 @@ test('local verification rejects cloud models even when a name look-alike can be
   await assert.rejects(prepare(request, DEFAULT_SETTINGS, {task: 'Проверка', document: 'Текст'}, undefined, () => {}), /не подтвердила/);
 });
 
+test('a Word hyperlink target is masked independently of model recognition and restored in the exported document', async () => {
+  const request = async (_origin, path) => {
+    if (path === '/api/tags') return {models: [{name: DEFAULT_SETTINGS.localModel, details: {format: 'gguf'}}]};
+    if (path === '/api/show') return {details: {format: 'gguf'}, capabilities: ['completion']};
+    assert.equal(path, '/api/chat');
+    return {done: true, message: {content: '{"entities":[]}'}};
+  };
+  const target = 'https://docs.example.test/ops/manual?edition=2&team=receiving';
+  const source = `Сверь регламент (${target}).`;
+  const draft = await prepare(request, DEFAULT_SETTINGS, {task: 'Анализ', document: source, linkTargets: [target]}, undefined, () => {});
+  const masked = draft.preview().document;
+  assert.match(masked, /\[\[AIA-\w+-INTERNAL-1\]\]/);
+  assert(!draft.payload().message.includes(target));
+  const exported = exportWord(draft.restore(masked));
+  const xml = strFromU8(unzipSync(exported)['word/document.xml']);
+  assert(xml.includes(target.replace('&', '&amp;')));
+  assert(!xml.includes('[[AIA-'));
+});
+
 test('privacy run sends only masked text, keeps identifiers locally and preserves guard against stale markers', async () => {
   const task = 'Проверь данные и код ТЕСТ-321.';
   const source = 'ООО «Проба», ИНН 7701234567. Контакт test@example.test. Сверь СТО РЗ-12 и статью 421 ГК РФ.';

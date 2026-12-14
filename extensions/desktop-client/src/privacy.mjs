@@ -99,7 +99,7 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
   };
 }
 
-export async function prepare(request, settings, {task, document}, signal, progress) {
+export async function prepare(request, settings, {task, document, linkTargets = []}, signal, progress) {
   if (!task.trim() || !document.trim()) throw new Error('Добавьте документ и укажите задачу.');
   if (task.length > 4_000 || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
   if ((task + document).includes('[[AIA-')) throw new Error('Откройте текст без меток другого сеанса.');
@@ -137,6 +137,9 @@ export async function prepare(request, settings, {task, document}, signal, progr
         unmatched++;
       }
     }
+  }
+  for (const value of linkTargets) {
+    if (value.length >= 2 && matchesValue(document, value)) entities.push({kind: 'INTERNAL', value});
   }
   return createDraft(task, document, entities, unmatched);
 }
