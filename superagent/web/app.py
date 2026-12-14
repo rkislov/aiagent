@@ -28,6 +28,8 @@ from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
+from superagent.shared_agents import AudienceDraft, PublicationDraft
+from superagent.user_groups import GroupDraft
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
 from superagent.integrations.image_files import IMAGE_MIME, image_preview
@@ -234,7 +236,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 from superagent.client_tokens import token_user, word_device_user
                 user = None
                 if auth and scheme.lower() == 'bearer':
-                    user = word_device_user(auth, token) if path.startswith('/api/v1/word/') and token.startswith('wds_') else token_user(auth, token)
+                    lookup = word_device_user if path.startswith('/api/v1/word/') and token.startswith('wds_') else token_user
+                    user = await run_in_threadpool(lookup, auth, token)
                 if not user:
                     detail = 'Требуется действующее подключение Word' if path.startswith('/api/v1/word/') else 'Требуется личный токен API'
                     return JSONResponse({'detail': detail}, status_code=401,
@@ -246,7 +249,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 request.state.user, request.state.client_token = user, token
                 context_token = current_service.set(auth.service(user))
         elif auth and path.startswith('/api/') and not path.startswith('/api/auth/'):
-            user = auth.user(request.cookies.get('session'))
+            user = await run_in_threadpool(auth.user, request.cookies.get('session'))
             if not user:
                 return JSONResponse({'detail':'Требуется вход'},status_code=401)
             request.state.user = user
@@ -284,6 +287,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def require_admin(request):
         if auth is None or not getattr(request.state,'user',{}).get('admin'):raise HTTPException(403,'Только администратор')
 
+
     from superagent.web.notifications import register_notifications
     register_notifications(app, service, mailer, require_admin, registry_lock)
 
@@ -298,7 +302,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             passkeys_available = True
         except ValueError:
             passkeys_available = False
-        return {'setup':setup,'authenticated':bool(user),'user':user,'passkeys_available':passkeys_available}
+        return {'setup':setup,'authenticated':bool(user),'user':user,'passkeys_available':passkeys_available,
+                'directory_enabled':auth.directory is not None and not setup}
 
     @app.post('/api/auth/setup')
     def setup(draft: dict):
@@ -355,6 +360,27 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def list_users(request: Request):
         require_admin(request)
         return auth.list_users(request.state.user['id'])
+
+    @app.get('/api/user-groups')
+    def list_user_groups(request: Request):
+        require_admin(request)
+        return auth.groups.list(request.state.user['id'])
+
+    @app.post('/api/user-groups')
+    def create_user_group(request: Request, draft: GroupDraft):
+        require_admin(request)
+        return {'id': auth.groups.save(request.state.user['id'], draft)}
+
+    @app.put('/api/user-groups/{group_id}')
+    def update_user_group(group_id: str, request: Request, draft: GroupDraft):
+        require_admin(request)
+        return {'id': auth.groups.save(request.state.user['id'], draft, group_id)}
+
+    @app.delete('/api/user-groups/{group_id}')
+    def delete_user_group(group_id: str, request: Request):
+        require_admin(request)
+        auth.groups.delete(request.state.user['id'], group_id)
+        return {'ok': True}
 
     @app.post('/api/users/manage')
     def manage_user(request: Request,draft: dict):
@@ -645,20 +671,40 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/shared-agents')
     def list_shared_agents(request: Request):
         user=getattr(request.state,'user',{})
-        return [{**row,'can_manage':row['owner']==user.get('id') or bool(user.get('admin'))} for row in shared_store().list()]
+        uid = user.get('id')
+        memberships = auth.groups.memberships(uid) if auth and uid else set()
+        admin = bool(user.get('admin'))
+        return shared_store().list(memberships, actor=uid if admin else None, admin=admin)
+
+    def validate_audience(request, groups):
+        require_admin(request)
+        if groups is not None:
+            known = {group['id'] for group in auth.groups.list(request.state.user['id'])}
+            if set(groups) - known:
+                raise ValueError('Выберите существующие группы')
 
     @app.post('/api/shared-agents')
-    def publish_agent(request: Request,draft: dict):
-        if auth is None:raise HTTPException(403,'Нужна авторизация')
-        agent=service.registry.build(draft.get('name',''))
-        id_=shared_store().publish(request.state.user['id'],agent)
+    def publish_agent(request: Request, draft: PublicationDraft):
+        validate_audience(request, draft.group_ids)
+        has_audience = 'group_ids' in draft.model_fields_set
+        agent = service.registry.build(draft.name)
+        id_ = shared_store().publish(request.state.user['id'], agent, draft.group_ids, keep_audience=not has_audience)
         service.registry.scan()
         return {'id':id_}
 
+    @app.put('/api/shared-agents/{id_}/audience')
+    def shared_agent_audience(id_: str, request: Request, draft: AudienceDraft):
+        if 'group_ids' not in draft.model_fields_set:
+            raise ValueError('Укажите аудиторию агента')
+        validate_audience(request, draft.group_ids)
+        shared_store().set_audience(request.state.user['id'], id_, draft.group_ids, admin=True)
+        service.registry.scan()
+        return {'ok': True}
+
     @app.delete('/api/shared-agents/{id_}')
     def unpublish_agent(id_: str,request: Request):
-        if auth is None:raise HTTPException(403,'Нужна авторизация')
-        shared_store().unpublish(request.state.user['id'],id_,bool(request.state.user['admin']))
+        require_admin(request)
+        shared_store().unpublish(request.state.user['id'],id_,admin=True)
         service.registry.scan()
         return {'ok':True}
 
@@ -918,7 +964,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.capabilities import supports_chat
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
-            return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared_store().list(),"agents": [a.model_dump() for a in service.registry.agents.values()],
+            shared = service.registry.shared_store
+            return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],

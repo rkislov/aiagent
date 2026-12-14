@@ -178,6 +178,8 @@ def finish_authentication(auth, rp_id, origin, token, credential):
         with closing(auth.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             uid = verify_key(db, rp_id, origin, challenge, credential)
+            if not auth.directory_active(db, uid):
+                raise ValueError()
             session = secrets.token_urlsafe(32)
             now = time.time()
             db.execute('INSERT INTO sessions VALUES(?,?,?,0)', (auth.digest(session), uid, now + 43_200))

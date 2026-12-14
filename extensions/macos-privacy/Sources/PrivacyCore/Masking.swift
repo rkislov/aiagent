@@ -50,6 +50,9 @@ public struct Entity: Codable, Equatable {
             let window = actual[start...end]
             guard zip(expected, window).allSatisfy({ candidate, word in
                 if candidate == word.normalized { return true }
+                if inflect, candidate.count == 1, text[word.range].first?.isUppercase == true {
+                    return word.normalized.hasPrefix(candidate)
+                }
                 let prefix = zip(candidate, word.normalized).prefix { $0 == $1 }.count
                 return inflect && prefix >= 3 && candidate.count - prefix <= 2 && word.normalized.count - prefix <= 2
             }) else { continue }
@@ -79,11 +82,13 @@ public struct PrivacyDraft {
     private var replacements: [String: String] = [:]
     private var kinds: [String: EntityKind] = [:]
     private var fields: [String]
+    public let unmatchedSuggestions: Int
     public var maskedTask: String { fields[0] }
     public var maskedDocument: String { fields[1] }
     public var counts: [EntityKind: Int] { Dictionary(grouping: kinds.values, by: { $0 }).mapValues(\.count) }
 
-    public init(task: String, document: String, detected: [Entity]) {
+    public init(task: String, document: String, detected: [Entity], unmatchedSuggestions: Int = 0) {
+        self.unmatchedSuggestions = unmatchedSuggestions
         fields = [task, document]
         let entities = Self.uniqueCandidates(detected + Self.structured(in: fields))
             .sorted {

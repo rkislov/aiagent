@@ -33,6 +33,8 @@
 
 ![Настройка подключения к Microsoft 365 или собственному серверу Exchange](docs/screenshots/exchange-connections.png)
 
+Для корпоративного развёртывания доступны [вход через AD, FreeIPA и Samba AD DC и группы доступа к общим агентам](docs/corporate-directory.md).
+
 ## Запуск
 
 Нужен Python 3.11+. Команды выполняются из корня этого проекта:

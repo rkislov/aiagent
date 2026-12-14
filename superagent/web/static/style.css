@@ -548,3 +548,37 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .personal-agent-tile{min-width:0}
 .personal-agent-tile>.entity-card{width:100%}
 .personal-agent-tile>.button-row{padding:9px 0}
+
+.account-tabs { margin-block: 0 1.25rem; }
+.account-group-names { overflow-wrap: anywhere; }
+.access-group-list { padding: 0; margin: .75rem 0 0; list-style: none; }
+.access-group-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .75rem;
+  padding: .8rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.access-group-list p, .audience-options p { margin: .2rem 0 0; }
+.audience-options {
+  display: grid;
+  gap: .5rem;
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: .75rem;
+  padding: .6rem .9rem .9rem;
+  margin-block: .65rem;
+}
+.audience-options > label, .access-checkbox-list > label {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin: 0;
+  min-height: 2rem;
+  overflow-wrap: anywhere;
+}
+.audience-options input:is([type=checkbox],[type=radio]) { flex: 0 0 auto; margin: 0; inline-size: 1rem; }
+.access-checkbox-list { max-height: 14rem; overflow: auto; }
+.shared-publication { max-width: 32rem; }
+.shared-catalog .visibility-badge { display: inline-flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; }

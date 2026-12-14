@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUpRight, Plus, Search, ShieldCheck, ShieldMinus, UserRound, X} from 'lucide-react';
 import Progress from './Progress';
+import UserGroups from './UserGroups';
 
 const labels = {
   block: 'Заблокировать', unblock: 'Разблокировать', promote: 'Назначить администратором',
@@ -12,6 +13,8 @@ const blankProof = {password: '', code: '', new_password: ''};
 
 export default function Users({api, currentUser, notify, reportError}) {
   const [users, setUsers] = useState(null);
+  const [groups, setGroups] = useState(null);
+  const [tab, setTab] = useState('accounts');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selection, setSelection] = useState(null);
@@ -23,8 +26,12 @@ export default function Users({api, currentUser, notify, reportError}) {
   const [formError, setFormError] = useState('');
   const details = useRef(null);
   const load = () => api('/users').then(setUsers);
+  const loadGroups = () => api('/user-groups').then(rows => {
+    setGroups(rows);
+    setFilter(value => /^[a-f0-9]{32}$/.test(value) && !rows.some(group => group.id === value) ? 'all' : value);
+  });
 
-  useEffect(() => {load().catch(reportError);}, [api]);
+  useEffect(() => {load().catch(reportError); loadGroups().catch(reportError);}, [api]);
   useEffect(() => {
     const dialog = details.current;
     if (selection !== null && !dialog.open) dialog.showModal();
@@ -83,19 +90,25 @@ export default function Users({api, currentUser, notify, reportError}) {
   }
 
   const visible = (users || []).filter(user => user.username.includes(search.trim().toLowerCase()) &&
-    (filter === 'all' || filter === 'admins' && user.admin || filter === 'blocked' && user.disabled));
+    (filter === 'all' || filter === 'admins' && user.admin || filter === 'blocked' && user.disabled ||
+      groups?.some(group => group.id === filter && group.members.includes(user.id))));
   const chosen = users?.find(user => user.username === selection);
   const self = chosen?.id === currentUser?.id;
   const actions = chosen ? self ? ['revoke_sessions'] : [
-    chosen.disabled ? 'unblock' : 'block', chosen.admin ? 'demote' : 'promote',
-    'reset_password', ...(chosen.enrolled ? ['reset_2fa'] : []), 'revoke_sessions',
+    chosen.disabled ? 'unblock' : 'block', ...(chosen.username.startsWith('ldap:') ? [] : [chosen.admin ? 'demote' : 'promote', 'reset_password']), ...(chosen.enrolled ? ['reset_2fa'] : []), 'revoke_sessions',
   ] : [];
 
   return <section className="account-directory mx-auto" aria-labelledby="account-directory-title">
     <header className="account-directory-header flex flex-wrap items-center justify-between gap-3">
       <h1 id="account-directory-title">Пользователи</h1>
-      <button className="button primary" disabled={busy} onClick={() => select(false)}><Plus size={16}/>Добавить пользователя</button>
+      {tab === 'accounts' && <button className="button primary" disabled={busy} onClick={() => select(false)}><Plus size={16}/>Добавить пользователя</button>}
     </header>
+    <nav className="button-row account-tabs" aria-label="Управление пользователями">
+      <button className={'button ' + (tab === 'accounts' ? 'primary' : 'secondary')} aria-pressed={tab === 'accounts'} onClick={() => setTab('accounts')}>Учётные записи</button>
+      <button className={'button ' + (tab === 'groups' ? 'primary' : 'secondary')} aria-pressed={tab === 'groups'} onClick={() => setTab('groups')}>Группы доступа</button>
+    </nav>
+    {tab === 'groups' && <UserGroups api={api} users={users} groups={groups} reload={loadGroups} notify={notify}/>}
+    <div hidden={tab !== 'accounts'}>
     <div className="account-directory-filters grid gap-2">
       <div className="account-search-field relative min-w-0">
         <Search size={17} aria-hidden="true"/>
@@ -105,6 +118,7 @@ export default function Users({api, currentUser, notify, reportError}) {
         <option value="all">Все пользователи</option>
         <option value="admins">Администраторы</option>
         <option value="blocked">Заблокированные</option>
+        {!!groups?.length && <optgroup label="Группы">{groups.map(group => <option value={group.id} key={group.id}>{group.name}</option>)}</optgroup>}
       </select>
     </div>
     {!users && <Progress label="Загружаются учётные записи"/>}
@@ -117,7 +131,10 @@ export default function Users({api, currentUser, notify, reportError}) {
           </span>
           <div className="min-w-0">
             <h2>{user.username}{user.id === currentUser?.id && <span>Вы</span>}</h2>
-            <p>{user.admin ? 'Администратор' : 'Пользователь'}</p>
+            <p>{user.admin ? 'Администратор' : 'Пользователь'}{user.username.startsWith('ldap:') && ' · корпоративный'}</p>
+            {groups?.some(group => group.members.includes(user.id)) && <p className="account-group-names">
+              {groups.filter(group => group.members.includes(user.id)).map(group => group.name).join(' · ')}
+            </p>}
           </div>
         </div>
         <div className="account-card-status flex flex-wrap items-center gap-2">
@@ -133,6 +150,7 @@ export default function Users({api, currentUser, notify, reportError}) {
         </button>
       </li>)}
     </ul>
+    </div>
     <dialog className="account-editor floating-tile" ref={details} aria-labelledby="account-editor-title"
       onCancel={event => {event.preventDefault(); if (!busy) select(null);}}>
       <div className="account-editor-heading flex items-start justify-between gap-3">

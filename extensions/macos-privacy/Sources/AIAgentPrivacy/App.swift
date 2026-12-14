@@ -5,220 +5,333 @@ import UniformTypeIdentifiers
 @main
 struct AIAgentPrivacyApp: App {
     var body: some Scene {
-        WindowGroup("aiagent · Обезличивание") { WorkspaceView() }
-            .defaultSize(width: 1080, height: 740)
+        Window("aiagent", id: "workspace") { MacHome() }
+            .defaultSize(width: 1160, height: 760)
+        Settings { ConnectionsSettings() }
     }
 }
 
 struct WorkspaceView: View {
-    @StateObject private var workbench = Workbench()
+    @ObservedObject var workbench: Workbench
+    let title: String
+    let initialTask: String
     @AppStorage("localModelAddress") private var localAddress = OllamaConnection.defaultAddress
     @AppStorage("localModelName") private var localModel = "llama3.1:8b"
-    @AppStorage("aiagentAddress") private var cloudAddress = AiagentConnection.defaultAddress
-    @AppStorage("aiagentModel") private var cloudModel = "openai:chat-latest"
-    @State private var key = ""
+    @AppStorage("aiagentAddress") private var remoteAddress = AiagentConnection.defaultAddress
+    @AppStorage("aiagentModel") private var remoteModel = "openai:chat-latest"
     @State private var fragment = ""
     @State private var showTask = false
     @State private var isDropTarget = false
-    private var busy: Bool { !workbench.working.isEmpty }
-    private var cloudHost: String { URLComponents(string: cloudAddress)?.host ?? "внешнюю модель" }
+    @State private var confirmingReset = false
+
+    private let accent = Color(red: 0.38, green: 0.30, blue: 0.87)
+    private var destination: String { URLComponents(string: remoteAddress)?.host ?? "aiagent" }
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-                .frame(width: 276)
-                .background(.regularMaterial)
+            workflowRail
             Divider()
             VStack(alignment: .leading, spacing: 18) {
-                header
-                stageTabs
-                Group {
-                    switch workbench.stage {
-                    case .document: documentView
-                    case .preview: previewView
-                    case .result: resultView
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .disabled(busy)
+                stageHeading
+                stageContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .disabled(workbench.busy)
                 status
+                footer
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 30)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 850, minHeight: 610)
+        .frame(minWidth: 855, minHeight: 620)
         .background(Color(nsColor: .windowBackgroundColor))
-        .task {
-            if workbench.localModels.isEmpty { workbench.checkOllama(address: localAddress, selection: $localModel) }
+        .tint(accent)
+        .confirmationDialog("Начать новый процесс?", isPresented: $confirmingReset) {
+            Button("Начать новый процесс", role: .destructive) { resetWorkflow() }
+            Button("Продолжить работу", role: .cancel) {}
+        } message: {
+            Text("Документы, замены и результат текущего процесса будут очищены из окна.")
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Обезличивание документов").font(.largeTitle.bold())
-            Text("Исходный текст и таблица замен остаются на Mac.")
-                .font(.subheadline).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stageTabs: some View {
-        HStack(spacing: 8) {
-            ForEach(Workbench.Stage.allCases, id: \.self) { stage in
-                Button { workbench.stage = stage } label: {
-                    Label(stage.rawValue, systemImage: stage == .document ? "doc.text" : stage == .preview ? "eye" : "checkmark.circle")
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .foregroundStyle(workbench.stage == stage ? Color.accentColor : .secondary)
-                        .background(workbench.stage == stage ? Color.accentColor.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || (stage == .preview && workbench.draft == nil) || (stage == .result && workbench.answer.isEmpty))
-                .accessibilityAddTraits(workbench.stage == stage ? .isSelected : [])
-            }
-        }
-    }
-
-    private var sidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 23) {
-                Label("aiagent", systemImage: "lock.doc").font(.title2.bold())
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.bottom, 3)
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Локальная модель", systemImage: "desktopcomputer").font(.headline)
-                    Text("Ollama обрабатывает исходный текст.").font(.caption).foregroundStyle(.secondary)
-                    field("Адрес Ollama", value: $localAddress)
-                    if workbench.localModels.isEmpty {
-                        field("Модель Ollama", value: $localModel)
-                    } else {
-                        Picker("Модель Ollama", selection: $localModel) {
-                            ForEach(workbench.localModels, id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                    Button("Проверить подключение Ollama") { workbench.checkOllama(address: localAddress, selection: $localModel) }
-                }
-                Divider()
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("aiagent", systemImage: "globe").font(.headline)
-                    Text("Получает только текст из вкладки «Проверка».").font(.caption).foregroundStyle(.secondary)
-                    field("Адрес aiagent", value: $cloudAddress)
-                        .onChange(of: cloudAddress) { workbench.resetAiagentModels() }
-                    if workbench.aiagentModels.isEmpty {
-                        field("Модель aiagent", value: $cloudModel)
-                    } else {
-                        Picker("Модель aiagent", selection: $cloudModel) {
-                            ForEach(workbench.aiagentModels, id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                    SecureField("Личный токен aiagent", text: $key).textFieldStyle(.roundedBorder)
-                    HStack {
-                        Button("Сохранить токен") {
-                            if workbench.saveKey(key, address: cloudAddress) {
-                                key = ""
-                                workbench.checkAiagent(address: cloudAddress, selection: $cloudModel)
+    private var workflowRail: some View {
+        VStack(alignment: .leading, spacing: 21) {
+            Label("Приватный процесс", systemImage: "lock.shield")
+                .font(.callout.weight(.semibold)).foregroundStyle(accent)
+            Text(title)
+                .font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Workbench.Stage.allCases, id: \.self) { step in
+                    let selected = workbench.stage == step
+                    let complete = workbench.completed(step)
+                    Button { workbench.open(step) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: step.icon).frame(width: 22)
+                            Text(step.rawValue).lineLimit(1)
+                            Spacer(minLength: 2)
+                            if complete && !selected {
+                                Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    .accessibilityLabel("Готово")
                             }
-                        }.disabled(key.isEmpty)
-                        Button("Удалить", role: .destructive) { workbench.removeKey(address: cloudAddress) }
+                        }
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .padding(.horizontal, 10).padding(.vertical, 10)
+                        .foregroundStyle(selected ? accent : workbench.canOpen(step) ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(selected ? accent.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
                     }
-                    Button("Проверить подключение aiagent") { workbench.checkAiagent(address: cloudAddress, selection: $cloudModel) }
-                    Text("Токен хранится в Связке ключей macOS.").font(.caption).foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .disabled(!workbench.canOpen(step))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .padding(20)
+            Spacer()
+            Button("Новый процесс", systemImage: "plus.circle") {
+                if workbench.documents.isEmpty { resetWorkflow() } else { confirmingReset = true }
+            }
+            .buttonStyle(.borderless)
+            .disabled(workbench.busy)
         }
-        .disabled(busy)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 24)
+        .frame(width: 231)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(.regularMaterial)
     }
 
-    private func field(_ label: String, value: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField(label, text: value).textFieldStyle(.roundedBorder).labelsHidden()
+    private var stageHeading: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(workbench.stage.rawValue).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(stageDescription).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var stageDescription: String {
+        switch workbench.stage {
+        case .document: "Добавьте договор, приложения или переписку для обработки в одном процессе."
+        case .task: "Опишите, какой результат вы хотите получить по добавленным документам."
+        case .preview: "Просмотрите обезличенные документы и задачу. Исходники и таблица замен остаются на Mac."
+        case .processing: "В aiagent уйдёт подготовленный текст с метками. Исходные файлы останутся на Mac."
+        case .result: "Данные восстановлены на Mac. Сохраните результат отдельным документом Word."
+        }
+    }
+
+    @ViewBuilder private var stageContent: some View {
+        switch workbench.stage {
+        case .document: documentView
+        case .task: taskView
+        case .preview: previewView
+        case .processing: processingView
+        case .result: resultView
         }
     }
 
     private var documentView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(workbench.fileName.isEmpty ? "Исходный текст" : workbench.fileName, systemImage: "doc")
-                    .font(.headline).lineLimit(1).help(workbench.fileName)
-                Spacer()
-                Button("Открыть файл…", systemImage: "folder") { workbench.openDocument() }
+        VStack(alignment: .leading, spacing: 14) {
+            dropZone
+            if !workbench.documents.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(workbench.documents) { document in
+                            HStack(spacing: 6) {
+                                Button { workbench.selectedDocument = document.id } label: {
+                                    Label(document.name, systemImage: "doc.text").lineLimit(1)
+                                }
+                                .help(document.name)
+                                .accessibilityAddTraits(workbench.selectedDocument == document.id ? .isSelected : [])
+                                Button { workbench.removeDocument(document.id) } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                }
+                                .accessibilityLabel("Убрать \(document.name)")
+                            }
+                            .buttonStyle(.plain)
+                            .padding(8)
+                            .background(workbench.selectedDocument == document.id ? accent.opacity(0.12) : Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                if let document = workbench.currentDocument {
+                    editor(Binding(get: { workbench.currentText }, set: { workbench.currentText = $0 }), label: document.name)
+                        .id(document.id)
+                }
+            }
+        }
+    }
+
+    private var dropZone: some View {
+        VStack(spacing: workbench.documents.isEmpty ? 12 : 7) {
+            Image(systemName: "tray.and.arrow.down.fill")
+                .font(.system(size: workbench.documents.isEmpty ? 43 : 24, weight: .medium))
+                .foregroundStyle(accent).accessibilityHidden(true)
+            Text(workbench.documents.isEmpty ? "Перетащите файлы сюда" : "Перетащите ещё файлы")
+                .font(workbench.documents.isEmpty ? .title2.bold() : .headline)
+            Text("DOCX, PDF и текстовые файлы")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                Button("Выбрать файлы…", systemImage: "folder") { workbench.openDocuments() }
                     .keyboardShortcut("o")
+                Button("Вставить текст", systemImage: "clipboard") { workbench.addTextDocument() }
             }
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $workbench.source)
-                    .scrollContentBackground(.hidden)
-                    .font(.body)
-                    .accessibilityLabel("Исходный текст")
-                if workbench.source.isEmpty {
-                    Text("Перетащите DOCX, PDF или текстовый файл. Можно вставить текст.")
-                        .foregroundStyle(.secondary).padding(10).allowsHitTesting(false)
+        }
+        .padding(workbench.documents.isEmpty ? 30 : 14)
+        .frame(maxWidth: .infinity, maxHeight: workbench.documents.isEmpty ? .infinity : nil)
+        .background(accent.opacity(isDropTarget ? 0.15 : 0.045), in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(accent.opacity(isDropTarget ? 1 : 0.38), style: StrokeStyle(lineWidth: isDropTarget ? 2 : 1, dash: [6, 5]))
+                .allowsHitTesting(false)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTarget, perform: receiveFiles)
+    }
+
+    private func receiveFiles(_ providers: [NSItemProvider]) -> Bool {
+        guard !providers.isEmpty && !workbench.busy else { return false }
+        return receiveDocumentDrop(providers, onReceive: workbench.load, onError: workbench.showError)
+    }
+
+    private var taskView: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Label("Документов: \(workbench.documents.count)", systemImage: "doc.on.doc")
+                .font(.callout).foregroundStyle(.secondary)
+            editor($workbench.instruction, label: "Задача для модели")
+            HStack(spacing: 9) {
+                Button("Проверить договор") {
+                    workbench.instruction = "Проверь договор и связанные документы. Перечисли риски, спорные условия и вопросы для уточнения."
+                }
+                Button("Составить сводку") {
+                    workbench.instruction = "Подготовь краткую сводку документов. Выдели главные факты, сроки и обязательства."
                 }
             }
-            .padding(6)
-            .background(.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropTarget ? Color.accentColor : .secondary.opacity(0.18), lineWidth: isDropTarget ? 2 : 1))
-            .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { providers in
-                guard let provider = providers.first else { return false }
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in workbench.load(url) } }
-                }
-                return true
-            }
-            Text("Задача для модели").font(.headline)
-            TextEditor(text: $workbench.instruction)
-                .scrollContentBackground(.hidden).frame(height: 68).padding(6)
-                .background(.background, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.18)))
-                .accessibilityLabel("Задача для модели")
-            HStack {
-                Spacer()
-                Button("Обезличить на Mac", systemImage: "lock.shield") { workbench.prepare(address: localAddress, model: localModel) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(workbench.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            .controlSize(.small)
         }
     }
 
     @ViewBuilder private var previewView: some View {
         if let draft = workbench.draft {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Текст для отправки").font(.headline)
-                    Spacer()
-                    Button(showTask ? "Показать документ" : "Показать задачу") { showTask.toggle() }
+                Picker("Область просмотра", selection: $showTask) {
+                    Text("Документы").tag(false)
+                    Text("Задача").tag(true)
                 }
+                .labelsHidden().pickerStyle(.segmented).frame(maxWidth: 280, alignment: .leading)
                 if draft.counts.isEmpty {
-                    Text("Ollama не нашла данные для замены. Проверьте текст перед отправкой.")
-                        .foregroundStyle(.secondary).font(.callout)
+                    Text("Ollama не нашла фрагментов для замены. Проверьте текст перед отправкой.")
+                        .font(.callout).foregroundStyle(.secondary)
                 } else {
                     Text(draft.counts.sorted { $0.key.label < $1.key.label }.map { "\($0.key.label) · \($0.value)" }.joined(separator: "   "))
                         .foregroundStyle(.secondary).font(.caption)
                 }
+                if draft.unmatchedSuggestions > 0 {
+                    Label("Предложения Ollama без совпадения в исходнике: \(draft.unmatchedSuggestions). Проверьте задачу и документы вручную.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 textPanel(showTask ? draft.maskedTask : draft.maskedDocument)
                 HStack {
-                    TextField("Фрагмент, который нужно скрыть вручную", text: $fragment)
+                    TextField("Фрагмент для ручной замены", text: $fragment)
                         .textFieldStyle(.roundedBorder)
                     Button("Заменить") {
                         if workbench.conceal(fragment) { fragment = "" }
-                    }.disabled(fragment.isEmpty)
-                }
-                HStack {
-                    Text("Проверьте документ и задачу.").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Отправить в \(cloudHost)", systemImage: "paperplane") { workbench.send(address: cloudAddress, model: cloudModel) }
-                        .buttonStyle(.borderedProminent)
+                    }.disabled(fragment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        } else {
+            stageCard(icon: "lock.shield", title: workbench.busy ? "Локальная проверка" : "Подготовка замен",
+                      description: workbench.busy ? "Ollama ищет сведения, которые нужно скрыть." : "Подготовьте текст, чтобы увидеть его перед отправкой.")
         }
     }
 
-    private var resultView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Результат с восстановленными данными").font(.headline)
-            textPanel(workbench.answer)
-            HStack {
+    private var processingView: some View {
+        stageCard(icon: "paperplane", title: destination, description: remoteModel)
+    }
+
+    private var resultView: some View { textPanel(workbench.answer) }
+
+    private func stageCard(icon: String, title: String, description: String) -> some View {
+        VStack(spacing: 11) {
+            Image(systemName: icon).foregroundStyle(accent).font(.system(size: 38)).accessibilityHidden(true)
+            Text(title).font(.title2.bold())
+            Text(description).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(accent.opacity(0.045), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func editor(_ value: Binding<String>, label: String) -> some View {
+        TextEditor(text: value).scrollContentBackground(.hidden).padding(10)
+            .accessibilityLabel(label)
+            .background(.background, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.20)).allowsHitTesting(false))
+    }
+
+    private func textPanel(_ text: String) -> some View {
+        ScrollView {
+            Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.20)).allowsHitTesting(false))
+    }
+
+    @ViewBuilder private var status: some View {
+        if workbench.busy {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(workbench.working).font(.callout)
                 Spacer()
+                Button("Остановить") { workbench.stop() }
+            }
+        } else if let error = workbench.error {
+            HStack(alignment: .firstTextBaseline) {
+                Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                if workbench.stage == .preview || workbench.stage == .processing {
+                    Spacer()
+                    SettingsLink { Text("Открыть настройки") }
+                }
+            }
+        } else if (workbench.stage == .document || workbench.stage == .task) && workbench.exceedsPreparationLimit {
+            Label("Общий объём превышает 100 000 знаков. Сократите текст или вынесите часть файлов в другой процесс.",
+                  systemImage: "doc.badge.ellipsis")
+                .font(.callout).foregroundStyle(.secondary)
+        } else if !workbench.notice.isEmpty {
+            Label(workbench.notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var footer: some View {
+        HStack {
+            switch workbench.stage {
+            case .document: EmptyView()
+            case .task: back(to: .document)
+            case .preview: back(to: .task)
+            case .processing: back(to: .preview)
+            case .result: back(to: .preview)
+            }
+            Spacer()
+            switch workbench.stage {
+            case .document:
+                Button("Далее", systemImage: "arrow.right") { workbench.open(.task) }
+                    .buttonStyle(.borderedProminent).disabled(!workbench.hasText || workbench.exceedsPreparationLimit)
+            case .task:
+                Button("Подготовить замены", systemImage: "lock.shield") { prepare() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(workbench.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            case .preview:
+                if workbench.draft == nil {
+                    Button("Подготовить замены", action: prepare).buttonStyle(.borderedProminent)
+                } else {
+                    Button("К обработке", systemImage: "arrow.right") { workbench.continueAfterReview() }
+                        .buttonStyle(.borderedProminent)
+                }
+            case .processing:
+                Button("Отправить в aiagent", systemImage: "paperplane") { workbench.send(address: remoteAddress, model: remoteModel) }
+                    .buttonStyle(.borderedProminent)
+            case .result:
                 Button("Скопировать", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(workbench.answer, forType: .string)
@@ -227,31 +340,24 @@ struct WorkspaceView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
+        .controlSize(.large)
+        .disabled(workbench.busy)
     }
 
-    private func textPanel(_ text: String) -> some View {
-        ScrollView {
-            Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(13)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.18)))
+    private func back(to stage: Workbench.Stage) -> some View {
+        Button("Назад", systemImage: "arrow.left") { workbench.open(stage) }
     }
 
-    @ViewBuilder private var status: some View {
-        if busy {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text(workbench.working).font(.callout)
-                Spacer()
-                Button("Остановить") { workbench.stop() }
-            }
-            .accessibilityElement(children: .contain)
-        } else if let error = workbench.error {
-            Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red)
-                .textSelection(.enabled)
-        } else if !workbench.notice.isEmpty {
-            Label(workbench.notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
-        }
+    private func prepare() {
+        fragment = ""
+        showTask = false
+        workbench.prepare(address: localAddress, model: localModel)
+    }
+
+    private func resetWorkflow() {
+        fragment = ""
+        showTask = false
+        workbench.newWorkflow()
+        workbench.instruction = initialTask
     }
 }
