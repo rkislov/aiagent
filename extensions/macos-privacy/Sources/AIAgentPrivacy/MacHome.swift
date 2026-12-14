@@ -58,6 +58,7 @@ enum DocumentWorkflow: String, CaseIterable, Identifiable {
 struct MacHome: View {
     private enum Page { case chat, catalog, workflow }
 
+    @Binding var theme: AppearanceTheme
     @StateObject private var workbench = Workbench()
     @StateObject private var chat = MacChat()
     @State private var page: Page = .chat
@@ -134,6 +135,7 @@ struct MacHome: View {
                             .disabled(chat.busy)
                         Button { page = .catalog } label: { Label("Процессы", systemImage: "square.stack") }
                     }
+                    AppearanceThemePicker(theme: $theme)
                     SettingsLink { Label("Настройки", systemImage: "gearshape") }
                         .help("Настройки приложения (⌘,)")
                 }
