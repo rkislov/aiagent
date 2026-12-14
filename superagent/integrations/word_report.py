@@ -14,7 +14,7 @@ MAX_REPORT_LENGTH = 500_000
 _XML_INVALID = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 
-def _inline(paragraph, nodes, *, bold=False, italic=False, strike=False, link=None):
+def _inline(paragraph, nodes, *, bold=False, italic=False, strike=False, link=None, illustration=None):
     from docx.opc.constants import RELATIONSHIP_TYPE
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -22,6 +22,8 @@ def _inline(paragraph, nodes, *, bold=False, italic=False, strike=False, link=No
 
     for node in nodes:
         kind = node.type
+        if kind == 'image' and illustration is not None and illustration(paragraph, node):
+            continue
         if kind in {'text', 'code_inline', 'image', 'hardbreak', 'softbreak'}:
             value = {'hardbreak': '\n', 'softbreak': ' '}.get(kind, node.content)
             run = paragraph.add_run(value)
@@ -42,10 +44,11 @@ def _inline(paragraph, nodes, *, bold=False, italic=False, strike=False, link=No
                 paragraph._p.append(link_element)
             else:
                 link_element = None
-            _inline(paragraph, node.children, bold=bold, italic=italic, strike=strike, link=link_element)
+            _inline(paragraph, node.children, bold=bold, italic=italic, strike=strike, link=link_element,
+                    illustration=illustration)
         elif node.children:
             _inline(paragraph, node.children, bold=bold or kind == 'strong', italic=italic or kind == 'em',
-                    strike=strike or kind == 's', link=link)
+                    strike=strike or kind == 's', link=link, illustration=illustration)
 
 
 def _write_table(document, node):
@@ -73,7 +76,7 @@ def _write_table(document, node):
             _inline(paragraph, node.children, bold=index == 0)
 
 
-def _write_blocks(document, nodes, *, depth=0, quote=False):
+def _write_blocks(document, nodes, *, depth=0, quote=False, illustration=None):
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Inches, Pt
 
@@ -93,11 +96,11 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
                 paragraph._p.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = sequence.numId
                 blocks = item.children
                 if blocks and blocks[0].type == 'paragraph':
-                    _inline(paragraph, blocks[0].children)
+                    _inline(paragraph, blocks[0].children, illustration=illustration)
                     blocks = blocks[1:]
-                _write_blocks(document, blocks, depth=depth + 1, quote=quote)
+                _write_blocks(document, blocks, depth=depth + 1, quote=quote, illustration=illustration)
         elif kind == 'blockquote':
-            _write_blocks(document, node.children, depth=depth, quote=True)
+            _write_blocks(document, node.children, depth=depth, quote=True, illustration=illustration)
         elif kind == 'table':
             _write_table(document, node)
         elif kind in {'fence', 'code_block'}:
@@ -116,13 +119,13 @@ def _write_blocks(document, nodes, *, depth=0, quote=False):
                     paragraph.paragraph_format.left_indent = Inches(0.25 * (min(depth, 3) + int(quote)))
                 else:
                     add_body_tab(paragraph)
-            _inline(paragraph, node.children)
+            _inline(paragraph, node.children, illustration=illustration)
 
 
-def report_bytes(markdown, *, source_origin=None):
+def report_bytes(markdown, *, source_origin=None, a4=False, illustration=None):
     from docx import Document
     from docx.oxml.ns import qn
-    from docx.shared import Pt, RGBColor
+    from docx.shared import Mm, Pt, RGBColor
 
     if len(markdown) > MAX_REPORT_LENGTH:
         raise ValueError('Ответ слишком большой для одного отчёта Word')
@@ -137,6 +140,11 @@ def report_bytes(markdown, *, source_origin=None):
     nodes = SyntaxTreeNode(tokens).children
 
     document = Document()
+    if a4:
+        section = document.sections[0]
+        section.page_width, section.page_height = Mm(210), Mm(297)
+        section.left_margin = section.right_margin = Mm(18)
+        section.top_margin = section.bottom_margin = Mm(18)
     document.core_properties.author = 'aiagent'
     document.core_properties.title = 'Отчёт aiagent'
     normal = document.styles['Normal']
@@ -154,7 +162,7 @@ def report_bytes(markdown, *, source_origin=None):
     for border in document.styles['Title'].element.xpath('./w:pPr/w:pBdr/w:bottom'):
         border.set(qn('w:val'), 'nil')
 
-    _write_blocks(document, nodes)
+    _write_blocks(document, nodes, illustration=illustration)
     output = io.BytesIO()
     document.save(output)
     return output.getvalue()

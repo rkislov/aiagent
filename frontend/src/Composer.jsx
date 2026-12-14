@@ -1,5 +1,5 @@
-import React,{useState,useRef,useEffect,useLayoutEffect} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle,UsersRound} from 'lucide-react';
+import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,Circle,UsersRound,Upload} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -26,13 +26,15 @@ async function photo(file, signal){
 }
 
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
+export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
+ const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
  const [team,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
+ const dragDepth=useRef(0),uploading=useRef(false);
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
  const contract=files.find(file=>file.id===contractId)||files[0];
@@ -61,36 +63,75 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   fitPromptHeight(field);
   if(dictating)field.scrollTop=field.scrollHeight;
  },[dictating,draft]);
- async function choose(e){const files=Array.from(e.target.files||[]);e.target.value='';if(!files.length)return;
-  if(images.length+files.length>4){reportError(Error('Можно прикрепить до четырёх фотографий'));return;}
+ const addAttachments=useCallback(async selected=>{
+  if(!selected.length||busy||uploading.current)return;
+  const photoCount=selected.filter(isImageFile).length;
+  if(team&&photoCount){reportError(Error('Для командной проверки прикрепите документы без фотографий'));return;}
+  if(images.length+photoCount>4){reportError(Error('Можно прикрепить до четырёх фотографий'));return;}
+  if(files.length+selected.length-photoCount>4){reportError(Error('До четырёх документов в сообщении'));return;}
   const signal=lifetime.current.signal;
+  uploading.current=true;
   setLoading(true);
   try{
    const errors=[];
-   for(const file of files){
+   for(const file of selected){
     try {
-     const selected=await photo(file,signal);
-     if(!signal.aborted)setImages(current=>[...current,selected].slice(0,4));
+     validateOfficeFile(file);
+     if(isImageFile(file)){
+      const selectedPhoto=await photo(file,signal);
+      if(!signal.aborted)setImages(current=>[...current,selectedPhoto]);
+     }else{
+      const uploaded=await uploadOfficeFile(file,signal);
+      if(!signal.aborted)setFiles(current=>[...current,uploaded]);
+     }
     }catch(error){if(signal.aborted)return;errors.push(`${file.name}: ${error.message}`);}
    }
-   if(errors.length)throw Error(errors.join('\n'));
+   if(errors.length)reportError(Error(errors.join('\n')));
+  }finally{uploading.current=false;if(!signal.aborted)setLoading(false);}
+ },[busy,team,images.length,files.length,reportError]);
+ function choose(event){
+  const selected=Array.from(event.target.files||[]);
+  event.target.value='';
+  void addAttachments(selected);
+ }
+ useEffect(()=>{
+  const area=dropArea.current;
+  const hasFiles=event=>Array.from(event.dataTransfer?.types||[]).includes('Files');
+  const canDrop=!busy&&!loading;
+  function reset(){
+   dragDepth.current=0;
+   setDragging(false);
   }
-  catch(error){if(!signal.aborted)reportError(error)}
-  finally{if(!signal.aborted)setLoading(false)}
- }
- async function documents(e){
-  const selected=Array.from(e.target.files||[]);e.target.value='';
-  if(files.length+selected.length>4){reportError(Error('До четырёх документов в сообщении'));return;}
-  const signal=lifetime.current.signal;
-  setLoading(true);
-  try{
-   selected.forEach(validateOfficeFile);
-   for(const file of selected){
-    const uploaded=await uploadOfficeFile(file,signal);
-    if(!signal.aborted)setFiles(current=>[...current,uploaded]);
-   }
-  }catch(error){if(!signal.aborted)reportError(error)}finally{if(!signal.aborted)setLoading(false)}
- }
+  function enter(event){
+   if(!hasFiles(event))return;
+   event.preventDefault();
+   if(++dragDepth.current===1&&canDrop)setDragging(true);
+  }
+  function over(event){
+   if(!hasFiles(event))return;
+   event.preventDefault();
+   event.dataTransfer.dropEffect=canDrop?'copy':'none';
+  }
+  function leave(){
+   if(dragDepth.current&&--dragDepth.current===0)reset();
+  }
+  function drop(event){
+   if(!hasFiles(event))return;
+   event.preventDefault();
+   reset();
+   if(canDrop)void addAttachments(Array.from(event.dataTransfer.files));
+  }
+  area.addEventListener('dragenter',enter);
+  area.addEventListener('dragover',over);
+  area.addEventListener('dragleave',leave);
+  area.addEventListener('drop',drop);
+  return ()=>{
+   area.removeEventListener('dragenter',enter);
+   area.removeEventListener('dragover',over);
+   area.removeEventListener('dragleave',leave);
+   area.removeEventListener('drop',drop);
+  };
+ },[dropArea,busy,loading,addAttachments]);
  function microphone(){
   if(recognition.current){recognition.current.stop();return;}
   const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -104,15 +145,15 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    recognition.current.start();
   }catch(error){reportError(error);}
  }
- function submit(e){
+ async function submit(e){
   e?.preventDefault();
   if(dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
-  send(task,images.map(i=>i.url),web,files,files.length>0&&wordReport,null,teamPlan);
+  if(await send(task,images.map(i=>i.url),web,files,files.length>0&&wordReport,null,teamPlan)===false)return;
   setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
- return <div className="composer-wrap"><form className="composer floating-tile rounded-2xl" onSubmit={submit}>
+ return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className="composer floating-tile rounded-2xl" onSubmit={submit}>
   {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}><a href={file.url}>{file.name}</a><button type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
    <label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>
   </div>}
@@ -142,7 +183,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
-   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={documents}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
+   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={choose}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
    <button type="button" className="composer-tool" title="Прикрепить до четырёх фото HEIC, HEIF, JPEG, PNG или WebP. После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||team||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>

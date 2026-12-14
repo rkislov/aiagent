@@ -160,6 +160,8 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .account-access-row p{margin:4px 0 0}
 .account-access-form{margin-top:20px}
 .chat-history-list>button:hover{background:var(--surface-raised);color:var(--text)}
+.chat-workspace{position:relative}
+.chat-file-drop{position:absolute;inset:66px 0 0;z-index:10;display:flex;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;border:2px dashed var(--accent);border-radius:16px;background:color-mix(in srgb,var(--surface) 92%,transparent);color:var(--text);font-size:clamp(16px,2.4vw,24px);font-weight:600;pointer-events:none}
 .chat-workspace .chat-scroll{margin-top:4px;scrollbar-color:var(--border) transparent}
 .chat-workspace .messages{width:100%;max-width:1120px;padding:12px clamp(4px,3.2vw,44px) 12px}
 .chat-workspace .answer{color:var(--text);font-size:14px}

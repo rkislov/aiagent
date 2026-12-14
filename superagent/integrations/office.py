@@ -9,7 +9,7 @@ from .image_files import IMAGE_MIME
 from .office_files import OfficeFiles, check_package
 from .word_layout import add_body_tab, body_text
 
-OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline','office_compare_redline'}
+OFFICE_TOOLS={'office_list','office_read','office_create','office_edit','office_compare','office_redline','office_compare_redline','office_export_pdf'}
 
 
 def bounded(value):
@@ -340,8 +340,24 @@ def run_office(root,name,payload):
     if name=='office_list':return {'files':store.list()}
     if name=='office_create':
         extension=payload['format']
+        if extension == 'pdf':
+            from .pdf_report import report_pdf
+            if not payload['name'].lower().endswith('.pdf'):
+                return _bad_extension()
+            content = payload['content']
+            bounded(content)
+            fields(content, {'markdown'})
+            markdown = content.get('markdown')
+            if not isinstance(markdown, str) or not markdown.strip():
+                raise ValueError('Передайте содержимое PDF в поле markdown.')
+            return {'file': store.save(payload['name'], report_pdf(root, markdown))}
         return {'file':store.save(payload['name'],create_bytes(extension,payload['content']))} if payload['name'].lower().endswith('.'+extension) else _bad_extension()
     with store.open(payload['file_id']) as (row, stream):
+        if name == 'office_export_pdf':
+            from .document_import import export_pdf
+            if not payload['name'].lower().endswith('.pdf'):
+                return _bad_extension()
+            return {'file': store.save(payload['name'], export_pdf(row['extension'], stream), row['id'])}
         if name=='office_compare_redline':
             if row['extension'] != 'docx' or not payload['name'].lower().endswith('.docx'):
                 raise ValueError('Укажите два входных DOCX и имя выходного файла с расширением .docx')
