@@ -37,16 +37,25 @@
 
 ## Запуск
 
-Нужен Python 3.11+. Команды выполняются из корня этого проекта:
+[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.3.0/SHA256SUMS.txt)
+
+**[Установка и настройка aiagent](docs/installation.md)** · [Сервер и HTTPS](docs/installation.md#server) · [Модели](docs/installation.md#models) · [Восстановление](docs/installation.md#backup)
+
+Для локальной установки на macOS или Linux нужны Python 3.11+, venv и системная песочница. На Linux установите bubblewrap и libseccomp2. Распакуйте проект и выполните в его каталоге команду от обычного пользователя.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e '.[test]'
-python -m superagent serve
+bash install.sh
 ```
 
-Откройте [localhost:8080](http://localhost:8080). Собранный фронтенд включён в репозиторий; Node.js нужен только для его изменения.
+Откройте [localhost:8080](http://localhost:8080), создайте администратора и настройте второй фактор. Повторный запуск без установки — `.venv/bin/python -m superagent serve`. Проверка среды — `bash install.sh --check`. Веб-интерфейс уже собран.
+
+Для службы на Debian с systemd поместите проект в `~/aiagent`. Укажите свой домен вместо `ai.example.org` и запустите установщик.
+
+```bash
+bash "$HOME/aiagent/install.sh" --server --domain ai.example.org
+```
+
+Установщик запросит пароль администратора и запустит службу на 127.0.0.1:8081. Для внешнего доступа отдельно [настройте HTTPS](docs/installation.md#https).
 
 Готовый `office_assistant` использует режим **demo:office**. Чтобы проверить демонстрационную цепочку `email_filter → report_gen`, отправьте этому агенту JSON с массивом `messages` или одно письмо обычным текстом. Кнопка «Разобрать входящие» в новом диалоге читает подключённую почту IMAP после вашего согласия. Для анализа полученных писем выберите языковую модель.
 
