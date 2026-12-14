@@ -103,14 +103,11 @@ final class MacChat: ObservableObject {
         }
     }
 
-    func send(address: String, model: String) {
+    func send(target: DesktopModelTarget) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !text.isEmpty else { return }
         do {
-            let connection = try AiagentConnection(address: address)
-            let token = try ProviderKeychain.read(connection.credentialAccount) ?? ""
-            guard !token.isEmpty else { throw PrivacyError("Сохраните токен aiagent в настройках модели.") }
-            let account = connection.credentialAccount
+            let account = target.account
             if let current, current.target != account {
                 throw PrivacyError("Для другого сервера начните новый диалог.")
             }
@@ -119,6 +116,9 @@ final class MacChat: ObservableObject {
             error = nil
             busy = true
             status = "Модель готовит ответ…"
+            let history = messages.suffix(14).map {
+                ModelTurn($0.sent ? .user : .assistant, String($0.text.prefix(4000)))
+            }
             let sent = Message(text: text, sent: true)
             append(sent, to: id, at: account)
             drafts[id] = nil
@@ -126,7 +126,7 @@ final class MacChat: ObservableObject {
             operation = Task {
                 defer { busy = false; operation = nil }
                 do {
-                    let answer = try await connection.chat(text, model: model, token: token, sessionID: id.uuidString) {
+                    let answer = try await target.chat(text, history: history, sessionID: id.uuidString) {
                         self.waitForApproval()
                     }
                     append(Message(text: answer, sent: false), to: id, at: account)
@@ -151,8 +151,8 @@ final class MacChat: ObservableObject {
 struct MacChatView: View {
     @ObservedObject var chat: MacChat
     let addDocuments: () -> Void
-    @AppStorage("aiagentAddress") private var address = AiagentConnection.defaultAddress
-    @AppStorage("aiagentModel") private var model = "openai:chat-latest"
+    @AppStorage("desktopChatSource") private var source: DesktopModelSource = .aiagent
+    private var models = DesktopModelSettings()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -160,9 +160,10 @@ struct MacChatView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(chat.title).font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(model).font(.caption).foregroundStyle(.secondary)
+                    Text(models.label(source)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                ModelSourcePicker(source: $source).disabled(chat.busy)
             }
             .padding(.horizontal, 28).padding(.vertical, 16)
             Divider()
@@ -249,7 +250,8 @@ struct MacChatView: View {
                             .buttonStyle(ActionButtonStyle(.stop))
                     } else {
                         Button {
-                            chat.send(address: address, model: model)
+                            do { chat.send(target: try models.target(source)) }
+                            catch { chat.error = error.localizedDescription }
                         } label: { Label("Отправить", systemImage: "arrow.up") }
                         .buttonStyle(ActionButtonStyle(.primary))
                         .keyboardShortcut(.return, modifiers: [.command])

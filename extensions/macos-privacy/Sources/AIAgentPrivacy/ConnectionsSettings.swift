@@ -2,16 +2,21 @@ import PrivacyCore
 import SwiftUI
 
 struct ConnectionsSettings: View {
-    enum Tab: Hashable { case local, remote }
+    enum Tab: Hashable { case local, remote, direct }
 
     @AppStorage("localModelAddress") private var localAddress = OllamaConnection.defaultAddress
     @AppStorage("localModelName") private var localModel = "llama3.1:8b"
     @AppStorage("aiagentAddress") private var remoteAddress = AiagentConnection.defaultAddress
     @AppStorage("aiagentModel") private var remoteModel = "openai:chat-latest"
+    @AppStorage("directAPIType") private var directAPI: DirectModelAPI = .openai
+    @AppStorage("directAPIAddress") private var directAddress = DirectModelAPI.openai.defaultAddress
+    @AppStorage("directAPIModel") private var directModel = ""
     @State private var tab: Tab = .local
     @State private var localModels: [String] = []
     @State private var remoteModels: [String] = []
+    @State private var directModels: [String] = []
     @State private var token = ""
+    @State private var directToken = ""
     @State private var busy = false
     @State private var notice = ""
     @State private var error: String?
@@ -59,6 +64,38 @@ struct ConnectionsSettings: View {
             .padding(22)
             .tabItem { Label("Модель aiagent", systemImage: "globe") }
             .tag(Tab.remote)
+
+            VStack(alignment: .leading, spacing: 12) {
+                Picker("Формат API", selection: $directAPI) {
+                    ForEach(DirectModelAPI.allCases, id: \.self) { item in Text(item.title).tag(item) }
+                }
+                .onChange(of: directAPI) {
+                    directAddress = directAPI.defaultAddress
+                    directModel = ""
+                    directModels = []
+                    directToken = ""
+                }
+                labeledField("Базовый адрес API", value: $directAddress)
+                    .onChange(of: directAddress) { directModels = []; directToken = "" }
+                modelField("Модель", value: $directModel, models: directModels)
+                SecureField("Токен внешнего API", text: $directToken).textFieldStyle(.roundedBorder)
+                Text("Токен хранится в Связке ключей и привязан к адресу API.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button("Сохранить", systemImage: "key", action: saveDirectToken)
+                        .buttonStyle(ActionButtonStyle(.primary))
+                        .disabled(directToken.isEmpty)
+                    Button("Удалить", systemImage: "trash", role: .destructive, action: removeDirectToken)
+                        .buttonStyle(ActionButtonStyle())
+                    Spacer()
+                    Button("Проверить подключение", systemImage: "checkmark.circle", action: checkDirect)
+                        .buttonStyle(ActionButtonStyle())
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(22)
+            .tabItem { Label("Внешний API", systemImage: "point.3.connected.trianglepath.dotted") }
+            .tag(Tab.direct)
         }
         .disabled(busy)
         .onChange(of: tab) { notice = ""; error = nil }
@@ -141,6 +178,39 @@ struct ConnectionsSettings: View {
         do {
             try ProviderKeychain.delete(AiagentConnection(address: remoteAddress).credentialAccount)
             remoteModels = []
+            error = nil
+            notice = "Токен удалён из Связки ключей"
+        } catch { self.error = error.localizedDescription; notice = "" }
+    }
+
+    private func checkDirect() {
+        check {
+            let connection = try DirectModelConnection(address: directAddress, api: directAPI)
+            let saved = try ProviderKeychain.read(connection.credentialAccount) ?? ""
+            directModels = try await connection.models(token: saved)
+            if directModel.isEmpty, let first = directModels.first { directModel = first }
+            return directModels.isEmpty ? "API отвечает. Укажите модель вручную." : "Внешний API подключён"
+        }
+    }
+
+    private func saveDirectToken() {
+        let value = directToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            guard value.range(of: #"^[!-~]{1,4096}$"#, options: .regularExpression) != nil else {
+                throw PrivacyError("Укажите токен API без пробелов.")
+            }
+            let connection = try DirectModelConnection(address: directAddress, api: directAPI)
+            try ProviderKeychain.save(value, account: connection.credentialAccount)
+            directToken = ""
+            checkDirect()
+        } catch { self.error = error.localizedDescription; notice = "" }
+    }
+
+    private func removeDirectToken() {
+        do {
+            let connection = try DirectModelConnection(address: directAddress, api: directAPI)
+            try ProviderKeychain.delete(connection.credentialAccount)
+            directModels = []
             error = nil
             notice = "Токен удалён из Связки ключей"
         } catch { self.error = error.localizedDescription; notice = "" }

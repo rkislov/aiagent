@@ -187,6 +187,22 @@ def test_masked_document_run_has_no_tools_or_dialog_history(platform, monkeypatc
         assert messages[-1]['content'] == payload['message']
         assert client.get('/api/conversations').json() == []
 
+        web_payload = {'model': payload['model'], 'message': payload['message']}
+        assert client.post('/api/privacy/runs', json={**web_payload, 'agent': 'office_assistant'}).status_code == 422
+        launched = client.post('/api/privacy/runs', json=web_payload)
+        assert launched.status_code == 202
+        run = '/api/chat/runs/' + launched.json()['run_id']
+        events = []
+        for _ in range(60):
+            batch = client.get(run).json()
+            events.extend(batch['events'])
+            if batch['done']:
+                break
+            time.sleep(.025)
+        assert events[-1] == {'type': 'done', 'content': 'Результат [[AIA-0123456789AB-PERSON-1]]'}
+        assert len(seen) == 2 and seen[0] == seen[1]
+        assert client.get('/api/conversations').json() == []
+
 
 def test_external_api_is_scoped_and_mcp_uses_the_same_permissions(platform):
     auth = Auth(platform.root)

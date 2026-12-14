@@ -32,6 +32,7 @@ import Connections from './Connections';
 import SmartFolders, {FolderSelector} from './SmartFolders';
 import EmailNotifications from './EmailNotifications';
 import QuickActions from './QuickActions';
+import PrivacyWorkflow from './PrivacyWorkflow';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity, ArrowRight, BarChart3, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, FolderOpen, History, Loader2, Mail, MessageSquare, Plus, Settings2, ShieldCheck, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
@@ -537,6 +538,7 @@ function App({accountMenu}) {
     {id: 'agents', icon: Workflow, text: 'Агенты', group: 'work'},
     {id: 'knowledge', icon: BookOpen, text: 'Знания', group: 'work'},
     {id: 'folders', icon: FolderOpen, text: 'Умные папки', group: 'work'},
+    {id: 'processes', icon: ShieldCheck, text: 'Процессы', group: 'work'},
     {id: 'schedules', icon: History, text: 'Расписание', group: 'work'},
     {id: 'operations', icon: BarChart3, text: 'Запуски', group: 'work'},
     {id: 'connections', icon: Settings2, text: 'Подключения', group: 'management'},
@@ -567,6 +569,7 @@ function App({accountMenu}) {
       {error && <div role="alert" className="error-banner"><span>{error}</span><button onClick={() => setError('')} aria-label="Закрыть ошибку"><X size={16}/></button></div>}
       {Object.keys(workspace.errors).length > 0 && <div className="error-banner">Ошибки регистрации: {Object.keys(workspace.errors).join(', ')}. Проверьте файлы в рабочем каталоге.</div>}
       <PendingApprovals api={api} revision={approvalRevision} onDecision={markDecision} reportError={reportError}/>
+      {page === 'processes' && <PrivacyWorkflow api={api} models={usableModels} defaultModel={plainModel} notify={notify}/>}
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}

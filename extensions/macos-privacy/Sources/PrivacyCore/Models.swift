@@ -7,7 +7,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-private func http(_ url: URL, payload: [String: Any]? = nil, key: String? = nil, local: Bool) async throws -> Data {
+func http(_ url: URL, payload: [String: Any]? = nil, key: String? = nil, local: Bool,
+          headers: [String: String] = [:], serviceName: String? = nil) async throws -> Data {
+    let serviceName = serviceName ?? (local ? "Ollama" : "aiagent")
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 180
     configuration.timeoutIntervalForResource = 240
@@ -24,15 +26,16 @@ private func http(_ url: URL, payload: [String: Any]? = nil, key: String? = nil,
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
     }
     if let key { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+    for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     let (data, response): (Data, URLResponse)
     do { (data, response) = try await session.data(for: request) }
     catch {
         try Task.checkCancellation()
-        throw PrivacyError(local ? "Ollama не отвечает на Mac. Проверьте, что приложение запущено." : "aiagent недоступен. Проверьте HTTPS-адрес и сеть.")
+        throw PrivacyError(local && serviceName == "Ollama" ? "Ollama не отвечает на Mac. Проверьте, что приложение запущено." : "\(serviceName) недоступен. Проверьте адрес и сеть.")
     }
     guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        throw PrivacyError("\(local ? "Ollama" : "aiagent") отклонила запрос (HTTP \(status)).")
+        throw PrivacyError("\(serviceName) вернул HTTP \(status).")
     }
     guard data.count <= 4_000_000 else { throw PrivacyError("Ответ модели превысил допустимый размер.") }
     return data
@@ -95,13 +98,7 @@ public struct OllamaConnection {
         }
         guard !document.contains("[[AIA-"), !task.contains("[[AIA-") else { throw PrivacyError("Откройте исходный текст без меток другого сеанса.") }
         guard document.count <= 100_000, task.count <= 4_000 else { throw PrivacyError("Лимит текста — 100 000 знаков на документ и 4 000 на задачу. Разделите документ.") }
-        guard Self.allowedName(model), try await models().contains(model) else {
-            throw PrivacyError("Выберите установленную локальную модель Ollama с поддержкой текста.")
-        }
-        let info = try await http(endpoint.appendingPathComponent("api/show"), payload: ["model": model], local: true)
-        guard try JSONDecoder().decode(LocalModel.self, from: info).isLocal else {
-            throw PrivacyError("Модель не подтверждена как локальная. Документ не передан.")
-        }
+        try await verify(model: model)
         let blocks = [task] + Self.chunks(document)
         let schema: [String: Any] = ["type": "object", "required": ["entities"], "additionalProperties": false,
             "properties": ["entities": ["type": "array", "items": ["type": "object", "additionalProperties": false,
@@ -130,6 +127,27 @@ public struct OllamaConnection {
             }
         }
         return PrivacyDraft(task: task, document: document, detected: all, unmatchedSuggestions: unmatched)
+    }
+
+    public func chat(_ messages: [ModelTurn], model: String) async throws -> String {
+        try await verify(model: model)
+        let data = try await http(endpoint.appendingPathComponent("api/chat"),
+            payload: ["model": model, "stream": false, "messages": messages.map(\.payload)], local: true)
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        guard reply.done, !reply.message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PrivacyError("Ollama завершила запрос без текста.")
+        }
+        return reply.message.content
+    }
+
+    private func verify(model: String) async throws {
+        guard Self.allowedName(model), try await models().contains(model) else {
+            throw PrivacyError("Выберите установленную локальную модель Ollama с поддержкой текста.")
+        }
+        let info = try await http(endpoint.appendingPathComponent("api/show"), payload: ["model": model], local: true)
+        guard try JSONDecoder().decode(LocalModel.self, from: info).isLocal else {
+            throw PrivacyError("Модель не подтверждена как локальная.")
+        }
     }
 
     private static func chunks(_ text: String) -> [String] {
