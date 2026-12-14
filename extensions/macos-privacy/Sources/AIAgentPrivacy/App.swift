@@ -4,10 +4,16 @@ import UniformTypeIdentifiers
 
 @main
 struct AIAgentPrivacyApp: App {
+    @AppStorage("appearanceTheme") private var theme: AppearanceTheme = .auto
+
     var body: some Scene {
-        Window("aiagent", id: "workspace") { MacHome() }
-            .defaultSize(width: 1160, height: 760)
-        Settings { ConnectionsSettings() }
+        Window("aiagent", id: "workspace") {
+            MacHome(theme: $theme).preferredColorScheme(theme.colorScheme)
+        }
+        .defaultSize(width: 1160, height: 760)
+        Settings {
+            ConnectionsSettings().preferredColorScheme(theme.colorScheme)
+        }
     }
 }
 
