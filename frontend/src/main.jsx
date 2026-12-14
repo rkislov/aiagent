@@ -151,7 +151,8 @@ function App({accountMenu}) {
   const toggleMenu = () => setMenuMode(current => current === 'closed' ? 'rail' : 'closed');
   const resizeMenu = () => setMenuMode(current => current === 'expanded' ? 'rail' : 'expanded');
   const dialogLoad=useRef(0);
-  const abort = useRef(null), bottom = useRef(null), form = useRef(null);
+  const activeRun = useRef(null), bottom = useRef(null), form = useRef(null);
+  const [stopping, setStopping] = useState(false);
   const usableModels=workspace.models.filter(m=>workspace.providers?.some(p=>p.name===m.split(':')[0]&&p.configured));
   const plainModel=chatModel||usableModels.find(m=>!m.startsWith('demo:'))||usableModels[0]||'demo:office';
   const resolvedAgent = chatMode ? (workspace.agents.find(a=>a.name===connected)||{name:'plain_chat',model:plainModel,skills:[]}) : workspace.agents.find(a => a.name === agentName);
@@ -224,7 +225,7 @@ function App({accountMenu}) {
     finishCourtRequest();
     setTrialFiles([]);
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -418,8 +419,27 @@ function App({accountMenu}) {
       if (!request.signal.aborted) {finishCourtRequest(true); reportError(error);}
     }
   }
+  async function requestStop(run) {
+    try {
+      const response = await fetch('/api/chat/runs/'+run.id+'/cancel', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      if (!response.ok && response.status !== 404) throw Error('Не удалось передать отмену. Нажмите «Остановить» ещё раз.');
+    } catch (error) {
+      if (activeRun.current !== run) return;
+      run.stopRequested = false;
+      setStopping(false);
+      reportError(error);
+    }
+  }
+  function stopChat() {
+    if (courtRequest) {finishCourtRequest(true); return;}
+    const run = activeRun.current;
+    if (!run || run.stopRequested) return;
+    run.stopRequested = true;
+    setStopping(true);
+    if (run.id) void requestStop(run);
+  }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null) {
-    if (!text.trim() || busy || abort.current || memoryBusy || contextBusy || !agent) return false;
+    if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
       if (request?.url) {
@@ -441,8 +461,18 @@ function App({accountMenu}) {
     const stage = name => setSteps(current => current.at(-1) === name ? current : [...current, name]);
     setMessages(current => [...current, {role: 'user', id: turnId,
       text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
-    abort.current = new AbortController();
-    let activeReply = replyId, accepted = false;
+    const run = {id: null, stopRequested: false, controller: new AbortController()};
+    activeRun.current = run;
+    let activeReply = replyId, accepted = false, savedTurn = false;
+    const markStopped = () => {
+      setActivityOutcome('stopped');
+      setMessages(current => current.map(message => {
+        if (message.role === 'tool' && message.status === 'running') return {...message, status:'cancelled'};
+        if (message.id === turnId && message.team) return {...message, team:stopTeamSteps(message.team)};
+        return message;
+      }));
+      notify('Запуск остановлен');
+    };
     const update = event => {
       const currentReply = activeReply;
       if(event.type==='team_progress') {
@@ -460,7 +490,8 @@ function App({accountMenu}) {
         if (!event.approved) stage('analysis');
       }
       if(event.type==='skill_start')stage(event.skill);
-      if (event.type === 'session') {setSession(event.session_id);if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
+      if (event.type === 'session') {savedTurn = true;setSession(event.session_id);if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
+      if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
       if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
@@ -483,18 +514,18 @@ function App({accountMenu}) {
       }
     };
     try {
-      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: abort.current.signal});
+      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction, connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       accepted = true;
       if(response.headers.get('content-type')?.includes('application/json')){
         const {run_id, session_id}=await response.json();
         if (session_id) setSession(session_id);
-        const cancel=()=>fetch('/api/chat/runs/'+run_id+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
-        abort.current.signal.addEventListener('abort',cancel,{once:true});
-        try{await readPollingEvents(run_id,update,abort.current.signal);}finally{abort.current.signal.removeEventListener('abort',cancel);}
+        run.id = run_id;
+        if (run.stopRequested) void requestStop(run);
+        await readPollingEvents(run_id, update, run.controller.signal);
       }else await readEvents(response, update);
-    } catch(e) {if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else {setActivityOutcome('stopped'); setMessages(current => current.map(message => message.id === turnId && message.team ? {...message, team: stopTeamSteps(message.team)} : message)); notify('Запуск остановлен');}}
-    finally {abort.current?.abort(); abort.current = null; setBusy(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
+    } catch(e) {if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}
+    finally {run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
     if (!accepted) {
       setInput(current => current || text);
       setMessages(current => current.filter(message => ![turnId, replyId].includes(message.id)));
@@ -572,10 +603,10 @@ function App({accountMenu}) {
           {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>С чего начнём?</h2><p>Напишите сообщение или подключите агента в настройках диалога.</p><QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
-{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
+{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
-        <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome}/>
-        <Composer key={composerRevision} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={()=>courtRequest ? finishCourtRequest(true) : abort.current?.abort()} reportError={reportError}/>
+        <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}/>
+        <Composer key={composerRevision} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={stopChat} stopping={stopping} reportError={reportError}/>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} display={display}
         preset={automationPreset?.kind === 'schedule' ? automationPreset : null} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}

@@ -22,10 +22,11 @@ const stageLabels = {thinking: 'Обдумываю запрос', analysis: 'А�
   office_create: 'Собираю документ', office_redline: 'Проверяю и сохраняю правки Word', office_compare_redline: 'Сравниваю версии Word',
   web_search: 'Ищу в интернете', web_read: 'Читаю веб-страницу', image_generate: 'Генерирую изображение'};
 
-export default function SkillActivity({steps, started, active, outcome}) {
+export default function SkillActivity({steps, started, active, outcome, stopping}) {
   if (!steps.length) return null;
   const current = steps.at(-1);
-  const title = active ? stageLabels[current] || skillLabel(current) : 'Этапы работы';
+  const title = stopping ? 'Останавливаю запуск…' : active ? stageLabels[current] || skillLabel(current) :
+    outcome === 'stopped' ? 'Запуск остановлен' : 'Этапы работы';
   const process = ['thinking', 'analysis', 'writing', 'waiting'].includes(current);
   return <details className="agent-activity floating-tile">
     <summary>

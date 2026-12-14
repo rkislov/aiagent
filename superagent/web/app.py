@@ -1249,7 +1249,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.post('/api/chat/runs/{run_id}/cancel')
     def cancel_poll_chat(run_id: str, request: Request):
         item = find_poll_run(run_id, request)
-        item['cancel'].set()
+        if not item['done'].is_set():
+            item['cancel'].set()
         return {'ok': True}
 
     @app.get('/api/v1/word/runs/{run_id}')
@@ -1336,8 +1337,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             active_streams.add(cancellation)
             active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
-        events = (BrowserRunEvents() if source == 'chat' and draft.transport == 'poll'
-                  else queue.Queue(maxsize=512))
+        browser_poll = source == 'chat' and draft.transport == 'poll'
+        events = BrowserRunEvents() if browser_poll else queue.Queue(maxsize=512)
         ids = set()
         run_done = threading.Event()
         run_id = uuid4().hex
@@ -1359,9 +1360,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             while not cancellation.is_set():
                 try:
                     events.put(event, timeout=.25)
-                    return
+                    return True
                 except queue.Full:
                     pass
+            return False
 
         def confirm(event):
             with pending_lock:
@@ -1382,6 +1384,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return 'repair' if repair else approved
 
         def worker():
+            terminal_delivered = False
             try:
                 images = draft.images
                 if photo_store is not None:
@@ -1407,7 +1410,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                                                                word_run=run_id if word_file else None)
                                 ids.add(event['id'])
                             mailer.enqueue(service.root, 'approvals')
-                        emit(event)
+                        delivered = emit(event)
+                        if event['type'] in ('done', 'error'):
+                            terminal_delivered = delivered
             except ActiveRunError as exc:
                 emit({'type': 'error', 'error': str(exc), 'code': 'active_run'})
             except Exception as exc:
@@ -1420,6 +1425,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     active_streams.discard(cancellation)
                     active_chat_sessions.discard(session_key)
                     stream_users.pop(cancellation, None)
+                if browser_poll and not terminal_delivered and cancellation.is_set():
+                    events.put({'type': 'cancelled'})
                 run_done.set()
                 if draft.transport != 'poll':
                     emit(None)
