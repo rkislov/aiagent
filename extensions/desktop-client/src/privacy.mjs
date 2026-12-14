@@ -82,7 +82,7 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
       for (const value of [...values.values()].map(item => item.value).concat([...replacements.values()])) {
         if (matchesValue(remaining, value)) throw new Error('Часть обнаруженных данных осталась в тексте. Проверьте разметку.');
       }
-      const message = 'Задача\n' + masked[0] + '\n\nДокумент\n' + masked[1];
+      const message = 'Задача\n' + masked[0] + (masked[1] ? '\n\nДокумент\n' + masked[1] : '');
       if ([...message].length > 100_000) throw new Error('Подготовленный текст превышает лимит aiagent. Разделите документ.');
       return {message, masked_document: true};
     },
@@ -103,13 +103,14 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
   };
 }
 
-export async function prepare(request, settings, {task, document, linkTargets = []}, signal, progress) {
-  if (!task.trim() || !document.trim()) throw new Error('Добавьте документ и укажите задачу.');
-  if (task.length > 4_000 || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
+export async function prepare(request, settings, {task, document = '', linkTargets = [], allowTextOnly = false}, signal, progress) {
+  if (!task.trim() || (!document.trim() && (!allowTextOnly || document))) throw new Error('Добавьте документ и укажите задачу.');
+  if (!document && task.length > 100_000) throw new Error('Сообщение превышает 100 000 знаков.');
+  if ((document && task.length > 4_000) || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
   if ((task + document).includes('[[AIA-')) throw new Error('Откройте текст без меток другого сеанса.');
   await verifyLocal(request, settings, signal);
-  const blocks = [task];
-  const chars = Array.from(document);
+  const blocks = document ? [task] : [];
+  const chars = Array.from(document || task);
   for (let i = 0; i < chars.length; i += 4920) {
     blocks.push(chars.slice(i, i + 5200).join(''));
     if (i + 5200 >= chars.length) break;

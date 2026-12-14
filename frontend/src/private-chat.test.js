@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {privateChat, validatePrivateFiles} from './private-chat.js';
+
+function setup(entities = []) {
+  const calls = [], steps = [];
+  const local = {name: 'mask:8b', details: {format: 'gguf'}};
+  const args = {
+    task: 'Ответ для ivan@example.org', files: [], model: 'openai:test',
+    run: {controller: new AbortController()}, stage: label => steps.push(label),
+    async request(address, path, options) {
+      assert.equal(options.local, true);
+      assert.equal(address, 'http://127.0.0.1:11434');
+      if (path === '/api/tags') return {models: [local]};
+      if (path === '/api/show') return local;
+      assert.equal(path, '/api/chat');
+      assert.equal(options.body.model, local.name);
+      return {done: true, message: {content: JSON.stringify({entities})}};
+    },
+    async api(path, options) {
+      if (path === '/privacy/model') return {localAddress: 'http://127.0.0.1:11434', localModel: local.name};
+      calls.push({path, ...JSON.parse(options.body)});
+      return {run_id: 'job'};
+    },
+    async poll(id, event) {
+      assert.equal(id, 'job');
+      event({type: 'done', content: calls[0].message});
+    },
+  };
+  return {args, calls, steps};
+}
+
+test('masks private chat and files before the only outgoing POST, restores locally', async () => {
+  const {args, calls, steps} = setup();
+  args.files = [new File(['Иванов Иван Иванович, ИНН 1234567890, СТО АА-78.'], 'secret.txt')];
+  const result = await privateChat(args);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, '/privacy/runs');
+  assert.equal(calls[0].model, 'openai:test');
+  assert.doesNotMatch(JSON.stringify(calls), /secret|ivan@|Иванов|1234567890|АА-78/);
+  assert.match(result.text, /ivan@example.org/);
+  assert.match(result.text, /Иванов Иван Иванович, ИНН 1234567890, СТО АА-78/);
+  assert.deepEqual([...new Set(steps.map(label => label[0]))], ['1','2','3']);
+});
+test('text alone works and local detections are restored', async () => {
+  const {args, calls} = setup([{kind:'PRIVATE', value:'Пример'}]);
+  args.task = 'Расскажи о Пример';
+  assert.match((await privateChat(args)).text, /Расскажи о Пример/);
+  assert.doesNotMatch(calls[0].message, /Пример|Документ/);
+});
+test('missing connection, local model errors or imprecise annotations never start analysis', async () => {
+  for (const reason of ['missing','network','unknown']) {
+    const {args, calls} = setup([{kind:'PERSON', value:'Чужое имя'}]);
+    if (reason === 'missing') args.api = async () => ({localModel:null});
+    if (reason === 'network') args.request = async () => {throw Error('offline');};
+    await assert.rejects(privateChat(args), /не выбрана|offline|сопоставить/);
+    assert.deepEqual(calls, []);
+  }
+});
+test('invalid file types and server references cannot pass as local attachments', () => {
+  for (const file of [new File(['text'], '1.pdf'), {id:'upload',name:'file.txt'}, undefined])
+    assert.throws(() => validatePrivateFiles([file]), /TXT/);
+});
+test('stop while redacting or waiting for the run ID prevents further processing', async () => {
+  const {args, calls} = setup();
+  args.stage = label => {if(label.startsWith('1/3')) args.run.controller.abort();};
+  await assert.rejects(privateChat(args), {name:'AbortError'});
+  assert.equal(calls.length, 0);
+  const next = setup();
+  const api = next.args.api;
+  next.args.api = async (path, opts) => {
+    if (path === '/privacy/runs') next.args.run.controller.abort();
+    return api(path, opts);
+  };
+  await assert.rejects(privateChat(next.args), {name:'AbortError'});
+  assert.deepEqual(next.calls.map(call=>call.path), ['/privacy/runs','/chat/runs/job/cancel']);
+});
+test('unknown tokens do not get replaced with arbitrary private values', async () => {
+  const {args} = setup();
+  args.poll = async (_, event) => event({type:'done', content:'[[AIA-111111111111-EMAIL-5]]'});
+  await assert.rejects(privateChat(args), /неизвестную метку/);
+});
+
+test('a changed redaction endpoint requires a new send before any document is read', async () => {
+  const {args, calls} = setup();
+  args.connection = {localAddress:'http://127.0.0.1:1234', localModel:'other'};
+  args.onConnectionChange = value => {args.connection = value;};
+  args.request = () => assert.fail('Unexpected local request');
+  await assert.rejects(privateChat(args), /изменились/);
+  assert.equal(args.connection.localModel, 'mask:8b');
+  assert.deepEqual(calls, []);
+});

@@ -3,7 +3,7 @@ import {Bookmark, Bot, Plug, Scale, Search, SlidersHorizontal, X} from 'lucide-r
 import ThemeToggle from './ThemeToggle';
 import LegalPractice from './LegalPractice';
 
-export default function ChatSettings({initialSection, onClose, models, model, setModel, agents, connected, onAgent,
+export default function ChatSettings({privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
   busy, sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
   onManageMemory, accountMenu, onLegalPractice}) {
   const dialog = useRef(null);
@@ -13,14 +13,14 @@ export default function ChatSettings({initialSection, onClose, models, model, se
   const close = () => dialog.current.close();
   const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
   const items = [
-    {id: 'assistant', title: 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент'},
+    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент'},
     {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
     {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
     ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
     {id: 'appearance', title: 'Интерфейс и профиль', icon: SlidersHorizontal, words: 'тема светлая темная тёмная авто учетная запись аккаунт'},
   ];
   const query = search.trim().toLowerCase();
-  const matches = items.filter(item => `${item.title} ${item.words}`.toLowerCase().includes(query));
+  const matches = items.filter(item => !privateMode || ['assistant', 'appearance'].includes(item.id)).filter(item => `${item.title} ${item.words}`.toLowerCase().includes(query));
   const active = matches.find(item => item.id === section) ?? matches[0];
 
   return <dialog id="chat-settings" ref={dialog} onClose={onClose} className="dialog-settings" aria-labelledby="dialog-settings-title"
@@ -44,12 +44,13 @@ export default function ChatSettings({initialSection, onClose, models, model, se
               <label>Модель чата<select aria-label="Модель чата" value={model} disabled={busy} onChange={event => setModel(event.target.value)}>
                 {models.map(item => <option key={item}>{item}</option>)}
               </select></label>
-              <label>Агент<select aria-label="Подключить агента" value={connected || ''} disabled={busy} onChange={event => onAgent(event.target.value)}>
+              {!privateMode && <label>Агент<select aria-label="Подключить агента" value={connected || ''} disabled={busy} onChange={event => onAgent(event.target.value)}>
                 <option value="">Обычный чат</option>
                 {agents.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name}</option>)}
-              </select></label>
+              </select></label>}
             </div>
-            {connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
+            {privateMode && <p className="muted">Модель получит только обработанный текст текущего запроса. Агент, источники и история отключены.</p>}
+            {!privateMode && connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
           </>}
           {active?.id === 'sources' && <div className="chat-context-options grid gap-2">
             {knowledgePicker}

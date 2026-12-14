@@ -33,7 +33,8 @@ import Connections from './Connections';
 import SmartFolders, {FolderSelector} from './SmartFolders';
 import EmailNotifications from './EmailNotifications';
 import QuickActions from './QuickActions';
-import PrivacyWorkflow from './PrivacyWorkflow';
+import PrivateAnswer from './PrivateAnswer';
+import {privateChat} from './private-chat';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity, ArrowRight, BarChart3, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, FolderOpen, History, Loader2, Mail, MessageSquare, Plus, Settings2, ShieldCheck, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
@@ -111,6 +112,28 @@ function App({accountMenu}) {
   const filesByAnswer = useMemo(() => answerArtifacts(messages), [messages]);
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [privateMode, setPrivateMode] = useState(false);
+  const [privacyConnection, setPrivacyConnection] = useState();
+  const privacyModel = privacyConnection === undefined ? undefined : privacyConnection?.localModel || null;
+  useEffect(() => {
+    if (!privateMode || page !== 'chat') return;
+    const controller = new AbortController();
+    setPrivacyConnection(undefined);
+    api('/privacy/model', {signal: controller.signal, cache: 'no-store'})
+      .then(data => {if (!controller.signal.aborted) setPrivacyConnection(data);})
+      .catch(error => {if (!controller.signal.aborted) {setPrivacyConnection(null); reportError(error);}});
+    return () => controller.abort();
+  }, [page, privateMode]);
+  function togglePrivacy(enabled) {
+    if (busy || courtRequest) return;
+    if (!enabled && input.trim() && !window.confirm('Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
+    setError('');
+    setPrivateMode(enabled);
+    if (enabled) setTrialFiles([]);
+    setPrivacyConnection(undefined);
+    setSteps([]);
+    messageField.current?.focus();
+  }
   const [courtRequest, setCourtRequest] = useState(null);
   const courtUpload = useRef(null);
   const legalAgent = chatMode && workspace.legal_agents?.includes(connected);
@@ -178,6 +201,7 @@ function App({accountMenu}) {
   useEffect(() => {api('/conversations').then(setSessions).catch(reportError);}, [workspace.agents.length,busy]);
   useEffect(() => {bottom.current?.scrollIntoView({behavior: 'smooth'});}, [messages]);
   function navigate(value, preset = null) {
+    if (activeRun.current?.private && value !== 'chat') return;
     if (busy && value !== 'operations' && value !== 'chat') return;
     setAutomationPreset(preset);
     setPage(value);
@@ -190,6 +214,7 @@ function App({accountMenu}) {
     finishCourtRequest();
     setTrialFiles([]);
     dialogLoad.current++;
+    setPrivateMode(false);
     setComposerRevision(current => current + 1);
     setChatMode(true);
     setConnected('');
@@ -232,7 +257,7 @@ function App({accountMenu}) {
     finishCourtRequest();
     setTrialFiles([]);
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); setOpenedArchived(!!item.archived_at); setSettingsSection(null); navigate('chat');} catch(e) {reportError(e);}
+    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setPrivateMode(false);setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setConnected('');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); setOpenedArchived(!!item.archived_at); setSettingsSection(null); navigate('chat');} catch(e) {reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -443,9 +468,44 @@ function App({accountMenu}) {
     if (!run || run.stopRequested) return;
     run.stopRequested = true;
     setStopping(true);
+    if (run.private) run.controller.abort();
     if (run.id) void requestStop(run);
   }
+  async function sendPrivate(task, files) {
+    if (!privacyModel || busy || activeRun.current) return false;
+    const run = {private: true, controller: new AbortController()};
+    activeRun.current = run;
+    const id = crypto.randomUUID();
+    setBusy(true);
+    setError('');
+    setActivityOutcome('');
+    setRunStarted(Date.now());
+    setSteps([]);
+    setMessages(current => [...current, {id, role: 'user', private: true,
+      text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
+    try {
+      const result = await privateChat({
+        api, run, task, files: files.map(file => file.local), model: plainModel,
+        connection: privacyConnection, onConnectionChange: setPrivacyConnection,
+        stage: label => setSteps(previous => [...previous.filter(step => step[0] !== label[0]), label]),
+      });
+      run.controller.signal.throwIfAborted();
+      setMessages(current => [...current, {id: crypto.randomUUID(), role: 'assistant', private: true, speaker: plainModel, ...result}]);
+      setInput('');
+      return true;
+    } catch (error) {
+      setMessages(current => current.filter(message => message.id !== id));
+      if (run.controller.signal.aborted) setActivityOutcome('stopped');
+      else {setSteps([]); reportError(error);}
+      return false;
+    } finally {
+      activeRun.current = null;
+      setBusy(false);
+      setStopping(false);
+    }
+  }
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null) {
+    if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
@@ -544,7 +604,6 @@ function App({accountMenu}) {
     {id: 'agents', icon: Workflow, text: 'Агенты', group: 'work'},
     {id: 'knowledge', icon: BookOpen, text: 'Знания', group: 'work'},
     {id: 'folders', icon: FolderOpen, text: 'Умные папки', group: 'work'},
-    {id: 'processes', icon: ShieldCheck, text: 'Процессы', group: 'work'},
     {id: 'schedules', icon: History, text: 'Расписание', group: 'work'},
     {id: 'operations', icon: BarChart3, text: 'Запуски', group: 'work'},
     {id: 'connections', icon: Settings2, text: 'Подключения', group: 'management'},
@@ -568,7 +627,7 @@ function App({accountMenu}) {
   const toggleCurrentArchive = () => archiveConversation({id: session, scope: chatMode ? 'conversation' : 'agent', agent: agentName}, !openedArchived).catch(reportError);
   const freshChat = messages.length === 0 && !busy && !courtRequest;
   const dialogTitle = sessions.find(item => item.id === session)?.title ||
-    messages.find(message => message.role === 'user')?.text.split('\n')[0];
+    messages.find(message => message.role === 'user' && !message.private)?.text.split('\n')[0];
   const chatAgents = workspace.agents.map(item => ({...item, display_name: display(item.name)}));
 
   return <div className="app-shell workspace-shell">
@@ -585,7 +644,6 @@ function App({accountMenu}) {
       {error && <div role="alert" className="error-banner"><span>{error}</span><button onClick={() => setError('')} aria-label="Закрыть ошибку"><X size={16}/></button></div>}
       {Object.keys(workspace.errors).length > 0 && <div className="error-banner">Ошибки регистрации: {Object.keys(workspace.errors).join(', ')}. Проверьте файлы в рабочем каталоге.</div>}
       <PendingApprovals api={api} revision={approvalRevision} onDecision={markDecision} reportError={reportError}/>
-      {page === 'processes' && <PrivacyWorkflow api={api} models={usableModels} defaultModel={plainModel} notify={notify}/>}
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}
@@ -594,9 +652,9 @@ function App({accountMenu}) {
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
       {page === 'releases' && workspace.current_user?.admin && <Releases api={api} onConnections={() => navigate('connections')}/>}
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
-      {page === 'connections' && <Connections api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
+      {page === 'connections' && <Connections privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
-        <ChatToolbar
+        <ChatToolbar privateMode={privateMode}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
           agents={chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
@@ -608,12 +666,12 @@ function App({accountMenu}) {
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
-          onLegalPractice={legalAgent && !courtRequest ? draft =>
+          onLegalPractice={!privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
         <div className={freshChat ? 'chat-stage chat-stage-empty' : 'chat-stage'}>
         <div className="chat-scroll">
           {courtRequest && <KadChrome request={courtRequest} busy={busy} onFile={readCourtAct} onCancel={() => finishCourtRequest(true)}/>}
-          {attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
+          {!privateMode && attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
             <summary>Подключённый контекст · {attachedContext.source.title}</summary>
             <div className="mt-2"><Markdown text={attachedContext.summary}/></div>
             <div className="button-row mt-2">
@@ -622,14 +680,16 @@ function App({accountMenu}) {
               <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
             </div>
           </details>}
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>Чем помочь?</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы{m.private && ' · Приватно'}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
+{m.private && <PrivateAnswer result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}/>
-        <Composer key={composerRevision} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={agent} allowTeam={chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={send} stop={stopChat} stopping={stopping} reportError={reportError}/>
-        {freshChat && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
+        <Composer key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel}
+          onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+        {freshChat && !privateMode && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
         </div>
       </>}
       {page === 'schedules' && <Schedules api={api} agents={workspace.agents} models={usableModels} defaultModel={plainModel} display={display}

@@ -739,8 +739,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return {name:{'type':p.type,'image_models':image_models(p),'embedding_models':[m for m in p.models if 'embed' in m.lower()]} for name,p in effective_providers(service.config).items()}
 
     @app.put("/api/settings")
-    def save_settings(draft: dict):
+    def save_settings(draft: dict, request: Request):
         from superagent.settings import update
+        providers = draft.get('providers')
+        if auth and isinstance(providers, dict) and any(
+            isinstance(p, dict) and p.get('privacy_model') is not None for p in providers.values()
+        ):
+            require_admin(request)
         with registry_lock:
             return update(service, draft)
 
@@ -1519,6 +1524,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             item.event.set()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get('/api/privacy/model')
+    def privacy_model():
+        models = service.config.privacy_models()
+        if len(models) > 1:
+            raise ValueError('Администраторы выбрали разные модели для приватных процессов. Оставьте одну.')
+        address, model = next(iter(models), (None, None))
+        return JSONResponse({'localAddress': address, 'localModel': model}, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/privacy/runs', status_code=202)
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):

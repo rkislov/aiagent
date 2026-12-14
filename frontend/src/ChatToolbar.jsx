@@ -11,7 +11,7 @@ export function NavigationToggle({open, onToggle}) {
 }
 
 export default function ChatToolbar({
-  models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
+  privateMode, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
@@ -49,7 +49,7 @@ export default function ChatToolbar({
     <NavigationToggle open={menuOpen} onToggle={onToggleMenu}/>
     <div className="chat-heading min-w-0 flex-1">
       <h1 title={title}>{title || (legacy ? 'Диалог агента' : 'Новый диалог')}</h1>
-      {agent && <p title={agent.display_name}>{agent.display_name}</p>}
+      {agent && !privateMode && <p title={agent.display_name}>{agent.display_name}</p>}
     </div>
     <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
@@ -78,7 +78,7 @@ export default function ChatToolbar({
         {!sessions.length && <p>Здесь появятся ваши диалоги</p>}
       </div>
     </section>}
-    {settingsSection && <ChatSettings initialSection={settingsSection} onClose={onCloseSettings}
+    {settingsSection && <ChatSettings privateMode={privateMode} initialSection={settingsSection} onClose={onCloseSettings}
       {...{models, model, setModel, agents, connected, onAgent, busy, sources, selectedSources, onSources, onSettings,
         knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory, accountMenu, onLegalPractice}}/>}
   </header>;

@@ -28,6 +28,19 @@ class ProviderConfig(StrictModel):
     api_key: SecretStr | None = None
     models: list[str] = Field(default_factory=list)
     verify_tls: bool = True
+    # Runs on the browser host. Installed models can differ from the server list.
+    privacy_model: str | None = Field(default=None, max_length=256)
+
+    @model_validator(mode="after")
+    def check_privacy_model(self):
+        if self.privacy_model is not None:
+            if self.type != "ollama" or not re.fullmatch(
+                r"http://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", self.base_url
+            ) or urlsplit(self.base_url).port == 0:
+                raise ValueError("Для приватных процессов нужна локальная Ollama.")
+            if not re.fullmatch(r"[a-zA-Z0-9._/-]+(?::[a-zA-Z0-9._-]+)?", self.privacy_model) or "cloud" in self.privacy_model.lower():
+                raise ValueError("Выберите локальную модель Ollama.")
+        return self
 
     _url = field_validator("base_url")(endpoint_url)
 
@@ -325,6 +338,20 @@ class ImageGenerationConfig(StrictModel):
 
 class Config(StrictModel):
     _model_pool: dict = PrivateAttr(default_factory=dict)
+    _shared_privacy_models: frozenset | None = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def one_privacy_model(self):
+        if sum(p.privacy_model is not None for p in self.providers.values()) > 1:
+            raise ValueError("Выберите одно подключение для приватных процессов.")
+        return self
+
+    def privacy_models(self):
+        if self._shared_privacy_models is not None:
+            return self._shared_privacy_models
+        return frozenset((p.base_url.replace("://localhost", "://127.0.0.1"), p.privacy_model)
+                         for p in self.providers.values() if p.privacy_model)
+
     _record_usage = PrivateAttr(default=None)
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)

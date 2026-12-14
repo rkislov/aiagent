@@ -65,7 +65,7 @@ bash "$HOME/aiagent/install.sh" --server --domain ai.example.org
 
 - [Windows и Linux](extensions/desktop-client/README.md)
 - [macOS](extensions/macos-privacy/README.md)
-- [Приватный процесс в веб-версии](docs/web-privacy.md)
+- [Приватный режим чата](docs/web-privacy.md) — локальное обезличивание текста и TXT/DOCX, анализ выбранной моделью и восстановление данных в браузере.
 
 ## CLI
 
