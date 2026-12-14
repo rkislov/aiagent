@@ -37,6 +37,8 @@
 
 ## Запуск
 
+[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.3.0/SHA256SUMS.txt)
+
 **[Установка и настройка aiagent](docs/installation.md)** · [Сервер и HTTPS](docs/installation.md#server) · [Модели](docs/installation.md#models) · [Восстановление](docs/installation.md#backup)
 
 Для локальной установки на macOS или Linux нужны Python 3.11+, venv и системная песочница. На Linux установите bubblewrap и libseccomp2. Распакуйте проект и выполните в его каталоге команду от обычного пользователя.
