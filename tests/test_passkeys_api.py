@@ -149,6 +149,45 @@ def test_token_issuance_requires_a_passkey_for_the_draft_or_password_and_2fa(pla
         assert len(client.get(route).json()) == 2
 
 
+def test_masked_document_run_has_no_tools_or_dialog_history(platform, monkeypatch):
+    seen = []
+
+    class Model:
+        def chat(self, messages, tools):
+            seen.append((messages, tools))
+            return {'content': 'Результат [[AIA-0123456789AB-PERSON-1]]'}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: Model())
+    auth = Auth(platform.root)
+    user, session, _ = enroll(auth, 'privacy_owner')
+    with TestClient(create_app(platform), base_url=ORIGIN) as client:
+        client.cookies.set('session', session, domain='localhost.local')
+        issued = client.post('/api/access-tokens', json={
+            **new_proof(auth, user), 'label': 'Privacy Mac', 'can_run': True,
+        })
+        assert issued.is_success, issued.text
+        headers = {'Authorization': 'Bearer ' + issued.json()['token']}
+        payload = {'model': 'demo:office', 'masked_document': True, 'message': 'Проверить [[AIA-0123456789AB-PERSON-1]]'}
+        for extra in ({'session_id': 'prior'}, {'web_enabled': True}, {'model': None, 'agent': 'office_assistant'}):
+            assert client.post('/api/v1/runs', json={**payload, **extra}, headers=headers).status_code == 422
+        launched = client.post('/api/v1/runs', json=payload, headers=headers)
+        assert launched.status_code == 202
+        run = '/api/v1/runs/' + launched.json()['run_id']
+        events = []
+        for _ in range(60):
+            batch = client.get(run, headers=headers).json()
+            events.extend(batch['events'])
+            if batch['done']:
+                break
+            time.sleep(.025)
+        assert events[-1] == {'type': 'done', 'content': 'Результат [[AIA-0123456789AB-PERSON-1]]'}
+        assert len(seen) == 1
+        messages, tools = seen[0]
+        assert tools == [] and [m['role'] for m in messages] == ['system', 'user']
+        assert messages[-1]['content'] == payload['message']
+        assert client.get('/api/conversations').json() == []
+
+
 def test_external_api_is_scoped_and_mcp_uses_the_same_permissions(platform):
     auth = Auth(platform.root)
     user, session, _ = enroll(auth, 'owner')
