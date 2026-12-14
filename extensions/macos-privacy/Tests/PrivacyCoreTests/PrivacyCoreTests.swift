@@ -93,6 +93,25 @@ final class PrivacyCoreTests: XCTestCase {
         XCTAssertEqual(try draft.restore(masked), text)
     }
 
+    func testChatUsesItsOwnSession() async throws {
+        let run = "0123456789abcdef0123456789abcdef"
+        let session = UUID().uuidString
+        let connection = try AiagentConnection(address: "https://example.test") { url, body, _ in
+            if url.path == "/api/v1/runs/" + run {
+                return try JSONSerialization.data(withJSONObject: [
+                    "events": [["type": "done", "content": "Тестовый ответ"]], "done": true
+                ])
+            }
+            XCTAssertEqual(url.path, "/api/v1/runs")
+            XCTAssertEqual(body?["session_id"] as? String, session)
+            XCTAssertEqual(body?["message"] as? String, "Привет")
+            XCTAssertNil(body?["masked_document"])
+            return try JSONSerialization.data(withJSONObject: ["run_id": run])
+        }
+        let answer = try await connection.chat("Привет", model: "openai:test-model", token: "test-token", sessionID: session)
+        XCTAssertEqual(answer, "Тестовый ответ")
+    }
+
     func testInstalledOllamaWithSyntheticContract() async throws {
         guard let model = ProcessInfo.processInfo.environment["AIAGENT_TEST_OLLAMA_MODEL"] else {
             throw XCTSkip("AIAGENT_TEST_OLLAMA_MODEL enables a test of the installed local Ollama.")
@@ -106,5 +125,18 @@ final class PrivacyCoreTests: XCTestCase {
             XCTAssertFalse((outbound.task + outbound.document).contains(value), "Остался фрагмент вымышленного документа: \(value)")
         }
         XCTAssertEqual(try draft.restore(outbound.document), document)
+    }
+
+    func testInstalledOllamaWithGenericMultiDocumentTask() async throws {
+        guard let model = ProcessInfo.processInfo.environment["AIAGENT_TEST_OLLAMA_MODEL"] else {
+            throw XCTSkip("AIAGENT_TEST_OLLAMA_MODEL enables a test of the installed local Ollama.")
+        }
+        let task = "Проанализируй документ. Выдели существенные условия, риски и вопросы для уточнения."
+        let document = "Документ 1\nДоговор поставки. Стоимость 100 рублей.\n\nДокумент 2\nПоставка в течение 10 дней."
+        let connection = try OllamaConnection(address: OllamaConnection.defaultAddress)
+        let draft = try await connection.prepare(task: task, document: document, model: model) { _, _ in }
+        let outbound = try draft.reviewedPayload()
+        XCTAssertEqual(outbound.task, task)
+        XCTAssertEqual(outbound.document, document)
     }
 }

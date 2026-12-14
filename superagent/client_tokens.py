@@ -86,7 +86,9 @@ def token_user(auth, token):
             LEFT JOIN outlook_tokens o ON o.id=t.id
             WHERE t.digest=? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
             (auth.digest(token), time.time())).fetchone()
-    return dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word', 'vscode', 'outlook'), row)) if row else None
+        if row and auth.directory_active(db, row[0]):
+            return dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word', 'vscode', 'outlook'), row))
+    return None
 
 
 def word_device_user(auth, credential):
@@ -99,8 +101,8 @@ def word_device_user(auth, credential):
             JOIN client_tokens t ON t.id=w.id JOIN users u ON u.id=t.user
             WHERE d.digest=? AND d.paired=1 AND d.expires>? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
             (auth.digest(credential), now, now)).fetchone()
-    if row:
-        return {**dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word_device'), row)), 'word': True}
+        if row and auth.directory_active(db, row[0]):
+            return {**dict(zip(('id', 'username', 'admin', 'token_id', 'can_run', 'word_device'), row)), 'word': True}
     return None
 
 
@@ -113,17 +115,17 @@ def pair_word_device(auth, credential):
     with auth.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         if credential.startswith('wdp_'):
-            row = db.execute('''SELECT t.id,t.expires FROM word_devices d
+            row = db.execute('''SELECT t.id,t.expires,u.id FROM word_devices d
                 JOIN word_tokens w ON w.id=d.token_id JOIN client_tokens t ON t.id=w.id JOIN users u ON u.id=t.user
                 WHERE d.digest=? AND d.paired=0 AND d.expires>? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
                 (digest, now, now)).fetchone()
         else:
-            row = db.execute('''SELECT t.id,t.expires FROM client_tokens t JOIN word_tokens w ON w.id=t.id
+            row = db.execute('''SELECT t.id,t.expires,u.id FROM client_tokens t JOIN word_tokens w ON w.id=t.id
                 JOIN users u ON u.id=t.user WHERE t.digest=? AND t.expires>? AND u.disabled=0 AND u.enrolled=1''',
                 (digest, now)).fetchone()
-        if not row:
+        if not row or not auth.directory_active(db, row[2]):
             return None
-        token_id, token_expiry = row
+        token_id, token_expiry, _ = row
         expiry = min(token_expiry, now + 30 * 86_400)
         db.execute('DELETE FROM word_devices WHERE token_id=? AND (expires<=? OR digest=?)', (token_id, now, digest))
         db.execute('INSERT INTO word_devices VALUES(?,?,?,1)', (auth.digest(session), token_id, expiry))

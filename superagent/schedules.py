@@ -185,10 +185,10 @@ def background_workspaces(owner, auth, relative_path, ready=None):
         return
     with closing(auth.connect()) as db:
         users = db.execute('SELECT id FROM users WHERE enrolled=1 AND disabled=0').fetchall()
-    for (uid,) in users:
-        path = owner.root / 'data/users' / uid / relative_path
-        if path.is_file() and (ready is None or ready(path)):
-            yield auth.service({'id': uid}), uid
+        for (uid,) in users:
+            path = owner.root / 'data/users' / uid / relative_path
+            if path.is_file() and (ready is None or ready(path)) and auth.directory_active(db, uid):
+                yield auth.service({'id': uid}), uid
 
 
 class Scheduler:

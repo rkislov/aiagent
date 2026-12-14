@@ -108,3 +108,45 @@ def test_shared_model_transport_never_enters_editable_settings(platform):
  assert make_provider('openai:gpt-4.1-mini',b.config).api_key==''
  assert 'shared-model-key' not in (b.root/'config.yaml').read_text()
  assert load_config(b.root).providers['openai'].key()==''
+
+
+def test_group_audiences_enforced_after_membership_changes(platform):
+    auth = Auth(platform.root)
+    admin, admin_token, _ = enroll(auth, 'admin')
+    member, member_token, _ = enroll(auth, 'alice')
+    service = auth.service(admin)
+    service.registry.save_agent(Agent(name='legal', model='demo:office', instructions='Правовой помощник', skills=[]))
+
+    with TestClient(create_app(platform), base_url='http://localhost') as client:
+        client.cookies.set('session', admin_token)
+        group = client.post('/api/user-groups', json={'name': 'Юристы', 'members': [member['id']]}).json()['id']
+        publication = client.post('/api/shared-agents', json={'name': 'legal', 'group_ids': [group]})
+        assert publication.status_code == 200, publication.text
+        id_ = publication.json()['id']
+        entry = client.get('/api/shared-agents').json()[0]
+        assert entry['can_manage'] and not entry['can_use']
+
+        client.cookies.set('session', member_token)
+        assert client.get('/api/user-groups').status_code == 403
+        assert client.put(f'/api/shared-agents/{id_}/audience', json={'group_ids': None}).status_code == 403
+        assert id_ in {agent['name'] for agent in client.get('/api/workspace').json()['agents']}
+        assert client.post(f'/api/agents/{id_}/build', json={}).status_code == 200
+        cached_registry = auth.service(member).registry
+        cached_registry.scan()
+        assert cached_registry.build(id_).name == id_
+
+        client.cookies.set('session', admin_token)
+        assert client.delete('/api/user-groups/' + group, headers={'Content-Type': 'application/json'}).status_code == 200
+        assert not client.get('/api/shared-agents').json()[0]['can_use']
+        with auth.connect() as db:
+            assert db.execute('SELECT count(*) FROM user_group_members').fetchone()[0] == 0
+        with pytest.raises(ValueError, match='недоступен'):
+            cached_registry.build(id_)
+
+        client.cookies.set('session', member_token)
+        assert client.get('/api/shared-agents').json() == []
+        assert client.post(f'/api/agents/{id_}/build', json={}).status_code == 400
+        client.cookies.set('session', admin_token)
+        assert client.put(f'/api/shared-agents/{id_}/audience', json={'group_ids': None}).status_code == 200
+        client.cookies.set('session', member_token)
+        assert client.get('/api/shared-agents').json()[0]['can_use']

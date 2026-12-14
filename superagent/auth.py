@@ -13,6 +13,7 @@ import segno
 import io
 import base64
 from argon2 import PasswordHasher
+from .directory_auth import DIRECTORY_HASH, Directory, DirectoryError
 
 current_service = contextvars.ContextVar('current_service')
 
@@ -35,6 +36,11 @@ class Auth:
         self._pool_signature=None
         self._pool_cache={}
         self.hasher = PasswordHasher()
+        self.directory = Directory.configured()
+        self._directory_checks = {}
+        self._directory_lock = threading.Lock()
+        from .user_groups import UserGroups
+        self.groups = UserGroups(self.connect)
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, username TEXT UNIQUE, hash TEXT, totp TEXT, enrolled INTEGER, last_step INTEGER, admin INTEGER)')
             db.execute('CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT, expires REAL, challenge INTEGER)')
@@ -42,12 +48,19 @@ class Auth:
             db.execute('CREATE TABLE IF NOT EXISTS recovery(user TEXT, hash TEXT, used INTEGER DEFAULT 0, PRIMARY KEY(user, hash))')
             if 'disabled' not in {row[1] for row in db.execute('PRAGMA table_info(users)')}:
                 db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
+            UserGroups.create_tables(db)
+            db.execute('''CREATE TABLE IF NOT EXISTS directory_users (
+                user_id TEXT PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, identifier BLOB NOT NULL,
+                UNIQUE(provider,identifier))''')
             from . import client_tokens, passkeys
             client_tokens.create_tables(db)
             passkeys.create_tables(db)
         self.db.chmod(0o600)
 
-    def connect(self): return sqlite3.connect(self.db, timeout=15)
+    def connect(self):
+        db = sqlite3.connect(self.db, timeout=15)
+        db.execute('PRAGMA foreign_keys=ON')
+        return db
 
     def create(self, username, password, bootstrap=False):
         if not re.fullmatch('[a-z][a-z0-9_]{2,40}', username) or len(password)<12 or len(password)>256:
@@ -63,19 +76,27 @@ class Auth:
         return {'username':username}
 
     def login(self, username, password):
+        if not isinstance(username, str) or not isinstance(password, str) or len(username)>256 or not 1<=len(password)<=1024:
+            raise ValueError('Неверный логин или пароль')
+        corporate = username.lower().startswith('ldap:')
+        if corporate:
+            username = username.lower()
         now=time.time()
         with self.lock, self.connect() as db:
             db.execute('DELETE FROM attempts WHERE time < ?', (now-900,))
             if db.execute('SELECT count(*) FROM attempts WHERE key=?',(username,)).fetchone()[0]>=5:
                 raise ValueError('Слишком много попыток. Повторите через 15 минут')
             db.execute('INSERT INTO attempts VALUES(?,?)',(username,now))
-        with self.connect() as db:
-            row=db.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
-        try:
-            self.hasher.verify(row[2] if row else self.hasher.hash('dummy-password'),password)
-            if not row or row[7]: raise ValueError()
-        except Exception:
-            raise ValueError('Неверный логин или пароль') from None
+        if corporate:
+            row = self.directory_login(username, password)
+        else:
+            with self.connect() as db:
+                row=db.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
+            try:
+                self.hasher.verify(row[2] if row else self.hasher.hash('dummy-password'),password)
+                if not row or row[7]: raise ValueError()
+            except Exception:
+                raise ValueError('Неверный логин или пароль') from None
         token=secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -89,6 +110,64 @@ class Auth:
             segno.make(result['uri'], micro=False).save(image, kind='png', scale=5, border=4)
             result['qr'] = 'data:image/png;base64,' + base64.b64encode(image.getvalue()).decode()
         return result
+
+    def directory_login(self, username, password):
+        login = username.removeprefix('ldap:')
+        directory = self.directory
+        if not directory or not re.fullmatch(r'[a-z0-9][a-z0-9_.-]{0,63}', login):
+            raise ValueError('Неверный логин или пароль')
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM users WHERE admin=1 AND disabled=0 AND hash<>?", (DIRECTORY_HASH,)).fetchone():
+                raise ValueError('Сначала настройте локального администратора')
+        identifier = directory.authenticate(login, password)
+        if not identifier:
+            raise ValueError('Неверный логин или пароль')
+        provider = directory.config.id
+        try:
+            with self.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                existing = db.execute('SELECT user_id FROM directory_users WHERE provider=? AND identifier=?',
+                                      (provider, identifier)).fetchone()
+                if existing:
+                    uid = existing[0]
+                    db.execute('UPDATE users SET username=? WHERE id=? AND disabled=0', (username, uid))
+                else:
+                    uid = secrets.token_hex(16)
+                    db.execute('''INSERT INTO users(id,username,hash,totp,enrolled,last_step,admin)
+                        VALUES(?,?,?,?,0,-1,0)''', (uid, username, DIRECTORY_HASH, pyotp.random_base32()))
+                    db.execute('INSERT INTO directory_users VALUES(?,?,?)', (uid, provider, identifier))
+                    self.security_event(db, uid, uid, 'directory_account_created')
+                row = db.execute('SELECT * FROM users WHERE id=? AND disabled=0', (uid,)).fetchone()
+        except sqlite3.IntegrityError:
+            raise ValueError('Корпоративный логин уже связан с другой учётной записью') from None
+        if not row:
+            raise ValueError('Неверный логин или пароль')
+        with self._directory_lock:
+            self._directory_checks[(provider, identifier)] = (time.monotonic() + 30, True)
+        return row
+
+    def directory_active(self, db, uid):
+        account = db.execute('SELECT provider,identifier FROM directory_users WHERE user_id=?', (uid,)).fetchone()
+        if not account:
+            return True
+        if not self.directory or self.directory.config.id != account[0]:
+            return False
+        now = time.monotonic()
+        with self._directory_lock:
+            expires, allowed = self._directory_checks.get(account, (0, False))
+        if now < expires:
+            return allowed
+        try:
+            allowed = self.directory.active(account[1])
+        except DirectoryError:
+            allowed = False
+        with self._directory_lock:
+            self._directory_checks[account] = (time.monotonic() + (30 if allowed else 5), allowed)
+        return allowed
+
+    def account_active(self, db, uid):
+        return bool(db.execute('SELECT 1 FROM users WHERE id=? AND disabled=0 AND enrolled=1', (uid,)).fetchone()
+                    and self.directory_active(db, uid))
 
     def new_recovery(self, db, uid):
         codes = []
@@ -107,6 +186,11 @@ class Auth:
 
     def verify(self, token, code):
         codes = None
+        with self.connect() as db:
+            challenge = db.execute('SELECT user FROM sessions WHERE token=? AND challenge=1 AND expires>?',
+                                   (self.digest(token), time.time())).fetchone()
+            if not challenge or not self.directory_active(db, challenge[0]):
+                raise ValueError('Запрос входа истёк')
         with self.lock, self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT u.* FROM users u JOIN sessions s ON s.user=u.id WHERE s.token=? AND s.challenge=1 AND s.expires>? AND u.disabled=0',(self.digest(token),time.time())).fetchone()
@@ -149,7 +233,9 @@ class Auth:
         if not token: return None
         with self.connect() as db:
             row=db.execute('SELECT u.id,u.username,u.admin FROM users u JOIN sessions s ON s.user=u.id WHERE s.token=? AND s.challenge=0 AND s.expires>? AND u.disabled=0',(self.digest(token),time.time())).fetchone()
-        return dict(zip(('id','username','admin'),row)) if row else None
+            if row and self.directory_active(db, row[0]):
+                return dict(zip(('id','username','admin'),row))
+        return None
 
     def service(self, user):
         from .service import Platform
@@ -163,7 +249,9 @@ class Auth:
                 for folder in ('agents','skills'):
                     (root/folder).mkdir(exist_ok=True)
                 from .shared_agents import SharedAgents
-                self.services[user['id']] = Platform(root, shared_store=SharedAgents(self.root), username=account[0] if account else None)
+                uid = user['id']
+                shared = SharedAgents(self.root).scope(lambda: self.groups.memberships(uid))
+                self.services[uid] = Platform(root, shared_store=shared, username=account[0] if account else None)
             from .gateway.config import load_config
             with self.connect() as db:admins=db.execute('SELECT id FROM users WHERE admin=1 AND disabled=0 ORDER BY username').fetchall()
             paths=[self.root/'data/users'/uid/'config.yaml' for (uid,) in admins]
@@ -216,6 +304,9 @@ class Auth:
             db.execute('DELETE FROM passkeys WHERE user=?', (uid,))
 
     def change_password(self, uid, password, code, new_password):
+        with self.connect() as db:
+            if db.execute('SELECT 1 FROM directory_users WHERE user_id=?', (uid,)).fetchone():
+                raise ValueError('Смените пароль в корпоративном каталоге')
         if not isinstance(new_password,str) or not 12 <= len(new_password) <= 256:
             raise ValueError('Новый пароль должен содержать 12–256 символов')
         if new_password == password: raise ValueError('Новый пароль совпадает с текущим')
@@ -249,9 +340,11 @@ class Auth:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 if not db.execute('SELECT 1 FROM users u JOIN sessions s ON s.user=u.id WHERE u.id=? AND u.admin=1 AND u.disabled=0 AND s.token=? AND s.expires>?',(actor,proof,time.time())).fetchone():raise PermissionError('Права администратора изменились')
-                row=db.execute('SELECT id,admin,disabled FROM users WHERE username=?',(target,)).fetchone()
+                row=db.execute('SELECT id,admin,disabled,hash FROM users WHERE username=?',(target,)).fetchone()
                 if not row:raise ValueError('Пользователь не найден')
-                uid,admin,disabled=row
+                uid,admin,disabled,password_hash=row
+                if password_hash == DIRECTORY_HASH and action in ('reset_password','promote'):
+                    raise ValueError('Паролем управляет каталог. Для администрирования используйте локальную учётную запись.')
                 if uid==actor and action in ('block','demote','reset_password'):raise ValueError('Для своей учётной записи используйте смену пароля; блокировка и снятие собственной роли запрещены')
                 if admin and not disabled and action in ('block','demote') and db.execute('SELECT count(*) FROM users WHERE admin=1 AND disabled=0').fetchone()[0]<=1:raise ValueError('Нельзя отключить последнего администратора')
                 db.execute('DELETE FROM sessions WHERE token=?',(proof,))
@@ -293,8 +386,10 @@ class Auth:
         if password is None and not reset_2fa: raise ValueError('Не задана операция восстановления')
         with self.lock, self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT id,admin FROM users WHERE username=?',(username,)).fetchone()
+            row = db.execute('SELECT id,admin,hash FROM users WHERE username=?',(username,)).fetchone()
             if not row or (admin_only and not row[1]): raise ValueError('Администратор не найден')
+            if password is not None and row[2] == DIRECTORY_HASH:
+                raise ValueError('Смените пароль в корпоративном каталоге')
             uid = row[0]
             if password is not None:
                 db.execute('UPDATE users SET hash=? WHERE id=?',(self.hasher.hash(password),uid))

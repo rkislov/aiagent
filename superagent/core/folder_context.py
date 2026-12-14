@@ -60,7 +60,7 @@ class FolderIndexWorker:
         if self.auth is None:
             return True
         with closing(self.auth.connect()) as db:
-            return db.execute('SELECT 1 FROM users WHERE id=? AND disabled=0 AND enrolled=1', (uid,)).fetchone() is not None
+            return self.auth.account_active(db, uid)
 
     def loop(self):
         while not self.stop.is_set():
