@@ -43,6 +43,7 @@ jobs:
         run: python extensions/chrome-kad/test/windows-native.py
   desktop-client:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -66,4 +67,9 @@ jobs:
       - if: matrix.platform == 'win32'
         run: node test/launch.mjs dist/aiagent-win32-x64/aiagent.exe
       - if: matrix.platform == 'linux'
-        run: xvfb-run -a node test/launch.mjs dist/aiagent-linux-x64/aiagent
+        run: |
+          sudo cp -r dist/aiagent-linux-x64 /opt/aiagent
+          sudo chown -R root:root /opt/aiagent
+          sudo chmod 0755 /opt/aiagent
+          sudo chmod 4755 /opt/aiagent/chrome-sandbox
+          xvfb-run -a node test/launch.mjs /opt/aiagent/aiagent
