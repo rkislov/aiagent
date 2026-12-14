@@ -74,7 +74,7 @@ class AgentRunner:
             self._active.add(key)
         try:
             with self.audit.track(agent.name) as progress:
-                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser)
+                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser, source=source)
                 yield from self._observe(run, agent, session_id, text, conversation=False, source=source, cancelled=cancelled)
         finally:
             with self._guard:
@@ -110,7 +110,7 @@ class AgentRunner:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
-                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser)
+                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source)
                 if contract_team is not None:
                     run = self._team_events(run, contract_team)
                 yield from self._observe(run, selected, session_id, text, conversation=True, source=source, cancelled=cancelled)
@@ -132,7 +132,7 @@ class AgentRunner:
                         yield snapshot
                 yield event
 
-    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False):
+    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat'):
         name = agent.name
         if images and agent.model.startswith("demo:"):
             raise ValueError("Демо-модель не распознаёт фотографии. Выберите модель с поддержкой изображений.")
@@ -515,6 +515,8 @@ class AgentRunner:
                             raise ValueError(output['error'])
                     needs_confirmation = skill_name in __import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS or skill.irreversible or skill.permissions.subprocess or bool(skill.permissions.filesystem or skill.permissions.network) or skill_name in agent.confirmation_required
                     if skill_name in {'office_create', 'office_export_pdf'} and self.builtins:
+                        needs_confirmation = False
+                    if skill_name == 'image_generate' and source == 'chat' and not quick_action and media_hub is not None:
                         needs_confirmation = False
                     if presentation is not None and not presentation_preview['image_count'] and skill_name not in agent.confirmation_required:
                         needs_confirmation = False

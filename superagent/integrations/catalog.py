@@ -104,7 +104,7 @@ for name,description,inputs,outputs in [
     ('office_compare','Возвращает текстовый отчёт об изменениях двух личных файлов одного формата по позиции. total_changes и truncated указывают полноту. Если нужен DOCX с нативными исправлениями прямо в тексте, вызывай office_compare_redline.',{'file_id':'str','other_id':'str'},{'equal':'bool','changes':'list[dict]','total_changes':'int','truncated':'bool'})]:
     BUILTINS[name]=Skill(name=name,description=description,inputs=inputs,outputs=outputs)
 
-BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI после подтверждения платного API-запроса. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
+BUILTINS['image_generate']=Skill(name='image_generate',description='Генерирует одно PNG-изображение через настроенную модель OpenAI. При запуске из диалога отдельное подтверждение не требуется. prompt — подробное описание до 10000 символов; size: 1024x1024, 1536x1024 или 1024x1536. Верни file.url, не выдумывай результат. API-ключ и модель задаются в настройках.',inputs={'prompt':'str','size':'str'},outputs={'file':'dict','model':'str'})
 BUILTINS['presentation_create'] = Skill(
     name='presentation_create',
     description=(

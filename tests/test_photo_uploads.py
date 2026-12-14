@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 from urllib.parse import quote
 
 from fastapi.testclient import TestClient
@@ -72,3 +73,48 @@ def test_photo_upload_preserves_original_and_allows_private_preview_and_folder_r
 
         headers['X-Office-Filename'] = 'renamed.heic'
         assert owner.post('/api/files', content=original, headers=headers).status_code == 400
+
+
+def test_chat_sends_a_full_batch_of_private_photos_in_order(platform, monkeypatch):
+    auth = Auth(platform.root)
+    auth.create('owner', 'long-owner-password', bootstrap=True)
+    auth.create('member', 'long-member-password')
+    received = []
+
+    class Model:
+        def chat(self, messages, tools):
+            for part in messages[-1]['content'][1:]:
+                header, data = part['image_url']['url'].split(',', 1)
+                assert header == 'data:image/jpeg;base64'
+                with Image.open(io.BytesIO(base64.b64decode(data))) as image:
+                    received.append(image.size)
+            return {'role': 'assistant', 'content': 'Фотографии просмотрены.'}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *args: Model())
+    with TestClient(create_app(platform), base_url='https://localhost') as owner, TestClient(create_app(platform), base_url='https://localhost') as member:
+        login(owner, 'owner', 'long-owner-password')
+        login(member, 'member', 'long-member-password')
+        limit = owner.get('/api/workspace').json()['chat_photo_limit']
+        assert limit == 12
+        sizes = [(40+index, 52) for index in range(limit)]
+        photo_ids = []
+        for index, size in enumerate(sizes):
+            with io.BytesIO() as data, Image.new('RGB', size, 'white') as image:
+                image.save(data, 'PNG')
+                upload = owner.post('/api/files', content=data.getvalue(), headers={
+                    'Content-Type': 'application/octet-stream',
+                    'X-Office-Filename': f'photo-{index}.png',
+                })
+            assert upload.is_success
+            photo_ids.append(upload.json()['id'])
+
+        draft = {'conversation': True, 'model': 'openai:vision', 'message': 'Проверь фото', 'photo_ids': photo_ids}
+        assert member.post('/api/chat', json=draft).status_code == 400
+        assert owner.post('/api/chat', json={**draft, 'photo_ids': photo_ids+[photo_ids[0]]}).status_code == 422
+        response = owner.post('/api/chat', json=draft)
+        assert response.is_success
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        assert events[-1]['content'] == 'Фотографии просмотрены.'
+        assert received == sizes
+        history = owner.get(f"/api/conversations/{events[-1]['session_id']}").json()
+        assert len(history[0]['content']) == limit+1
