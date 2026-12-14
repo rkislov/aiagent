@@ -210,7 +210,9 @@ struct MacChatView: View {
                 if let error = chat.error {
                     HStack {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                        SettingsLink { Text("Настройки") }
+                        SettingsLink { Label("Настройки", systemImage: "gearshape") }
+                            .buttonStyle(ActionButtonStyle())
+                            .controlSize(.small)
                     }
                     .font(.callout)
                 }
@@ -237,17 +239,19 @@ struct MacChatView: View {
                         .focused($focused)
                         .accessibilityLabel("Сообщение")
                 }
-                HStack {
+                HStack(spacing: 10) {
                     Button(action: addDocuments) { Label("Открыть документы", systemImage: "paperclip") }
+                        .buttonStyle(ActionButtonStyle())
                         .help("Открывается приватный процесс")
                     Spacer()
                     if chat.busy {
                         Button { chat.stop() } label: { Label("Остановить", systemImage: "stop.fill") }
+                            .buttonStyle(ActionButtonStyle(.stop))
                     } else {
                         Button {
                             chat.send(address: address, model: model)
                         } label: { Label("Отправить", systemImage: "arrow.up") }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ActionButtonStyle(.primary))
                         .keyboardShortcut(.return, modifiers: [.command])
                         .disabled(chat.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
