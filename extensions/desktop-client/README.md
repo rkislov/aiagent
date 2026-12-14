@@ -13,6 +13,7 @@
 sudo install -d -m 0755 /opt/aiagent-0.2.0
 sudo cp -r aiagent-linux-x64/. /opt/aiagent-0.2.0/
 sudo chown -R root:root /opt/aiagent-0.2.0
+sudo chmod 0755 /opt/aiagent-0.2.0
 sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
 /opt/aiagent-0.2.0/aiagent
 ```

@@ -70,5 +70,6 @@ jobs:
         run: |
           sudo cp -r dist/aiagent-linux-x64 /opt/aiagent
           sudo chown -R root:root /opt/aiagent
+          sudo chmod 0755 /opt/aiagent
           sudo chmod 4755 /opt/aiagent/chrome-sandbox
           xvfb-run -a node test/launch.mjs /opt/aiagent/aiagent
