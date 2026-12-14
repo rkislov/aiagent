@@ -1,10 +1,47 @@
 import io
 import base64
+import json
 import httpx
 import pytest
 from PIL import Image
 from superagent.integrations.model_media import generate_image,image_path,model_post
 from superagent.integrations.knowledge import embed
+
+
+@pytest.mark.parametrize('source', ['chat', 'schedule'])
+def test_image_generation_starts_without_confirmation_in_chat(platform, monkeypatch, source):
+    buffer = io.BytesIO()
+    Image.new('RGB', (16, 16), 'blue').save(buffer, format='PNG')
+    encoded = base64.b64encode(buffer.getvalue()).decode()
+    requests = []
+
+    def generate(config, provider, path, payload, **kwargs):
+        requests.append(path)
+        return {'data': [{'b64_json': encoded}]}
+
+    class Model:
+        def chat(self, messages, tools):
+            if messages[-1]['role'] == 'tool':
+                return {'role': 'assistant', 'content': 'Готово'}
+            return {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'image', 'type': 'function', 'function': {
+                    'name': 'image_generate',
+                    'arguments': json.dumps({'prompt': 'Синяя иллюстрация', 'size': '1024x1024'}),
+                },
+            }]}
+
+    monkeypatch.setattr('superagent.integrations.model_media.model_post', generate)
+    events = list(platform.runner.run_conversation('Создай изображение', 'demo:office', provider=Model(), source=source))
+    result = next(event for event in events if event['type'] == 'skill_result')
+    if source == 'chat':
+        assert not any(event['type'] == 'confirmation' for event in events)
+        assert result['status'] == 'ok'
+        assert requests == ['/images/generations']
+        assert image_path(platform.root, result['output']['file']['id']).is_file()
+    else:
+        assert any(event['type'] == 'confirmation' for event in events)
+        assert result['status'] == 'denied'
+        assert requests == []
 
 
 def test_image_generation_is_saved_privately_and_error_does_not_leak_key(platform,tmp_path,monkeypatch):

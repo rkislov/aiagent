@@ -43,6 +43,7 @@ OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
 OFFICE_BODY_ERROR = f'Документ превышает лимит загрузки. Загружайте файлы до {MAX_FILE_MIB} МиБ.'
 LEGACY_OFFICE_BODY_ERROR = 'JSON-загрузка файла превышает лимит. Прикрепите файл через интерфейс aiagent.'
+CHAT_PHOTO_LIMIT = 12
 
 
 class SkillDraft(StrictModel):
@@ -73,6 +74,7 @@ class ChatRequest(StrictModel):
     web_enabled: bool | None = None
     knowledge_collections: list[str] | None = Field(default=None,max_length=20)
     images: list[str] = Field(default_factory=list, max_length=4)
+    photo_ids: list[str] = Field(default_factory=list, max_length=CHAT_PHOTO_LIMIT)
     files: list[str] = Field(default_factory=list,max_length=4)
     word_report: bool = False
     smart_folders: list[str] | None = Field(default=None, max_length=10)
@@ -507,13 +509,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             'Content-Disposition': f"attachment; filename*=UTF-8''{name}", 'Cache-Control': 'private, no-store',
         })
 
+    def photo_preview(store, file_id):
+        with store.open(file_id) as (info, stream):
+            if info['extension'] not in IMAGE_MIME:
+                raise HTTPException(404, 'Превью доступно для изображений')
+            return image_preview(stream, info['extension'])
+
     @app.get('/api/files/{file_id}/preview')
     def preview_photo(file_id: str):
-        store = OfficeFiles(service.root)
-        if store.info(file_id)['extension'] not in IMAGE_MIME:
-            raise HTTPException(404, 'Превью доступно для изображений')
-        with store.open(file_id) as (info, stream):
-            preview = image_preview(stream, info['extension'])
+        preview = photo_preview(OfficeFiles(service.root), file_id)
         return Response(preview, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/api/files/{file_id}/fragments/{index}')
@@ -915,6 +919,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared_store().list(),"agents": [a.model_dump() for a in service.registry.agents.values()],
+                    "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
@@ -1260,8 +1265,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        has_photos = bool(draft.images or draft.photo_ids)
+        if draft.images and draft.photo_ids:
+            raise ValueError('Передайте фотографии одним способом.')
         if draft.legal_practice and (not draft.conversation or not draft.agent or draft.quick_action
-                                     or draft.contract_team or draft.files or draft.images or draft.word_report
+                                     or draft.contract_team or draft.files or has_photos or draft.word_report
                                      or getattr(request.state, 'client_token', None)):
             raise ValueError('Подбор судебной практики доступен в веб-диалоге с агентом-юристом')
         if draft.quick_action and (not draft.conversation or draft.agent or getattr(request.state, 'client_token', None)):
@@ -1274,6 +1282,12 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.knowledge_collections is not None:
             from superagent.integrations.knowledge import Knowledge
             Knowledge(service.root).validate_collections(draft.knowledge_collections)
+        photo_store = None
+        if draft.photo_ids:
+            photo_store = OfficeFiles(service.root)
+            for photo_id in draft.photo_ids:
+                if photo_store.info(photo_id)['extension'] not in IMAGE_MIME:
+                    raise ValueError('К сообщению можно прикрепить только фотографии из своего пространства.')
         attached = []
         if draft.files:
             store=OfficeFiles(service.root)
@@ -1302,7 +1316,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
         if draft.contract_team:
-            if not draft.conversation or draft.quick_action or client_token or word_file or code_agent or code_mode or draft.images:
+            if not draft.conversation or draft.quick_action or client_token or word_file or code_agent or code_mode or has_photos:
                 raise ValueError('Командная проверка доступна в веб-диалоге с офисными файлами')
             team_model = selected_agent.model if selected_agent and not selected_agent.name.startswith('shared_') else draft.model
             contract_team = ContractTeam(draft.contract_team, attached, service.registry, service.audit,
@@ -1369,10 +1383,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
         def worker():
             try:
+                images = draft.images
+                if photo_store is not None:
+                    images = []
+                    for photo_id in draft.photo_ids:
+                        if cancellation.is_set():
+                            return
+                        preview = photo_preview(photo_store, photo_id)
+                        images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
                 if draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
+                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=draft.images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():

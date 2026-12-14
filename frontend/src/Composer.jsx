@@ -10,23 +10,8 @@ const dictationStatus = {
  stopping:'Завершаю распознавание…',
 };
 
-async function photo(file, signal){
- if(!isImageFile(file))throw Error('Выберите HEIC, HEIF, JPEG, PNG или WebP');
- const uploaded = await uploadOfficeFile(file, signal);
- const response = await fetch(imagePreviewUrl(uploaded), {signal});
- if (!response.ok) throw Error('Не удалось подготовить превью фотографии');
- const blob = await response.blob();
- const url = await new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(reader.result);
-  reader.onerror = () => reject(Error('Не удалось прочитать превью фотографии'));
-  reader.readAsDataURL(blob);
- });
- return {name: uploaded.name, url};
-}
-
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
+export default function Composer({input,setInput,busy,agent,send,stop,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -67,7 +52,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   if(!selected.length||busy||uploading.current)return;
   const photoCount=selected.filter(isImageFile).length;
   if(team&&photoCount){reportError(Error('Для командной проверки прикрепите документы без фотографий'));return;}
-  if(images.length+photoCount>4){reportError(Error('Можно прикрепить до четырёх фотографий'));return;}
+  if(images.length+photoCount>photoLimit){reportError(Error(`Лимит фотографий в одном сообщении — ${photoLimit}`));return;}
   if(files.length+selected.length-photoCount>4){reportError(Error('До четырёх документов в сообщении'));return;}
   const signal=lifetime.current.signal;
   uploading.current=true;
@@ -77,18 +62,15 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    for(const file of selected){
     try {
      validateOfficeFile(file);
-     if(isImageFile(file)){
-      const selectedPhoto=await photo(file,signal);
-      if(!signal.aborted)setImages(current=>[...current,selectedPhoto]);
-     }else{
-      const uploaded=await uploadOfficeFile(file,signal);
-      if(!signal.aborted)setFiles(current=>[...current,uploaded]);
-     }
+     const uploaded=await uploadOfficeFile(file,signal);
+     if(signal.aborted)return;
+     if(isImageFile(uploaded))setImages(current=>[...current,uploaded]);
+     else setFiles(current=>[...current,uploaded]);
     }catch(error){if(signal.aborted)return;errors.push(`${file.name}: ${error.message}`);}
    }
    if(errors.length)reportError(Error(errors.join('\n')));
   }finally{uploading.current=false;if(!signal.aborted)setLoading(false);}
- },[busy,team,images.length,files.length,reportError]);
+ },[busy,team,images.length,files.length,photoLimit,reportError]);
  function choose(event){
   const selected=Array.from(event.target.files||[]);
   event.target.value='';
@@ -150,7 +132,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
   if(dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
-  if(await send(task,images.map(i=>i.url),web,files,files.length>0&&wordReport,null,teamPlan)===false)return;
+  if(await send(task,images,web,files,files.length>0&&wordReport,null,teamPlan)===false)return;
   setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className="composer floating-tile rounded-2xl" onSubmit={submit}>
@@ -178,13 +160,16 @@ export default function Composer({input,setInput,busy,agent,send,stop,reportErro
    {images.length>0&&<p className="muted text-sm m-0">Уберите фотографии, чтобы запустить командную проверку.</p>}
    {agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
   </fieldset>}
-  {!!images.length&&<div className="photo-previews">{images.map((image,i)=><div className="photo-preview" key={i}><img src={image.url} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter((_,j)=>j!==i))}><X size={14}/></button></div>)}</div>}
+  {!!images.length&&<>
+   <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
+   <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
+  </>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
    placeholder="Какую задачу выполним?" rows={2} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={choose}/><button type="button" className="composer-tool" title={`Прикрепить офисный документ или PDF (до ${OFFICE_FILE_LIMIT_MIB} МиБ)`} aria-label="Прикрепить документ" disabled={busy||loading||files.length>=4} onClick={()=>filePicker.current?.click()}><Paperclip size={19}/></button>
-   <button type="button" className="composer-tool" title="Прикрепить до четырёх фото HEIC, HEIF, JPEG, PNG или WebP. После отправки фото получит выбранная модель." aria-label="Прикрепить фото" disabled={busy||loading||team||images.length===4} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
+   <button type="button" className="composer-tool" title={`Лимит — ${photoLimit} фото на сообщение. Форматы HEIC, HEIF, JPEG, PNG и WebP. После отправки фото получит выбранная модель.`} aria-label="Прикрепить фото" disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>picker.current?.click()}><ImagePlus size={19}/></button>
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
    {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"
