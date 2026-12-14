@@ -43,6 +43,7 @@ jobs:
         run: python extensions/chrome-kad/test/windows-native.py
   desktop-client:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest

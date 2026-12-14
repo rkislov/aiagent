@@ -38,11 +38,16 @@ const processUnderTest = spawn(executable, [...launcherArgs, '--remote-debugging
 });
 let logs = '';
 processUnderTest.stderr.on('data', chunk => { logs = (logs + chunk).slice(-6000); });
+let terminated = false;
+const finished = new Promise(resolve => {
+  processUnderTest.once('exit', () => { terminated = true; resolve(); });
+  processUnderTest.once('error', error => { logs += error.message; terminated = true; resolve(); });
+});
 let socket;
 
 async function eventually(fn, label) {
   for (let attempt = 0; attempt < 120; attempt++) {
-    if (processUnderTest.exitCode !== null) throw new Error('Desktop exited: ' + logs);
+    if (terminated) throw new Error('Desktop exited: ' + logs);
     const value = await fn().catch(error => {
       if (error instanceof assert.AssertionError) throw error;
       return null;
@@ -84,7 +89,7 @@ try {
     assert(!reply.exceptionDetails, JSON.stringify(reply.exceptionDetails));
     return reply.result.value;
   }
-  await eventually(() => evaluate('typeof desktop === "object" && typeof require === "undefined" && document.querySelectorAll("button[data-theme]").length === 3'), 'Desktop UI did not load.');
+  await eventually(() => evaluate('typeof desktop === "object" && typeof require === "undefined" && document.querySelector("button[data-theme][aria-pressed=true]") !== null'), 'Desktop UI did not finish loading.');
   await evaluate(`(() => {
     document.querySelector('#open-settings').click();
     document.querySelector('#local-address').value = 'http://127.0.0.1:${ollama.address().port}';
@@ -118,8 +123,12 @@ try {
   console.log('Desktop launch, settings, local chat, review and restoration verified.');
 } finally {
   socket?.close();
-  processUnderTest.kill();
-  if (processUnderTest.exitCode === null) await new Promise(resolve => processUnderTest.once('exit', resolve));
+  if (!terminated) {
+    processUnderTest.kill();
+    const timer = setTimeout(() => { if (!terminated) processUnderTest.kill('SIGKILL'); }, 2500);
+    await finished;
+    clearTimeout(timer);
+  }
   ollama.closeAllConnections();
   await new Promise(resolve => ollama.close(resolve));
   await rm(profile, {recursive: true, force: true, maxRetries: 3, retryDelay: 200});
