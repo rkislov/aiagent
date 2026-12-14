@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 @main
 struct AIAgentPrivacyApp: App {
     var body: some Scene {
-        WindowGroup("aiagent · Рабочая область") { MacHome() }
-            .defaultSize(width: 1120, height: 740)
+        Window("aiagent", id: "workspace") { MacHome() }
+            .defaultSize(width: 1160, height: 760)
         Settings { ConnectionsSettings() }
     }
 }

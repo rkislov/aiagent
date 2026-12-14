@@ -56,11 +56,7 @@ enum DocumentWorkflow: String, CaseIterable, Identifiable {
 }
 
 struct MacHome: View {
-    private enum Page: String, CaseIterable {
-        case chat = "Чат"
-        case catalog = "Процессы"
-        case workflow = "Текущий процесс"
-    }
+    private enum Page { case chat, catalog, workflow }
 
     @StateObject private var workbench = Workbench()
     @StateObject private var chat = MacChat()
@@ -68,9 +64,17 @@ struct MacHome: View {
     @State private var workflow: DocumentWorkflow?
     @State private var pendingWorkflow: DocumentWorkflow?
     @State private var dropping = false
+    @State private var resetChat = false
+    @AppStorage("sidebarVisible") private var sidebarVisible = true
+    @AppStorage("chatHistoryExpanded") private var historyExpanded = true
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(spacing: 0) {
+            if sidebarVisible {
+                sidebar
+                    .frame(width: 235)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
             switch page {
             case .chat:
                 MacChatView(chat: chat) {
@@ -105,20 +109,34 @@ struct MacHome: View {
                 }
             }
         }
-        .frame(minWidth: 855, minHeight: 620)
+        .frame(minWidth: sidebarVisible && page == .workflow ? 1040 : 780, minHeight: 620)
+        .background {
+            ZStack(alignment: .topTrailing) {
+                Color(nsColor: .windowBackgroundColor)
+                RadialGradient(colors: [Color.accentColor.opacity(0.10), .clear],
+                               center: .topTrailing, startRadius: 0, endRadius: 530)
+            }
+            .ignoresSafeArea()
+        }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Рабочая область", selection: $page) {
-                    Text("Чат").tag(Page.chat)
-                    Text("Процессы").tag(Page.catalog)
-                    if workflow != nil { Text("Текущий процесс").tag(Page.workflow) }
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { sidebarVisible.toggle() }
+                } label: {
+                    Label(sidebarVisible ? "Свернуть панель" : "Показать панель", systemImage: "sidebar.left")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .help(sidebarVisible ? "Свернуть панель" : "Показать панель")
             }
             ToolbarItem(placement: .primaryAction) {
-                SettingsLink { Label("Настройки", systemImage: "gearshape") }
-                    .help("Настройки приложения (⌘,)")
+                HStack(spacing: 12) {
+                    if !sidebarVisible {
+                        Button { requestNewChat() } label: { Label("Новый диалог", systemImage: "square.and.pencil") }
+                            .disabled(chat.busy)
+                        Button { page = .catalog } label: { Label("Процессы", systemImage: "square.stack") }
+                    }
+                    SettingsLink { Label("Настройки", systemImage: "gearshape") }
+                        .help("Настройки приложения (⌘,)")
+                }
             }
         }
         .confirmationDialog("Начать другой процесс?", isPresented: Binding(
@@ -132,6 +150,85 @@ struct MacHome: View {
         } message: {
             Text("Документы, замены и результат текущего процесса будут очищены из окна.")
         }
+        .confirmationDialog("Начать новый диалог?", isPresented: $resetChat) {
+            Button("Начать диалог") { chat.newChat(); page = .chat }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Набранное сообщение в текущем новом диалоге будет очищено.")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 9) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                Text("aiagent").font(.title3.bold())
+            }
+            .padding(.horizontal, 7)
+            VStack(spacing: 4) {
+                sidebarRow("Новый диалог", icon: "square.and.pencil", active: page == .chat && chat.selected == nil) {
+                    requestNewChat()
+                }
+                .disabled(chat.busy)
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                sidebarRow("Процессы", icon: "square.stack", active: page == .catalog) { page = .catalog }
+                if let workflow {
+                    sidebarRow(workflow.rawValue, icon: workflow.icon, active: page == .workflow) { page = .workflow }
+                }
+            }
+            Divider()
+            DisclosureGroup(isExpanded: $historyExpanded) {
+                if chat.conversations.isEmpty {
+                    Text("Здесь появятся диалоги.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 3) {
+                            ForEach(chat.conversations) { current in
+                                sidebarRow(current.title, icon: "bubble.left", active: page == .chat && chat.selected == current.id) {
+                                    chat.openChat(current.id)
+                                    page = .chat
+                                }
+                                .help(current.title)
+                                .disabled(chat.busy && chat.selected != current.id)
+                            }
+                        }
+                        .padding(.top, 5)
+                    }
+                }
+            } label: {
+                Text("Диалоги").font(.callout.weight(.semibold))
+            }
+            Spacer(minLength: 0)
+            SettingsLink { Label("Настройки", systemImage: "gearshape") }
+                .buttonStyle(SidebarRowStyle(active: false))
+        }
+        .padding(13)
+        .floatingSurface(corner: 19, shadow: 13)
+        .padding(.leading, 12).padding(.vertical, 12).padding(.trailing, 6)
+    }
+
+    private func sidebarRow(_ title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).frame(width: 17)
+                Text(title).lineLimit(1)
+            }
+        }
+        .buttonStyle(SidebarRowStyle(active: active))
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func requestNewChat() {
+        guard !chat.busy else { return }
+        if chat.selected == nil && !chat.input.isEmpty { resetChat = true }
+        else { chat.newChat(); page = .chat }
     }
 
     private var catalog: some View {
@@ -159,11 +256,10 @@ struct MacHome: View {
                             }
                             .padding(20)
                             .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15))
-                            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.quaternary) }
+                            .floatingSurface(corner: 16, shadow: 10)
                             .contentShape(RoundedRectangle(cornerRadius: 15))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(WorkflowCardStyle())
                         .disabled(workbench.busy && item != workflow)
                     }
                 }

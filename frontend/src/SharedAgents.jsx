@@ -120,7 +120,8 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
       <summary>Опубликовать личного агента</summary>
       <p className="muted">Выбранной аудитории будут доступны инструкции, имя модели и встроенные навыки агента.</p>
       <form className="shared-publication" onSubmit={event => save(event, null)}>
-        <label>Личный агент<select required value={selected} onChange={event => {
+        <label htmlFor="shared-agent-source">Личный агент</label>
+        <select id="shared-agent-source" required value={selected} onChange={event => {
           const name = event.target.value;
           const previous = shared.find(row => row.original_name === name && row.is_owner);
           setSelected(name);
@@ -128,7 +129,7 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
           setIds(previous?.group_ids?.filter(id => groups?.some(group => group.id === id)) || []);
         }}><option value="">Выберите агента</option>
           {agents.map(agent => <option key={agent.name} value={agent.name}>{agent.name}</option>)}
-        </select></label>
+        </select>
         {admin && !draft && <Audience mode={mode} ids={ids} groups={groups} onMode={setMode} onIds={setIds} busy={busy || !groups}/>}
         <button className="button primary" disabled={busy || !selected || (admin && (!groups || mode === 'groups' && !ids.length))}>Опубликовать</button>
       </form>
