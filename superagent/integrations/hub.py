@@ -142,8 +142,10 @@ class Hub(WorkTools,Workflows):
         return {'entries': entries}
 
     def imap_read(self, cfg, p):
-        if p['folder'] not in cfg.folders or any(c in p['query'] for c in '\r\n\x00') or len(p['query']) > 512:
-            raise ValueError('Папка не разрешена или поисковый запрос некорректен')
+        if p['folder'] not in cfg.folders:
+            raise ValueError('Нет доступа к этой папке IMAP. Выберите разрешённую папку в настройках подключения.')
+        if any(c in p['query'] for c in '\r\n\x00') or len(p['query']) > 512:
+            raise ValueError('Некорректный запрос IMAP. Допустимо до 512 символов без переноса строки и нулевого байта.')
         with imap_session(cfg) as mailbox:
             open_imap_folder(mailbox, p['folder'])
             status, data = mailbox.uid('search', None, p['query'] or 'ALL')

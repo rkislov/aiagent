@@ -253,7 +253,9 @@ class AgentRunner:
         if code_mode:
             names.clear()
         skills = {n: self.registry.read_skill(n) for n in sorted(names)}
-        tools = [entry[0].tool() for entry in skills.values()]
+        from .chat_connections import connection_tool
+        tools = [tool for skill, _, _ in skills.values()
+                 if (tool := connection_tool(skill, self.registry.config)) is not None]
         mcp_tools = {}
         if agent.mcp_tools and not word_file and not code_mode:
             from superagent.integrations.external_mcp import granted_tools

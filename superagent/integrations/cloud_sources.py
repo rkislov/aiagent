@@ -197,6 +197,15 @@ def _dav(client, url, action, payload, root, title):
     return {'files': rows[:payload['limit']], 'truncated': len(rows) > payload['limit']}
 
 
+def mail_config(connections, source):
+    if source == 'imap':
+        return connections.imap
+    _, kind, host = SOURCES[source]
+    if kind != 'imap':
+        raise KeyError(source)
+    return getattr(connections, source).model_copy(update={'host': host, 'port': 993, 'security': 'tls'})
+
+
 def run_cloud(hub, tool, payload):
     source, action = CLOUD_TOOLS[tool]
     title, kind, endpoint = SOURCES[source]
@@ -210,7 +219,7 @@ def run_cloud(hub, tool, payload):
     if not 1 <= payload.get('limit', 1) <= (20 if kind == 'imap' else 100):
         raise ValueError('Недопустимый limit')
     if kind == 'imap':
-        return hub.imap_read(config.model_copy(update={'host': endpoint, 'port': 993, 'security': 'tls'}), payload)
+        return hub.imap_read(mail_config(hub.config.connections, source), payload)
     if kind == 'caldav':
         return hub.caldav_read(config.model_copy(update={'url': endpoint}), payload)
     if kind == 'webdav' and not config.username:

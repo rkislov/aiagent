@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Calendar, Cloud, Mail} from 'lucide-react';
+import MailFolders from './MailFolders';
 
 const groups = [
   {title: 'Google', items: [['gmail', 'Gmail', 'mail'], ['google_calendar', 'Google Календарь', 'google'], ['google_drive', 'Google Диск', 'google']]},
@@ -51,7 +52,7 @@ export default function CloudServices({api, sources, onSaved, notify}) {
     setPicked(item);
     setDraft(kind === 'google' ? {enabled: source.enabled, client_id: source.client_id, client_secret: '', refresh_token: ''} :
       {enabled: source.enabled || !source.password_present, username: source.username, password: '',
-        ...(kind === 'mail' ? {folders: source.folders.join(', ')} : {})});
+        ...(kind === 'mail' ? {folders: source.folders} : {})});
     setError(''); setResult('');
   }
   const change = (field, value) => setDraft(current => ({...current, [field]: value}));
@@ -66,7 +67,7 @@ export default function CloudServices({api, sources, onSaved, notify}) {
     setPending(authorize ? 'Перехожу к входу Google' : 'Проверяю подключение');
     try {
       const {folders, ...fields} = draft;
-      const values = {...fields, ...(folders === undefined ? {} : {folders: folders.split(',').map(value => value.trim()).filter(Boolean)})};
+      const values = {...fields, ...(folders === undefined ? {} : {folders: folders.filter(value => value.trim())})};
       if (name === 'gmail') values.password = values.password.replaceAll(' ', '');
       if (authorize && !(previous.refresh_token_present || values.refresh_token)) values.enabled = false;
       const saved = await api(endpoint(name), {method: 'PUT', body: JSON.stringify(values)});
@@ -117,8 +118,8 @@ export default function CloudServices({api, sources, onSaved, notify}) {
           <label>Логин<input required autoComplete="username" value={draft.username} onChange={event => change('username', event.target.value)}/></label>
           <label>Пароль приложения<input type="password" autoComplete="new-password" value={draft.password}
             placeholder={savedCredentials ? 'Сохранён' : ''} onChange={event => change('password', event.target.value)}/></label>
-          {picked[2] === 'mail' && <label>Разрешённые папки<input value={draft.folders}
-            onChange={event => change('folders', event.target.value)}/></label>}
+          {picked[2] === 'mail' && <MailFolders key={picked[0]} api={api} source={picked[0]} saved={previous}
+            draft={draft} onChange={folders => change('folders', folders)}/>}
           <p className="muted text-sm">Используйте пароль приложения для выбранного сервиса. <a href={docs[picked[0]]} target="_blank" rel="noreferrer">Инструкция ↗</a></p>
         </>}
         <label className="checkbox-label"><input type="checkbox" checked={draft.enabled}

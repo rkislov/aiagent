@@ -1,12 +1,13 @@
 import React, {useState} from 'react';
 import {BookOpen, Calendar, ClipboardList, Globe, Mail, Rss, Search, Server, Shield, Workflow} from 'lucide-react';
+import MailFolders from './MailFolders';
 import ConnectionWizard from './ConnectionWizard';
 import Progress from './Progress';
 import GarantChrome, {protectGarantLogin} from './GarantChrome';
 
 const catalog = {
   imap: {title: 'Почта IMAP', group: 'communication', icon: Mail, capability: 'Чтение и поиск писем',
-    fields: ['host', 'port', 'security', 'username', 'password'], advanced: ['folders']},
+    fields: ['host', 'port', 'security', 'username', 'password']},
   caldav: {title: 'Календарь CalDAV', group: 'communication', icon: Calendar, capability: 'Чтение событий и встреч',
     fields: ['url', 'username', 'password'], advanced: ['calendars']},
   search: {title: 'Веб-поиск', group: 'communication', icon: Globe, capability: 'Поиск через SearXNG, Tavily или Brave',
@@ -40,13 +41,12 @@ const labels = {
   host: 'Сервер', url: 'Адрес сервиса', base_url: 'Адрес API', port: 'Порт',
   security: 'Защита соединения', username: 'Логин', password: 'Пароль или токен',
   api_key: 'API-ключ', engine: 'Поисковая система', edition: 'Версия сервиса',
-  auth_mode: 'Способ входа', folders: 'Разрешённые папки', calendars: 'Разрешённые календари',
+  auth_mode: 'Способ входа', calendars: 'Разрешённые календари',
   entities: 'Разрешённые коллекции OData', host_key_sha256: 'Отпечаток ключа SSH',
   commands: 'Разрешённые команды', inventory: 'Свои публичные IP и ожидаемые порты',
   crm_enabled: 'Включить чтение лидов CRM',
 };
 const hints = {
-  folders: 'Одна папка на строку. Для проверки используется первая, обычно INBOX.',
   calendars: 'Одно имя или URL на строку. Пустое поле разрешает чтение всех доступных календарей.',
   entities: 'Одно точное имя коллекции на строку.',
   commands: 'Одна точная команда на строку.',
@@ -106,7 +106,7 @@ function SourceField({source, name, entry, onChange}) {
     : choices[name];
   const hideUsername = ['jira', 'confluence', 'redmine'].includes(source) && entry.auth_mode !== 'basic';
   if ((hideUsername && name === 'username') || (source === 'search' && entry.engine === 'searxng' && name === 'api_key')) return null;
-  const list = ['folders', 'calendars', 'entities', 'commands'].includes(name);
+  const list = ['calendars', 'entities', 'commands'].includes(name);
   return <label>{label}
     {options ? <select value={value} onChange={event => onChange(event.target.value)}>
       {Object.entries(options).map(([id, title]) => <option value={id} key={id}>{title}</option>)}
@@ -126,7 +126,7 @@ function SourceField({source, name, entry, onChange}) {
   </label>;
 }
 
-export default function SourceSettings({sources, api, onSaved, refresh, reportError}) {
+export default function SourceSettings({active, sources, api, onSaved, refresh, reportError}) {
   const [selected, setSelected] = useState('imap');
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
@@ -249,6 +249,8 @@ export default function SourceSettings({sources, api, onSaved, refresh, reportEr
             </div>
           </div>
           {sourceFields(garantBrowser ? ['auth_mode', 'username', 'password'] : definition.fields)}
+          {active && name === 'imap' && <MailFolders api={api} source={name} saved={sources[name]} draft={entry}
+            onChange={folders => change('folders', folders)}/>}
           {garantBrowser && <>
             <p className="muted">{entry.browser_login_present && entry.browser_login !== null
               ? 'Данные входа сохранены. Заполните оба поля, чтобы заменить их.'

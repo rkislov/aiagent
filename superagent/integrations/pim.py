@@ -6,6 +6,8 @@ from contextlib import contextmanager
 
 import caldav
 
+from .imap_folders import encode_mailbox, parse_folders
+
 
 class PimConnectionError(ValueError):
     pass
@@ -29,6 +31,7 @@ def imap_session(config):
 
 
 def open_imap_folder(mailbox, folder):
+    folder = encode_mailbox(folder)
     quoted = '"' + folder.replace('\\', '\\\\').replace('"', '\\"') + '"'
     status, _ = mailbox.select(quoted, readonly=True)
     if status != 'OK':
@@ -44,3 +47,20 @@ def allowed_calendars(client, names):
     for calendar in client.principal().calendars():
         if not names or str(calendar.name) in names or str(calendar.url) in names:
             yield calendar
+
+
+def list_folders(config):
+    if not config.enabled or not config.key():
+        raise ValueError('Сначала сохраните и включите подключение к почте.')
+    try:
+        with imap_session(config) as mailbox:
+            status, rows = mailbox.list('""', '*')
+            if status != 'OK':
+                raise PimConnectionError('Сервер IMAP отклонил запрос списка папок.')
+            return parse_folders(rows)
+    except PimConnectionError:
+        raise
+    except TimeoutError:
+        raise ValueError('Сервер IMAP не ответил вовремя. Повторите загрузку папок.') from None
+    except Exception:
+        raise ValueError('Не удалось получить папки IMAP. Проверьте подключение к почте.') from None

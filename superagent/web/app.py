@@ -781,6 +781,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 messages = [error['msg'].removeprefix('Value error, ') for error in errors]
                 raise ValueError('\n'.join(messages)) from None
 
+    @app.post('/api/connections/settings/{name}/folders')
+    def imap_folders(name: str):
+        from superagent.integrations.cloud_sources import mail_config
+        from superagent.integrations.pim import list_folders
+        try:
+            config = mail_config(service.config.connections, name)
+        except KeyError:
+            raise HTTPException(404, 'Источник IMAP не найден') from None
+        folders = list_folders(config)
+        return JSONResponse({'folders': folders}, headers={'Cache-Control': 'no-store'})
+
     @app.post('/api/connections/settings/{name}/check')
     def check_single_source(name: str):
         from superagent.integrations.hub import Hub
