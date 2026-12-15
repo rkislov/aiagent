@@ -38,6 +38,7 @@ from superagent.integrations.garant import BrowserResult
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
+from superagent.web.privacy import PrivacyBlock, detect_entities, privacy_target
 from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
 from superagent.web.outlook_addin import OUTLOOK_PANEL, OUTLOOK_CSP, register_outlook_addin
 
@@ -739,8 +740,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return {name:{'type':p.type,'image_models':image_models(p),'embedding_models':[m for m in p.models if 'embed' in m.lower()]} for name,p in effective_providers(service.config).items()}
 
     @app.put("/api/settings")
-    def save_settings(draft: dict):
+    def save_settings(draft: dict, request: Request):
         from superagent.settings import update
+        providers = draft.get('providers')
+        if auth and isinstance(providers, dict) and any(
+            isinstance(p, dict) and p.get('privacy_model') is not None for p in providers.values()
+        ):
+            require_admin(request)
         with registry_lock:
             return update(service, draft)
 
@@ -1519,6 +1525,39 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             item.event.set()
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.get('/api/privacy/model')
+    def privacy_model():
+        details, _ = privacy_target(service.config)
+        return JSONResponse(details, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/privacy/redact')
+    async def redact_block(draft: PrivacyBlock, request: Request):
+        config = service.config
+        details, target = privacy_target(config)
+        if not target or draft.connection != details['connection']:
+            raise HTTPException(409, 'Подключение для обезличивания изменилось. Проверьте его и повторите запрос.')
+        cancelled = threading.Event()
+        with streams_lock:
+            if len(active_streams) >= 4:
+                raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
+            active_streams.add(cancelled)
+            stream_users[cancelled] = request.state.user['id'] if auth else None
+        try:
+            job = asyncio.create_task(asyncio.to_thread(detect_entities, config, target, draft.text, cancelled))
+            while not job.done():
+                await asyncio.wait([job], timeout=0.25)
+                if await request.is_disconnected():
+                    cancelled.set()
+            result = await job
+            if cancelled.is_set():
+                raise HTTPException(409, 'Обработка остановлена.')
+            return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+        finally:
+            cancelled.set()
+            with streams_lock:
+                active_streams.discard(cancelled)
+                stream_users.pop(cancelled, None)
 
     @app.post('/api/privacy/runs', status_code=202)
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):

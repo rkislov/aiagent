@@ -1,0 +1,131 @@
+import {strFromU8, unzipSync} from 'fflate';
+import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
+import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
+import {readPollingEvents} from './stream.js';
+
+const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const OFFICE_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const post = body => ({method: 'POST', body: JSON.stringify(body)});
+
+function parseWordXml(bytes) {
+  const text = strFromU8(bytes);
+  if (/<!DOCTYPE/i.test(text)) throw Error('Не поддерживается внешнее описание XML.');
+  const xml = new DOMParser().parseFromString(text, 'application/xml');
+  if (xml.querySelector('parsererror')) throw Error('Не удалось разобрать структуру DOCX.');
+  return xml;
+}
+
+async function documentText(file) {
+  if (/\.txt$/i.test(file.name)) return {text: new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()), links: []};
+  if (!/\.docx$/i.test(file.name)) throw Error('Откройте TXT или DOCX.');
+  let totalSize = 0;
+  const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: part => {
+    if (!/^word\/(?:_rels\/)?(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml(?:\.rels)?$/.test(part.name)) return false;
+    totalSize += part.originalSize;
+    if (totalSize > 12 * 1024 * 1024) throw Error('Текст Word превышает допустимый размер.');
+    return true;
+  }});
+  if (!parts['word/document.xml']) throw Error('Текст Word отсутствует или превышает допустимый размер.');
+  const links = new Set();
+  const names = ['word/document.xml', ...Object.keys(parts).filter(name => /^word\/(?!document\.xml$)[^/]+\.xml$/.test(name)).sort()];
+  const text = names.map(name => {
+    const xml = parseWordXml(parts[name]);
+    const relations = parts['word/_rels/' + name.split('/').pop() + '.rels'];
+    const targets = new Map(relations ? Array.from(parseWordXml(relations).getElementsByTagNameNS('*', 'Relationship'))
+      .filter(node => node.getAttribute('Type')?.endsWith('/hyperlink') && node.getAttribute('TargetMode') === 'External')
+      .map(node => [node.getAttribute('Id'), node.getAttribute('Target')?.trim()]) : []);
+    // A hyperlink can cover just the prefix of an email or URL. Keep adjacent
+    // runs together and attach hidden targets only after the visible paragraph.
+    const paragraphLinks = new Set();
+    function readInline(node) {
+      if (node.namespaceURI === WORD_NS) {
+        if (node.localName === 't') return node.textContent;
+        if (node.localName === 'tab') return '\t';
+        if (node.localName === 'br' || node.localName === 'cr') return '\n';
+        if (node.localName === 'p') return '';
+        if (node.localName === 'hyperlink') {
+          const label = Array.from(node.children, readInline).join('');
+          const target = targets.get(node.getAttributeNS(OFFICE_REL_NS, 'id'));
+          if (!target) return label;
+          links.add(target);
+          paragraphLinks.add(target);
+          return label;
+        }
+      }
+      return Array.from(node.children, readInline).join('');
+    }
+    return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph => {
+      paragraphLinks.clear();
+      const text = Array.from(paragraph.children, readInline).join('');
+      return text + [...paragraphLinks].filter(target => !text.includes(target))
+        .map(target => ' (' + target + ')').join('');
+    }).join('\n');
+  }).filter(part => part.trim()).join('\n\n');
+  return {text, links: [...links]};
+}
+
+export function validatePrivateFiles(files) {
+  if (files.length > 12) throw Error('В приватном режиме можно прикрепить до 12 файлов.');
+  for (const file of files) {
+    if (!file || !/\.(txt|docx)$/i.test(file.name) || typeof file.arrayBuffer !== 'function')
+      throw Error('В приватном режиме прикрепите TXT или DOCX с этого компьютера.');
+    if (file.size > 30 * 1024 * 1024) throw Error('Размер документа превышает 30 МиБ.');
+  }
+}
+
+// Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
+export async function privateChat({api, run, task, files, model, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+  const {signal} = run.controller;
+  validatePrivateFiles(files);
+  if (!model || model.startsWith('demo:')) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
+  stage('1/3 · Проверяю приватное подключение');
+  const settings = await api('/privacy/model', {signal, cache: 'no-store'});
+  signal.throwIfAborted();
+  if (connection && (settings.connection !== connection.connection || settings.localModel !== connection.localModel || settings.localAddress !== connection.localAddress)) {
+    onConnectionChange(settings);
+    throw Error('Настройки обезличивания изменились. Проверьте подключение и повторите отправку.');
+  }
+  const server = !!settings.connection;
+  if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
+  if (!server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
+  const texts = [];
+  const links = new Set();
+  for (const file of files) {
+    signal.throwIfAborted();
+    const part = await documentText(file);
+    if (!part.text.trim()) throw Error('Один из документов пуст.');
+    texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());
+    if (texts.join('\n\n').length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+    for (const link of part.links) links.add(link);
+  }
+  signal.throwIfAborted();
+  const detect = server ? async text => {
+    const data = await api('/privacy/redact', {
+      ...post({connection: settings.connection, text}), signal, cache: 'no-store', redirect: 'error',
+    });
+    return data.entities;
+  } : undefined;
+  const draft = await prepare(request, settings, {task, document: texts.join('\n\n'), linkTargets: [...links], allowTextOnly: true}, signal,
+    label => stage('1/3 · Обезличивание · ' + label), detect);
+  signal.throwIfAborted();
+  if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
+  const {message} = draft.payload();
+  stage('2/3 · Выполняю запрос с обезличенным текстом');
+  // Wait for the ID even on Stop so that an already accepted job can be cancelled.
+  const started = await api('/privacy/runs', post({model, message}));
+  run.id = started.run_id;
+  if (signal.aborted) {
+    await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});
+    signal.throwIfAborted();
+  }
+  let answer = '';
+  await poll(run.id, event => {
+    if (event.type === 'error') throw Error(event.error || 'Ошибка модели анализа.');
+    if (event.type === 'cancelled') throw Error('Операция остановлена.');
+    if (event.type === 'done') answer = event.content || '';
+  }, signal);
+  signal.throwIfAborted();
+  if (!answer.trim()) throw Error('Модель завершила запуск без ответа.');
+  stage('3/3 · Восстанавливаю данные в браузере');
+  return {text: draft.restore(answer), unusedValues: draft.unusedValues(answer)};
+}

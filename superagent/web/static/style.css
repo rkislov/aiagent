@@ -590,15 +590,23 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .shared-publication { max-width: 32rem; }
 .shared-catalog .visibility-badge { display: inline-flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
 
-.privacy-page{max-width:1080px;margin-inline:auto}
-.privacy-tile{display:grid;align-items:start;gap:12px;margin-block:14px}
-.privacy-tile>button,.privacy-tile>details{justify-self:start}
-.privacy-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
-.privacy-drop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px;border:1px dashed var(--border);border-radius:11px}
-.privacy-help p{margin-block:8px 0}
-.privacy-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto;background:var(--input);padding:10px;border-radius:9px}
-.privacy-conceal input{flex:1;min-width:min(100%,14rem)}
-
+/* Local processing in the chat composer */
+.privacy-setting{display:grid;gap:8px;margin:12px 0;padding:12px 14px;border:1px solid var(--border);border-radius:13px;background:var(--input)}
+.privacy-setting .checkbox-label,.private-answer .checkbox-label{display:flex;align-items:center;gap:7px;margin:0}
+.privacy-setting small,.private-answer .checkbox-label{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.privacy-setting input[type=checkbox],.private-answer input[type=checkbox]{width:auto;margin:0;accent-color:var(--accent)}
+.private-answer,.privacy-hint{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.private-answer{margin-top:12px}
+.private-answer .chat-toolbar-button{display:inline-flex;align-items:center;gap:5px}
+.chat-workspace .composer.private-composer,.chat-workspace .composer.private-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 64%,var(--border))}
+.composer-tool.privacy-toggle{font-size:12px;font-weight:550}
+.composer-tool.privacy-toggle.active{background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);border-color:transparent}
+.privacy-hint{padding:1px 3px 10px;font-size:12px;color:var(--accent);overflow-wrap:anywhere}
+.chat-workspace .private-composer+.composer-note{font-size:11px;line-height:1.4}
+.privacy-hint span{min-width:0;flex:1}
+.privacy-hint button{font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.private-composer .document-previews{max-height:24vh;overflow:auto;overflow-wrap:anywhere}
+.private-composer .document-previews>span{max-width:100%}
 /* Chat and settings share the surfaces and accent of the workspace. */
 .chat-workspace .chat-header{padding:1px 5px 10px;min-height:48px;flex-wrap:nowrap;border-bottom:1px solid color-mix(in srgb,var(--border) 62%,transparent)}
 .chat-header-actions{justify-content:flex-end;flex:none}
@@ -610,7 +618,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-stage-empty::after{content:'';flex:1 0 16px}
 .chat-stage-empty .chat-scroll{flex:none;overflow:visible}
 .chat-stage-empty .chat-welcome{padding:8px 10px 15px}
-.chat-stage-empty .chat-welcome h2{color:var(--text);font-size:clamp(29px,4vw,47px);letter-spacing:-.05em;line-height:1.15;margin:0;font-weight:650}
+.chat-stage-empty .chat-welcome h2{color:var(--text);font-size:clamp(29px,4vw,47px);letter-spacing:-.025em;line-height:1.15;margin:0;font-weight:600}
 .chat-stage-empty .chat-brand-icon{width:45px;height:45px;margin-bottom:12px}
 .chat-stage-empty .quick-actions{width:min(760px,100%);padding-inline:clamp(6px,2vw,20px);margin:18px auto 0}
 .chat-stage-empty .quick-actions-heading{margin-bottom:8px}

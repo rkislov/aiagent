@@ -14,6 +14,12 @@ def make_provider(model: str, config: Config):
         raise ProviderError(f"Unknown provider: {name}")
     if provider is config._model_pool.get(name) and model_id not in provider.models:
         raise ProviderError('Модель не разрешена в общем каталоге администратора')
+    return configured_provider(name, provider, model_id, config)
+
+
+def configured_provider(name, provider, model_id, config):
+    """Use an already resolved connection without looking it up in a tenant's pool."""
+    model = f"{name}:{model_id}"
     if provider.type == "demo":
         return DemoProvider()
     classes = {"openai": OpenAIProvider, "anthropic": AnthropicProvider, "ollama": OllamaProvider}

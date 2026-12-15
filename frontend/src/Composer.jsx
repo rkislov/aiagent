@@ -1,6 +1,7 @@
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload} from 'lucide-react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
+import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
 
@@ -11,7 +12,7 @@ const dictationStatus = {
 };
 
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel}){
+export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -20,6 +21,16 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const attachments=useRef(null),picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const dragDepth=useRef(0),uploading=useRef(false);
+ const privateBlocked=privateMode&&!privacyModel;
+ function togglePrivacy(){
+  if(loading||busy||dictating)return;
+  if(images.length||files.length){
+   reportError(Error(privateMode?'Уберите локальные документы перед отключением приватного режима.':'Эти вложения уже загружены на сервер. Уберите их, включите приватный режим и прикрепите оригиналы заново.'));
+   return;
+  }
+  setTeam(false);
+  onPrivacy(!privateMode);
+ }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
  const contract=files.find(file=>file.id===contractId)||files[0];
@@ -40,7 +51,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
   setVoice('idle');
   setPreview('');
  }
- useEffect(()=>{setImages([]);setFiles(initialFiles);setWordReport(true);cancelDictation();},[agent?.name]);
+ useEffect(()=>{if(!privateMode){setImages([]);setFiles(initialFiles);setWordReport(true);cancelDictation();}},[agent?.name]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
  useEffect(()=>watchPromptWidth(messageField.current),[]);
  useLayoutEffect(()=>{
@@ -50,6 +61,14 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
  },[dictating,draft]);
  const addAttachments=useCallback(async selected=>{
   if(!selected.length||busy||uploading.current)return;
+  if(privateMode){
+   try{
+    validatePrivateFiles([...files.map(item=>item.local), ...selected]);
+    const added=selected.map(file=>({name:file.name,id:crypto.randomUUID(),local:file}));
+    setFiles(current=>[...current,...added]);
+   }catch(error){reportError(error);}
+   return;
+  }
   const photoCount=selected.filter(isImageFile).length;
   if(team&&photoCount){reportError(Error('Для командной проверки прикрепите документы без фотографий'));return;}
   if(images.length+photoCount>photoLimit){reportError(Error(`Лимит фотографий в одном сообщении — ${photoLimit}`));return;}
@@ -70,12 +89,14 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    }
    if(errors.length)reportError(Error(errors.join('\n')));
   }finally{uploading.current=false;if(!signal.aborted)setLoading(false);}
- },[busy,team,images.length,files.length,photoLimit,reportError]);
+ },[busy,team,images.length,files,photoLimit,reportError,privateMode]);
  function choose(event){
   const selected=Array.from(event.target.files||[]);
   event.target.value='';
   void addAttachments(selected);
  }
+ const attachCurrent=useRef(addAttachments);
+ useLayoutEffect(()=>{attachCurrent.current=addAttachments;},[addAttachments]);
  useEffect(()=>{
   const area=dropArea.current;
   const hasFiles=event=>Array.from(event.dataTransfer?.types||[]).includes('Files');
@@ -101,7 +122,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    if(!hasFiles(event))return;
    event.preventDefault();
    reset();
-   if(canDrop)void addAttachments(Array.from(event.dataTransfer.files));
+   if(canDrop)void attachCurrent.current(Array.from(event.dataTransfer.files));
   }
   area.addEventListener('dragenter',enter);
   area.addEventListener('dragover',over);
@@ -113,7 +134,7 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    area.removeEventListener('dragleave',leave);
    area.removeEventListener('drop',drop);
   };
- },[dropArea,busy,loading,addAttachments]);
+ },[dropArea,busy,loading]);
  function microphone(){
   if(recognition.current){recognition.current.stop();return;}
   const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -129,15 +150,24 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
  }
  async function submit(e){
   e?.preventDefault();
-  if(dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
+  if(privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
   if(await send(task,images,web,files,files.length>0&&wordReport,null,teamPlan)===false)return;
   setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
- return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className="composer floating-tile rounded-2xl" onSubmit={submit}>
-  {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}><a href={file.url}>{file.name}</a><button type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
-   <label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>
+ return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')} onSubmit={submit}>
+  {privateMode&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
+    {privacyConnection?.connection
+      ? <span>Исходный текст получит {privacyModel} через aiagent · {privacyConnection.origin}
+        {privacyConnection.origin.startsWith('http:') ? ' · HTTP без шифрования' : !privacyConnection.verifyTLS ? ' · проверка сертификата отключена' : ''}</span>
+      : privacyModel ? <span>Обезличивание · {privacyModel} на этом компьютере</span>
+      : privacyModel===undefined ? 'Проверяю подключение…'
+      : onSetupPrivacy ? <>Выберите модель обезличивания <button type="button" onClick={onSetupPrivacy}>Подключения → Модели</button></>
+      : 'Попросите администратора выбрать модель для приватных процессов.'}
+  </div>}
+  {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}>{file.local?<span>{file.name}</span>:<a href={file.url}>{file.name}</a>}<button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
+   {!privateMode&&<label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
   </div>}
   {team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>
@@ -165,10 +195,15 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
   </>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
-   value={draft} readOnly={dictating} onChange={e=>setInput(e.target.value)}
-   placeholder="Напишите сообщение…" rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
+   value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined} readOnly={dictating||(privateMode&&busy)} onChange={e=>setInput(e.target.value)}
+   placeholder={privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":"Напишите сообщение…"} rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
-   <input hidden ref={filePicker} type="file" accept={OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
+   <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
+   <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
+     title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
+     disabled={busy||loading||dictating} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
+   {privateMode?<button type="button" className="composer-tool" aria-label="Прикрепить документ" title="TXT или DOCX · до 30 МиБ"
+     disabled={busy||files.length>=12} onClick={()=>filePicker.current?.click()}><Paperclip size={18}/></button>:<>
    <details ref={attachments} className="composer-attachments" onKeyDown={event=>{
      if(event.key==='Escape'&&attachments.current.open){attachments.current.open=false;attachments.current.querySelector('summary').focus();}
    }}>
@@ -183,14 +218,14 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
    <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
    {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"
-    aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}
+    aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}</>}
   </div><button type="button" className="composer-model" title={agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
     aria-haspopup="dialog" disabled={busy} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
-   {busy?<button type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={stop}><Square size={15} fill="currentColor"/></button>:<button className="send-button" aria-label="Отправить" disabled={dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
   </div>}{loading&&<div role="status">Подготовка вложений…</div>}
- </form><div className="composer-note">{web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — отправить · Shift + Enter — новая строка</span></div></div>
+ </form><div className="composer-note">{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — отправить · Shift + Enter — новая строка</span></div></div>
 }
