@@ -5,6 +5,7 @@ import {clientRequest, endpoint, localModels, verifyLocal} from '../../extension
 const request = clientRequest();
 
 function localAddress(entry) {
+  if (entry.type !== 'ollama') return null;
   try {
     return endpoint(entry.base_url.replace('://localhost', '://127.0.0.1'), true);
   } catch {
@@ -12,23 +13,26 @@ function localAddress(entry) {
   }
 }
 
-export default function PrivacyConnection({entry, name, setSettings}) {
+export default function PrivacyConnection({entry, name, models, setSettings}) {
   const address = localAddress(entry);
   const enabled = entry.privacy_model != null;
+  const browser = address && !entry.privacy_server;
+  const preferred = models.includes(entry.privacy_model) ? entry.privacy_model : models[0] || '';
+  const supported = ['openai', 'anthropic', 'ollama'].includes(entry.type);
   const [choices, setChoices] = useState([]);
   const [status, setStatus] = useState('');
-  function select(model) {
+  function select(model, server = !!entry.privacy_server) {
     setSettings(current => ({
       ...current, providers: Object.fromEntries(Object.entries(current.providers).map(([id, provider]) =>
-        [id, {...provider, privacy_model: id === name ? model : null}]))
+        [id, {...provider, privacy_model: id === name ? model : null, privacy_server: id === name && model != null && server}]))
     }));
   }
   useEffect(() => {
-    if (!enabled || !address) return;
+    if (!enabled || !browser) return;
     const controller = new AbortController();
     localModels(request, {localAddress: address}, controller.signal).then(setChoices).catch(() => {});
     return () => controller.abort();
-  }, [enabled, address]);
+  }, [enabled, address, browser]);
   useEffect(() => setStatus(''), [address, entry.privacy_model]);
   async function check() {
     setStatus('Проверяю…');
@@ -39,14 +43,27 @@ export default function PrivacyConnection({entry, name, setSettings}) {
       setStatus(error.message);
     }
   }
-  if (entry.type !== 'ollama') return null;
+  if (!supported) return null;
   return <div className="privacy-setting">
-    <label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={!address}
-      onChange={event => select(event.target.checked ? entry.models[0] || '' : null)}/>
+    <label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={!enabled && !address && !models.length}
+      onChange={event => select(event.target.checked ? preferred : null)}/>
       <LockKeyhole size={15}/>Для приватных процессов</label>
-    <small>{address ? 'Обезличивание на компьютере каждого пользователя. Модель анализа выбирается в чате.'
-      : 'Укажите локальный адрес Ollama, например http://127.0.0.1:11434.'}</small>
-    {enabled && <>
+    {enabled && address && <label>Где запущена Ollama
+      <select value={browser ? 'browser' : 'server'} onChange={event => select(preferred, event.target.value === 'server')}>
+        <option value="browser">На компьютере пользователя</option>
+        <option value="server">На сервере aiagent</option>
+      </select>
+    </label>}
+    {browser ? <small>Исходный текст обрабатывается на компьютере каждого пользователя.</small>
+      : <small>{!models.length ? 'Сначала добавьте текстовую модель. ' : ''}
+        Выбирайте доверенное подключение. Сервер aiagent передаст исходный текст этой модели до обезличивания.</small>}
+    {enabled && !browser && <label>Модель для обезличивания
+      <select value={entry.privacy_model} onChange={event => select(event.target.value)}>
+        {!models.includes(entry.privacy_model) && <option value={entry.privacy_model} disabled>Выберите модель</option>}
+        {models.map(model => <option key={model} value={model}>{model}</option>)}
+      </select>
+    </label>}
+    {enabled && browser && <>
       <label>Модель для обезличивания<input list="privacy-models" value={entry.privacy_model}
         onChange={event => select(event.target.value)} placeholder="llama3.1:8b"/></label>
       <datalist id="privacy-models">{[...new Set([...choices, ...entry.models])].map(model => <option key={model} value={model}/>)}</datalist>

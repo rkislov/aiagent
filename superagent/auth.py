@@ -35,7 +35,7 @@ class Auth:
         self.services = {}
         self._pool_signature=None
         self._pool_cache={}
-        self._privacy_models=frozenset()
+        self._privacy_models=()
         self.hasher = PasswordHasher()
         self.directory = Directory.configured()
         self._directory_checks = {}
@@ -259,13 +259,13 @@ class Auth:
             stamp=tuple((str(path),path.stat().st_mtime_ns,path.stat().st_ino) for path in paths if path.is_file())
             if stamp!=self._pool_signature:
                 pool={}
-                privacy_models=set()
+                privacy_models=[]
                 for filename,_,_ in stamp:
                     config=load_config(Path(filename).parent)
-                    privacy_models.update(config.privacy_models())
+                    privacy_models.extend(config.privacy_models())
                     for name,cfg in config.providers.items():
                         if cfg.key() or cfg.type=='ollama':pool.setdefault(name,cfg.model_copy(deep=True))
-                self._privacy_models=frozenset(privacy_models)
+                self._privacy_models=tuple(privacy_models)
                 self._pool_cache=pool
                 self._pool_signature=stamp
             service=self.services[user['id']]

@@ -12,7 +12,7 @@ const dictationStatus = {
 };
 
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,onSetupPrivacy}){
+export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -158,7 +158,10 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')} onSubmit={submit}>
   {privateMode&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
-    {privacyModel ? <span>Обезличивание · {privacyModel} на этом компьютере</span>
+    {privacyConnection?.connection
+      ? <span>Исходный текст получит {privacyModel} через aiagent · {privacyConnection.origin}
+        {privacyConnection.origin.startsWith('http:') ? ' · HTTP без шифрования' : !privacyConnection.verifyTLS ? ' · проверка сертификата отключена' : ''}</span>
+      : privacyModel ? <span>Обезличивание · {privacyModel} на этом компьютере</span>
       : privacyModel===undefined ? 'Проверяю подключение…'
       : onSetupPrivacy ? <>Выберите модель обезличивания <button type="button" onClick={onSetupPrivacy}>Подключения → Модели</button></>
       : 'Попросите администратора выбрать модель для приватных процессов.'}

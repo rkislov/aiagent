@@ -65,7 +65,7 @@ export function validatePrivateFiles(files) {
   }
 }
 
-// Only the masked payload crosses the boundary to aiagent. Keep the token map in this call.
+// Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
 export async function privateChat({api, run, task, files, model, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
@@ -73,11 +73,13 @@ export async function privateChat({api, run, task, files, model, stage, connecti
   stage('1/3 · Проверяю приватное подключение');
   const settings = await api('/privacy/model', {signal, cache: 'no-store'});
   signal.throwIfAborted();
-  if (connection && (settings.localModel !== connection.localModel || settings.localAddress !== connection.localAddress)) {
+  if (connection && (settings.connection !== connection.connection || settings.localModel !== connection.localModel || settings.localAddress !== connection.localAddress)) {
     onConnectionChange(settings);
     throw Error('Настройки обезличивания изменились. Проверьте подключение и повторите отправку.');
   }
-  if (!settings.localModel || !settings.localAddress) throw Error('В подключениях не выбрана модель для приватных процессов.');
+  const server = !!settings.connection;
+  if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
+  if (!server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
   const texts = [];
   const links = new Set();
   for (const file of files) {
@@ -89,10 +91,16 @@ export async function privateChat({api, run, task, files, model, stage, connecti
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();
+  const detect = server ? async text => {
+    const data = await api('/privacy/redact', {
+      ...post({connection: settings.connection, text}), signal, cache: 'no-store', redirect: 'error',
+    });
+    return data.entities;
+  } : undefined;
   const draft = await prepare(request, settings, {task, document: texts.join('\n\n'), linkTargets: [...links], allowTextOnly: true}, signal,
-    label => stage('1/3 · Обезличивание · ' + label));
+    label => stage('1/3 · Обезличивание · ' + label), detect);
   signal.throwIfAborted();
-  if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените локальную модель.');
+  if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
   const {message} = draft.payload();
   stage('2/3 · Выполняю запрос с обезличенным текстом');
   // Wait for the ID even on Stop so that an already accepted job can be cancelled.

@@ -90,3 +90,45 @@ test('a changed redaction endpoint requires a new send before any document is re
   assert.equal(args.connection.localModel, 'mask:8b');
   assert.deepEqual(calls, []);
 });
+
+test('trusted API receives raw blocks, analysis gets only masked text and browser restores it', async () => {
+  const {args, calls} = setup();
+  const provider = {model:'redactor', connection:'a'.repeat(64), origin:'https://corp.example'};
+  const api = args.api, blocks = [];
+  args.connection = provider;
+  args.request = () => assert.fail('Unexpected Ollama access');
+  args.files = [new File(['Проект Маяк'], 'secret-filename.txt')];
+  args.api = async (path, opts) => {
+    if (path === '/privacy/model') return provider;
+    if (path !== '/privacy/redact') return api(path, opts);
+    const block = JSON.parse(opts.body);
+    assert.deepEqual(Object.keys(block), ['connection','text']);
+    assert.equal(block.connection, provider.connection);
+    assert.equal(opts.signal, args.run.controller.signal);
+    blocks.push(block.text);
+    return {entities: block.text.includes('Маяк') ? [{kind:'PRIVATE',value:'Маяк'}] : []};
+  };
+  const result = await privateChat(args);
+  assert.deepEqual(blocks,[args.task,'Проект Маяк']);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model,'openai:test');
+  assert.doesNotMatch(calls[0].message,/ivan@|Маяк|secret-filename/);
+  assert.match(result.text,/Проект Маяк/);
+  assert.match(result.text,/ivan@example.org/);
+});
+
+test('server endpoint changes and redactor failures stop before analysis', async () => {
+  const {args} = setup();
+  args.connection = {connection:'old',model:'redactor'};
+  args.onConnectionChange = value => {args.connection = value;};
+  const calls = [];
+  args.api = async path => {
+    if (path === '/privacy/model') return {connection:'new',model:'redactor'};
+    calls.push(path);
+    throw Error('private API offline');
+  };
+  await assert.rejects(privateChat(args), /изменились/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(privateChat(args), /private API offline/);
+  assert.deepEqual(calls, ['/privacy/redact']);
+});

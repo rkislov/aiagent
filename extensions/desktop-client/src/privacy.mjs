@@ -103,12 +103,31 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
   };
 }
 
-export async function prepare(request, settings, {task, document = '', linkTargets = [], allowTextOnly = false}, signal, progress) {
+export async function prepare(request, settings, {task, document = '', linkTargets = [], allowTextOnly = false}, signal, progress, detect) {
   if (!task.trim() || (!document.trim() && (!allowTextOnly || document))) throw new Error('Добавьте документ и укажите задачу.');
   if (!document && task.length > 100_000) throw new Error('Сообщение превышает 100 000 знаков.');
   if ((document && task.length > 4_000) || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
   if ((task + document).includes('[[AIA-')) throw new Error('Откройте текст без меток другого сеанса.');
-  await verifyLocal(request, settings, signal);
+  if (!detect) {
+    await verifyLocal(request, settings, signal);
+    detect = async block => {
+      const reply = await request(settings.localAddress, '/api/chat', {
+        local: true, signal, body: {
+          model: settings.localModel, stream: false, format: SCHEMA,
+          options: {temperature: 0, num_ctx: 8192, num_predict: 2048},
+          messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: block}],
+        },
+      });
+      let items;
+      try {
+        items = JSON.parse(reply.message.content).entities;
+        if (!reply.done || reply.done_reason === 'length' || !Array.isArray(items) || items.length > 350) throw new Error();
+      } catch {
+        throw new Error('Ollama вернула неполную разметку. Выберите другую локальную модель или разделите документ.');
+      }
+      return items;
+    };
+  }
   const blocks = document ? [task] : [];
   const chars = Array.from(document || task);
   for (let i = 0; i < chars.length; i += 4920) {
@@ -119,21 +138,9 @@ export async function prepare(request, settings, {task, document = '', linkTarge
   let unmatched = 0;
   for (const [index, block] of blocks.entries()) {
     signal?.throwIfAborted();
-    progress('Ollama проверяет фрагмент ' + (index + 1) + ' из ' + blocks.length + '…');
-    const reply = await request(settings.localAddress, '/api/chat', {
-      local: true, signal, body: {
-        model: settings.localModel, stream: false, format: SCHEMA,
-        options: {temperature: 0, num_ctx: 8192, num_predict: 2048},
-        messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: block}],
-      },
-    });
-    let items;
-    try {
-      items = JSON.parse(reply.message.content).entities;
-      if (!reply.done || reply.done_reason === 'length' || !Array.isArray(items) || items.length > 350) throw new Error();
-    } catch {
-      throw new Error('Ollama вернула неполную разметку. Выберите другую локальную модель или разделите документ.');
-    }
+    progress('Фрагмент ' + (index + 1) + ' из ' + blocks.length + '…');
+    const items = await detect(block);
+    if (!Array.isArray(items) || items.length > 350) throw new Error('Модель вернула неполную разметку.');
     for (const item of items) {
       const value = typeof item?.value === 'string' ? item.value.trim() : '';
       if (KINDS.includes(item?.kind) && value.length >= 2 && value.length <= 350 && matchesValue(block, value)) {
