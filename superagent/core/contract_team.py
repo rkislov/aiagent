@@ -11,6 +11,7 @@ from pydantic import Field
 from superagent.gateway.models import NAME, StrictModel
 from superagent.integrations.document_sources import read_document
 from superagent.integrations.office_files import OfficeFiles
+from .guide_tools import prepare_guides
 from .providers.base import ModelProvider, ProviderError
 from .providers.factory import make_provider
 
@@ -50,7 +51,8 @@ class ContractTeam:
             if name:
                 agent = registry.build(name)
                 model = chat_model if name.startswith('shared_') else agent.model
-                instructions = agent.instructions
+                extra, _ = prepare_guides(registry, agent, [], allow_load=False)
+                instructions = agent.instructions + extra
             if model.startswith('demo:'):
                 raise ValueError('Для командной проверки выберите рабочую модель вместо демонстрационной')
             self.workers[role] = Specialist(name or '', model, instructions, make_provider(model, registry.config))

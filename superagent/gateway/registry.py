@@ -10,6 +10,7 @@ import yaml
 
 from superagent.integrations.catalog import BUILTINS
 from .config import Config
+from .markdown import Guide, as_markdown, markdown_fields, read_agent
 from .models import NAME, Agent, Skill
 
 
@@ -48,6 +49,12 @@ class Registry:
         if not re.fullmatch(NAME, name):
             raise ValueError("Invalid name; use lowercase letters, digits and underscores")
         path = self.root / kind / (f"{name}.yaml" if kind == "agents" else name)
+        if kind == "agents":
+            md = path.with_suffix(".md")
+            if md.exists() or md.is_symlink():
+                if path.exists() or path.is_symlink():
+                    raise ValueError(f"Две конфигурации {name}. Оставьте один файл .yaml или .md.")
+                path = md
         # Do not permit symlinked entities to escape the workspace.
         if not path.resolve().is_relative_to((self.root / kind).resolve()):
             raise ValueError("Entity path escapes workspace")
@@ -73,15 +80,28 @@ class Registry:
 
     def scan(self):
         skills, agents, errors = {k: v.model_copy(deep=True) for k, v in BUILTINS.items()}, {}, {}
+        guides = {}
         for path in sorted((self.root / "skills").glob("*/SKILL.md")):
             name = path.parent.name
             try:
-                skills[name] = self.read_skill(name)[0]
+                code = path.with_name("skill.py")
+                if not code.exists() and not code.is_symlink():
+                    if path.is_symlink() or path.parent.is_symlink() or name in BUILTINS:
+                        raise ValueError('Недопустимый путь навыка Markdown')
+                    fields = markdown_fields(path.read_text(encoding="utf-8"), guide=True)
+                    guide = Guide.model_validate(fields)
+                    if guide.name != name:
+                        raise ValueError('Имя навыка должно совпадать с именем папки')
+                    guides[name] = guide
+                else:
+                    skills[name] = self.read_skill(name)[0]
             except Exception as exc:
                 errors[f"skill:{name}"] = str(exc)
-        for path in sorted((self.root / "agents").glob("*.yaml")):
+        self.guides = guides
+        folder = self.root / "agents"
+        for path in sorted([*folder.glob("*.yaml"), *folder.glob("*.md")]):
             try:
-                agent = Agent.model_validate(yaml.safe_load(path.read_text()))
+                agent = read_agent(self.path("agents", path.stem))
                 if agent.name != path.stem or path.is_symlink():
                     raise ValueError("Agent name must match file; symlinks are forbidden")
                 agents[agent.name] = agent
@@ -104,6 +124,9 @@ class Registry:
             raise ValueError("Memory must use a separate .db file inside data/")
         if memory_path.is_relative_to(self.root / "data/workspace"):
             raise ValueError("Memory cannot be stored in the skill-accessible workspace")
+        unknown = set(agent.guides) - self.guides.keys()
+        if unknown:
+            raise ValueError("Не найдены навыки Markdown: " + ", ".join(sorted(unknown)))
         missing = set(agent.skills) - self.skills.keys()
         if missing:
             raise ValueError(f"Missing or invalid skills: {', '.join(sorted(missing))}")
@@ -129,7 +152,30 @@ class Registry:
         # in different tools do not denote shared state or require equal types.
         return agent
 
-    def save_agent(self, agent: Agent):
+    def save_guide(self, guide: Guide, *, create_only=False):
+        path = self.root / "skills" / guide.name
+        target = path / "SKILL.md"
+        code = path / "skill.py"
+        if (guide.name in BUILTINS or path.is_symlink() or target.is_symlink()
+                or code.exists() or code.is_symlink() or not path.resolve().is_relative_to(self.root / "skills")):
+            raise ValueError("Нельзя перезаписать встроенный навык или Python-модуль")
+        if target.exists() and (create_only or guide.name not in self.guides):
+            raise ValueError("Имя уже занято. Откройте навык для редактирования или выберите другое имя.")
+        if not guide.instructions.strip() or not guide.description.strip():
+            raise ValueError("Укажите описание и инструкции навыка")
+        text = as_markdown(guide)
+        markdown_fields(text, guide=True)
+        atomic_write(target, text)
+        self.scan()
+
+    def save_agent(self, agent: Agent, *, markdown=False, create_only=False):
+        path = self.path("agents", agent.name)
+        if path.is_symlink() or (create_only and path.exists()):
+            raise ValueError("Агент уже существует. Откройте его для редактирования или выберите другое имя.")
+        if markdown and not path.exists():
+            path = path.with_suffix(".md")
+        if not agent.instructions.strip():
+            raise ValueError("Добавьте инструкции агента")
         self.build(agent.name, agent)
         if agent.mcp_tools:
             from superagent.integrations.external_mcp import MCPConnections
@@ -139,10 +185,17 @@ class Registry:
                 known.update(existing.mcp_tools)
             if set(agent.mcp_tools) - known:
                 raise ValueError('Некоторые инструменты MCP отсутствуют в вашем каталоге')
-        atomic_write(self.path("agents", agent.name), yaml.safe_dump(agent.model_dump(), allow_unicode=True, sort_keys=False))
+        if path.suffix == ".md":
+            text = as_markdown(agent, local=True)
+            markdown_fields(text, local=True)
+        else:
+            text = yaml.safe_dump(agent.model_dump(), allow_unicode=True, sort_keys=False)
+        atomic_write(path, text)
         self.scan()
 
     def save_skill(self, name: str, metadata: str, code: str):
+        if name in self.guides:
+            raise ValueError("Это навык Markdown. Выберите другое имя.")
         if name in BUILTINS:
             raise ValueError("Встроенное подключение нельзя перезаписать")
         skill = parse_skill(metadata)

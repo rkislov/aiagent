@@ -15,6 +15,7 @@ function Dialog({label, onClose, className = '', children}) {
 
 export default function AgentCreator({onCreate, onCatalog}) {
   return <div className="button-row">
+    <button type="button" className="button secondary" onClick={() => onCreate(null,true)}><FileText size={16}/>Из .md</button>
     <button type="button" className="button secondary" onClick={onCatalog}><BookOpen size={16}/>Каталог шаблонов</button>
     <button type="button" className="button primary" onClick={() => onCreate()}><Plus size={16}/>Новый агент</button>
   </div>;

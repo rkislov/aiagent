@@ -9,7 +9,8 @@ from pydantic import Field
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.pool import effective_providers
-from superagent.gateway.models import StrictModel
+from superagent.gateway.markdown import Guide, as_markdown, markdown_fields
+from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.template_catalog import CATALOG
 from superagent.integrations.office import create_bytes
 from superagent.integrations.office_files import OfficeFiles
@@ -55,7 +56,37 @@ def trial_files(store, template):
     return files
 
 
+class MarkdownDraft(StrictModel):
+    text: str = Field(max_length=524288)
+    guide: bool = False
+
+
 def register_agent_catalog(app, owner_root, service, registry_lock):
+    @app.post('/api/markdown/preview')
+    def preview(draft: MarkdownDraft):
+        return markdown_fields(draft.text, guide=draft.guide)
+
+    @app.post('/api/markdown/export')
+    def export(draft: Agent | Guide):
+        return {'text': as_markdown(draft)}
+
+    @app.get('/api/guides/{name}')
+    def get_guide(name: str):
+        with registry_lock:
+            service.registry.scan()
+            guide = service.registry.guides.get(name)
+            if not guide:
+                raise HTTPException(404, 'Навык не найден')
+            return guide.model_dump(by_alias=True)
+
+    @app.put('/api/guides/{name}')
+    def save_guide(name: str, guide: Guide, create_only: bool = False):
+        if name != guide.name:
+            raise ValueError('Имя навыка изменилось')
+        with registry_lock:
+            service.registry.save_guide(guide, create_only=create_only)
+        return {'ok': True}
+
     @app.get('/api/agent-templates')
     def catalog():
         return [{'id': item.id, 'title': item.title, 'category': item.category, 'input': item.input,

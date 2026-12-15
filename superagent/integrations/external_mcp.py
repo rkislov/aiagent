@@ -7,9 +7,9 @@ from typing import Annotated
 from uuid import uuid4
 
 from pydantic import Field, SecretStr, StringConstraints, field_validator
-import yaml
 
-from superagent.gateway.models import Agent, StrictModel
+from superagent.gateway.markdown import read_agent
+from superagent.gateway.models import StrictModel
 from .mcp_transport import exchange, list_tools, mcp_url
 
 
@@ -132,7 +132,7 @@ def _check_grant(registry, agent, grant):
     path = registry.path('agents', agent.name)
     if path.is_symlink() or not path.is_file():
         raise PermissionError('Доступ агента к инструменту MCP отозван')
-    current_agent = Agent.model_validate(yaml.safe_load(path.read_text(encoding='utf-8')))
+    current_agent = read_agent(path)
     current = granted_tools(registry.root, current_agent).get(grant.tool.alias)
     if not current or current_agent.name != agent.name or current.connection.revision != grant.connection.revision:
         raise PermissionError('Подключение или доступ агента изменились. Запустите запрос заново.')

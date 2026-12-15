@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 NAME = r"^[a-z][a-z0-9_]{0,63}$"
 
 
+GUIDE_NAME = r"^[a-z][a-z0-9_-]{0,63}$"
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -74,6 +77,7 @@ class Agent(StrictModel):
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$")
     instructions: str = Field(min_length=1)
     skills: list[str] = Field(default_factory=list)
+    guides: list[str] = Field(default_factory=list, max_length=64)
     mcp_tools: list[str] = Field(default_factory=list, max_length=64)
     skill_models: dict[str, str] = Field(default_factory=dict)
     confirmation_required: list[str] = Field(default_factory=list)
@@ -86,6 +90,13 @@ class Agent(StrictModel):
         if len(values) != len(set(values)) or any(not re.fullmatch(NAME, v) for v in values):
             raise ValueError("Expected unique valid skill names")
         return values
+
+    @field_validator('guides')
+    @classmethod
+    def valid_guides(cls, names):
+        if len(names) != len(set(names)) or any(not re.fullmatch(GUIDE_NAME, n) for n in names):
+            raise ValueError('Укажите уникальные имена навыков Markdown')
+        return names
 
     @field_validator('mcp_tools')
     @classmethod

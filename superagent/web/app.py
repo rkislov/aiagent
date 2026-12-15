@@ -995,6 +995,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
+                    "guides": [g.model_dump(by_alias=True, exclude={'instructions'}) for g in service.registry.guides.values()],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
@@ -1002,12 +1003,12 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 
     @app.put("/api/agents/{name}")
-    def save_agent(name: str, agent: Agent):
+    def save_agent(name: str, agent: Agent, markdown: bool = False, create_only: bool = False):
         if name.startswith('shared_'):raise ValueError('Общего агента изменяет автор через публикацию личной версии. Для своей версии выберите другое имя.')
         if name != agent.name:
             raise ValueError("Agent name must match URL")
         with registry_lock:
-            service.registry.save_agent(agent)
+            service.registry.save_agent(agent, markdown=markdown, create_only=create_only)
         return agent.model_dump()
 
     @app.post("/api/agents/{name}/build")

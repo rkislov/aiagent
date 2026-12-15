@@ -3,7 +3,7 @@ from pathlib import Path
 import yaml
 
 from .settings import public, update
-from .gateway.models import Agent
+from .gateway.markdown import read_agent
 
 
 def add_parsers(commands):
@@ -26,7 +26,8 @@ def add_parsers(commands):
 
 def dispatch(args, app, console):
     if args.command == 'status':
-        console.print_json(data={'root':str(app.root),'agents':len(app.registry.agents),'skills':len(app.registry.skills),'errors':app.registry.errors})
+        console.print_json(data={'root':str(app.root),'agents':len(app.registry.agents),'skills':len(app.registry.skills),
+                                 'guides':len(app.registry.guides),'errors':app.registry.errors})
     elif args.command == 'config':
         if args.action=='show': console.print_json(data=public(app.config))
         else:
@@ -73,9 +74,9 @@ def dispatch(args, app, console):
             for agent in app.registry.agents.values(): console.print(f'{agent.name}\t{agent.model}',markup=False)
         elif args.action=='show': console.print_json(data=app.registry.build(args.name).model_dump())
         else:
-            try: agent=Agent.model_validate(yaml.safe_load(args.file.read_text()))
-            except Exception: raise ValueError('Некорректный YAML агента') from None
+            try: agent=read_agent(args.file)
+            except (OSError, yaml.YAMLError): raise ValueError('Проверьте файл агента YAML или Markdown') from None
             if agent.name in app.registry.agents: raise ValueError('Агент уже существует')
-            app.registry.save_agent(agent);console.print(f'Агент {agent.name} создан.',markup=False)
+            app.registry.save_agent(agent, markdown=args.file.suffix.lower()==".md", create_only=True);console.print(f'Агент {agent.name} создан.',markup=False)
     elif args.command=='channels':
         console.print_json(data=public(app.config)['channels'])

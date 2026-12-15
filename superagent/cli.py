@@ -79,9 +79,19 @@ def main():
                 table = Table("Навык", "Версия", "Описание", "Статус")
                 for skill in app.registry.skills.values():
                     table.add_row(skill.name, skill.version, skill.description, "valid")
+                for guide in app.registry.guides.values():
+                    table.add_row(guide.name, "MD", guide.description, "valid")
                 console.print(table)
                 for key, error in app.registry.errors.items():
                     console.print(f"{key}: {error}", markup=False)
+            elif args.name in app.registry.guides:
+                guide = app.registry.guides[args.name]
+                if args.action == "show":
+                    console.print_json(data=guide.model_dump(by_alias=True))
+                elif args.action == "validate":
+                    console.print(f"✓ {guide.name}: valid", markup=False)
+                else:
+                    raise ValueError("Навык Markdown содержит только инструкции. Подключите его к агенту.")
             elif args.action == "show":
                 skill,metadata,code = app.registry.read_skill(args.name)
                 console.print_json(data=skill.model_dump())
@@ -127,7 +137,7 @@ def main():
                 console.print_json(data=result)
         elif args.action == "build":
             agent = app.registry.build(args.name)
-            console.print(f"✓ {agent.name}: {agent.model}, {len(agent.skills)} skills", markup=False)
+            console.print(f"✓ {agent.name}: {agent.model}, {len(agent.skills)} skills, {len(agent.guides)} Markdown", markup=False)
         else:
             app.registry.build(args.name)
             session = args.session or uuid4().hex
