@@ -55,7 +55,7 @@ cd "$HOME/aiagent" && .venv/bin/python -m superagent serve
   test ! -e "$HOME/aiagent" || { echo "Каталог ~/aiagent уже существует. См. раздел 11."; exit 1; }
   work=$(mktemp -d)
   cd "$work"
-  base=https://github.com/rkislov/aiagent/releases/download/v0.3.0
+  base=https://github.com/rkislov/aiagent/releases/download/v0.4.0
   curl -fsSLO "$base/aiagent-setup.tar.gz"
   curl -fsSLO "$base/SHA256SUMS.txt"
   grep '  aiagent-setup.tar.gz$' SHA256SUMS.txt | sha256sum -c -
