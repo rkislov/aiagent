@@ -34,6 +34,9 @@ async function documentText(file) {
     const targets = new Map(relations ? Array.from(parseWordXml(relations).getElementsByTagNameNS('*', 'Relationship'))
       .filter(node => node.getAttribute('Type')?.endsWith('/hyperlink') && node.getAttribute('TargetMode') === 'External')
       .map(node => [node.getAttribute('Id'), node.getAttribute('Target')?.trim()]) : []);
+    // A hyperlink can cover just the prefix of an email or URL. Keep adjacent
+    // runs together and attach hidden targets only after the visible paragraph.
+    const paragraphLinks = new Set();
     function readInline(node) {
       if (node.namespaceURI === WORD_NS) {
         if (node.localName === 't') return node.textContent;
@@ -45,13 +48,18 @@ async function documentText(file) {
           const target = targets.get(node.getAttributeNS(OFFICE_REL_NS, 'id'));
           if (!target) return label;
           links.add(target);
-          return label.includes(target) ? label : label + ' (' + target + ')';
+          paragraphLinks.add(target);
+          return label;
         }
       }
       return Array.from(node.children, readInline).join('');
     }
-    return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph =>
-      Array.from(paragraph.children, readInline).join('')).join('\n');
+    return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph => {
+      paragraphLinks.clear();
+      const text = Array.from(paragraph.children, readInline).join('');
+      return text + [...paragraphLinks].filter(target => !text.includes(target))
+        .map(target => ' (' + target + ')').join('');
+    }).join('\n');
   }).filter(part => part.trim()).join('\n\n');
   return {text, links: [...links]};
 }

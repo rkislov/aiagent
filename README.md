@@ -1,4 +1,18 @@
-# aiagent
+# aiagent — приватные операции с документами и ИИ-агенты
+
+**В версии 0.4.0 приватный режим включается прямо в чате.** Нажмите замок **«Приватно»** до добавления файла. Браузер заменит распознанные данные метками, отправит текст на анализ и вернёт исходные значения в ответ. Готовый Word создаётся на вашем устройстве.
+
+[Скачать v0.4.0](https://github.com/rkislov/aiagent/releases/tag/v0.4.0) · [Установка](docs/installation.md) · [Настройка приватного режима](docs/web-privacy.md)
+
+## Как проходит приватная операция
+
+1. **Обезличивание.** В «Подключения» → «Модели» администратор отмечает **«Для приватных процессов»** у доверенной модели. Браузер сначала скрывает данные, которые распознал по формату. Оставшийся текст проверяет локальная Ollama или модель через серверный API.
+2. **Анализ.** Выбранная в чате модель получает запрос и текст TXT или DOCX с метками. Исходный файл, его имя и таблица замен остаются на устройстве. В этом режиме нет доступа к истории, памяти, инструментам и веб-поиску.
+3. **Восстановление.** Браузер подставляет значения вместо меток, которые модель сохранила в ответе. Перед скачиванием Word можно включить пропущенные значения отдельным списком в конце файла. Сохраните результат до смены диалога.
+
+> **Кому доступен текст?** Если для обезличивания выбран серверный API, aiagent и доверенный провайдер видят текст после первого прохода браузера. Автоматическое распознавание может пропустить сведения, и тогда их увидит модель анализа. Для конфиденциальных документов учитывайте, где работают обе модели.
+
+## О платформе
 
 Автор: **Кислов Роман Сергеевич**. Лицензия: [Apache 2.0](LICENSE). Название приложения — **aiagent**. CLI: `aiagent` (совместимая команда `superagent` сохранена).
 
@@ -37,7 +51,7 @@
 
 ## Запуск
 
-[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.3.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.3.0/SHA256SUMS.txt)
+[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.4.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.4.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.4.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.4.0/SHA256SUMS.txt)
 
 **[Установка и настройка aiagent](docs/installation.md)** · [Сервер и HTTPS](docs/installation.md#server) · [Модели](docs/installation.md#models) · [Восстановление](docs/installation.md#backup)
 

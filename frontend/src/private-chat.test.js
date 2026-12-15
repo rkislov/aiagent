@@ -91,7 +91,7 @@ test('a changed redaction endpoint requires a new send before any document is re
   assert.deepEqual(calls, []);
 });
 
-test('trusted API receives raw blocks, analysis gets only masked text and browser restores it', async () => {
+test('trusted API receives only residual text, analysis gets masked text and browser restores it', async () => {
   const {args, calls} = setup();
   const provider = {model:'redactor', connection:'a'.repeat(64), origin:'https://corp.example'};
   const api = args.api, blocks = [];
@@ -109,12 +109,35 @@ test('trusted API receives raw blocks, analysis gets only masked text and browse
     return {entities: block.text.includes('Маяк') ? [{kind:'PRIVATE',value:'Маяк'}] : []};
   };
   const result = await privateChat(args);
-  assert.deepEqual(blocks,[args.task,'Проект Маяк']);
+  assert.deepEqual(blocks.map(text=>text.trim()),['Ответ для','Проект Маяк']);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].model,'openai:test');
   assert.doesNotMatch(calls[0].message,/ivan@|Маяк|secret-filename/);
   assert.match(result.text,/Проект Маяк/);
   assert.match(result.text,/ivan@example.org/);
+});
+
+test('mask contact details, postal addresses and authority documents before model annotation', async () => {
+  const {args, calls} = setup();
+  const source = [
+    'Иванов Иван Иванович действует на основании доверенности № 456 от 01.02.2025.',
+    '100123, г. Город,\nул. Примерная, д.12',
+    'ул. Примерная, д. 12, Город, Россия, 100123',
+    'КПП 123456789', 'р/с 12345678901234567890', 'Контакт test@some-host.example',
+    'Остальной текст договора.',
+  ].join('\n');
+  args.files = [new File([source], 'document.txt')];
+  const request = args.request, blocks = [];
+  args.request = async (addr, path, options) => {
+    if (path === '/api/chat') blocks.push(options.body.messages.at(-1).content);
+    return request(addr, path, options);
+  };
+  const result = await privateChat(args);
+  for (const text of [blocks.join('\n'), calls[0].message]) {
+    assert.doesNotMatch(text, /Иванов|456 от|100123|Примерная|123456789|@/);
+    assert.match(text, /Остальной текст договора/);
+  }
+  assert.ok(result.text.endsWith(source));
 });
 
 test('server endpoint changes and redactor failures stop before analysis', async () => {
