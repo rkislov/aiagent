@@ -1,9 +1,10 @@
 import {applyWordEdits, readWordSnapshot} from './word-review.mjs?v=5';
 import {fitPromptHeight, watchPromptWidth} from './prompt-height.mjs?v=1';
-
+import {agentOption, draftLink} from './office-draft.mjs?v=1';
 import {wordApprovalLabel, wordReviewGroups} from './word-preflight.mjs?v=1';
 
 const element = id => document.getElementById(id);
+const chat = draftLink(element('draft-link'));
 const filesPath = '/api/v1/word/files';
 const wordRunsPath = '/api/v1/word/runs';
 const sessionKey = 'aiagent-word-device';
@@ -115,7 +116,7 @@ async function sendDocument(scope, signal, snapshot) {
 
 function setBusy(busy) {
   const available = !!element('agent').options.length;
-  for (const id of ['agent', 'start']) element(id).disabled = busy || !available;
+  for (const id of ['agent', 'start', 'open-chat']) element(id).disabled = busy || !available;
   for (const id of ['scope', 'message']) element(id).disabled = busy;
   element('stop').hidden = !busy;
 }
@@ -256,6 +257,7 @@ async function poll(current) {
 }
 
 function clearResult() {
+  chat.clear();
   element('preflight-failure').hidden = true;
   element('preflight-errors').replaceChildren();
   resultFile = null;
@@ -289,8 +291,7 @@ function stop() {
 
 async function connect() {
   const {agents} = await request('/api/v1/word/agents');
-  element('agent').replaceChildren(...agents.map(agent => new Option(
-    agent.name === 'lawyer_rf' ? 'Юрист РФ' : agent.name.replaceAll('_', ' '), agent.id)));
+  element('agent').replaceChildren(...agents.map(agentOption));
   element('token').value = '';
   element('connect').hidden = true;
   element('review').hidden = false;
@@ -359,9 +360,8 @@ const prompt = element('message');
 prompt.addEventListener('input', () => fitPromptHeight(prompt));
 watchPromptWidth(prompt);
 
-element('review').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (operation) return;
+async function review(inChat) {
+  if (operation || !token || !element('agent').value) return;
   const message = element('message').value.trim();
   if (!message) {
     showError('Опишите, что нужно изменить.');
@@ -375,13 +375,22 @@ element('review').addEventListener('submit', async event => {
   setBusy(true);
   try {
     const scope = selectedScope();
-    current.snapshot = canApply ? await readWordSnapshot(scope).catch(() => null) : null;
+    current.snapshot = !inChat && canApply ? await readWordSnapshot(scope).catch(() => null) : null;
     signal.throwIfAborted();
     const file = await sendDocument(scope, signal, current.snapshot);
     current.source = file.id;
     signal.throwIfAborted();
+    const body = {agent: element('agent').value, file_id: file.id, message};
+    if (inChat) {
+      status('Готовлю черновик…');
+      const result = await request('/api/v1/word/drafts', {body, signal});
+      signal.throwIfAborted();
+      chat.open(result);
+      status('Черновик готов. Проверьте и отправьте его в чате.');
+      return;
+    }
     status('Запускаю агента…');
-    const launch = await request(wordRunsPath, {body: {agent: element('agent').value, file_id: file.id, message}});
+    const launch = await request(wordRunsPath, {body});
     current.id = launch.run_id;
     if (signal.aborted) {
       cancelRun(current);
@@ -398,8 +407,14 @@ element('review').addEventListener('submit', async event => {
   } finally {
     end(current);
   }
-});
+}
 
+element('review').addEventListener('input', chat.clear);
+element('review').addEventListener('submit', event => {
+  event.preventDefault();
+  review(false);
+});
+element('open-chat').addEventListener('click', () => review(true));
 element('stop').addEventListener('click', stop);
 
 async function decide(approved, repair = false) {

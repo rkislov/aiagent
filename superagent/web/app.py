@@ -75,6 +75,7 @@ class WebSetting(StrictModel):
 
 
 class ChatRequest(StrictModel):
+    developer_template: bool = False
     excluded_rules: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]] = Field(default_factory=list, max_length=100)
     reasoning: bool | None = None
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
@@ -282,6 +283,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             async with AsyncExitStack() as stack:
                 state = {}
                 if auth:
+                    stack.enter_context(chat_drafts.lifetime())
                     mcp, transport = build_mcp()
                     await stack.enter_async_context(mcp.session_manager.run())
                     state['mcp_transport'] = transport
@@ -1569,7 +1571,19 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             store=OfficeFiles(service.root)
             attached=[store.info(file_id) for file_id in draft.files]
             draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
-        selected_agent = service.registry.build(draft.agent) if draft.agent else None
+        if draft.developer_template:
+            # The bundled developer is available in VS Code even in a fresh
+            # workspace. Use it for this chat without creating a personal agent.
+            if (not auth or getattr(request.state, 'client_token', None) or not draft.conversation
+                    or draft.agent != 'software_developer' or draft.quick_action or draft.contract_team):
+                raise HTTPException(400, 'Встроенный разработчик доступен в обычном веб-диалоге')
+            with registry_lock:
+                entry = vscode_agents().get(draft.agent)
+                if not entry or draft.agent in service.registry.agents or entry[0].model != draft.model:
+                    raise HTTPException(409, 'Агент или модель изменились. Откройте задание из VS Code заново.')
+                request.state.code_agent = selected_agent = entry[0]
+        else:
+            selected_agent = service.registry.build(draft.agent) if draft.agent else None
         if draft.legal_practice:
             if not uses_legal_practice(selected_agent):
                 raise ValueError('Подключите агента-юриста')
@@ -1847,7 +1861,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         app.include_router(access_routes(auth, owner.config.web_hosts))
         register_word_addin(app, static, auth)
         register_outlook_addin(app, static, service)
-        register_vscode(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
+        from superagent.web.chat_drafts import register_chat_drafts
+        vscode_agents = register_vscode(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
+        chat_drafts = register_chat_drafts(app, service, auth, registry_lock, vscode_agents)
         build_mcp = register_client_api(app, service, registry_lock, ChatRequest, chat, poll_chat, cancel_poll_chat)
 
     return app

@@ -72,7 +72,9 @@ def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_cha
                     agent = agent.model_copy(update={'model': models[0]})
                 if agent.model in models:
                     agents[name] = (agent, agent.title or published.get(name, name))
-        agents.setdefault('software_developer', (software_developer(models[0]), 'Разработчик'))
+            # Do not advertise a template under an existing personal agent's ID.
+            if 'software_developer' not in service.registry.agents:
+                agents['software_developer'] = (software_developer(models[0]), 'Разработчик')
         return agents
 
     @app.get('/api/v1/vscode/agents')
@@ -102,3 +104,4 @@ def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_cha
 
     app.add_api_route('/api/v1/vscode/runs/{run_id}', poll_chat, methods=['GET'])
     app.add_api_route('/api/v1/vscode/runs/{run_id}/cancel', cancel_chat, methods=['POST'])
+    return available_agents

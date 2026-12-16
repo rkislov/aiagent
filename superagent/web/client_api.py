@@ -34,6 +34,30 @@ class ClientRun(StrictModel):
         return self
 
 
+def office_agents(registry):
+    """Call under the registry lock for both Office panels and their draft checks."""
+    registry.scan()
+    published = {entry['id']: entry['original_name'] for entry in registry.shared_store.list()} if registry.shared_store else {}
+    return {agent.name: {'id': agent.name, 'name': agent.title or published.get(agent.name, agent.name),
+                         'model': agent.model} for agent in registry.agents.values()}
+
+
+def chat_models(config):
+    return [{'id': f'{name}:{model}', 'provider': name}
+            for name, provider in effective_providers(config).items()
+            if provider.key() or provider.type in ('demo', 'ollama')
+            for model in provider.models if supports_chat(provider, model)]
+
+
+def shared_chat_model(config, preferred):
+    available = [row['id'] for row in chat_models(config)]
+    if not available:
+        raise HTTPException(400, 'Для общего агента нужна настроенная модель')
+    if preferred in available and not preferred.startswith('demo:'):
+        return preferred
+    return next((name for name in available if not name.startswith('demo:')), available[0])
+
+
 def register_client_api(app, service, registry_lock, chat_type, start_chat, poll_chat, cancel_chat):
     def list_agents():
         with registry_lock:
@@ -41,13 +65,7 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
             return {'agents': [{'id': agent.name, 'model': agent.model} for agent in service.registry.agents.values()]}
 
     def list_models():
-        providers = effective_providers(service.config)
-        return {'models': [
-            {'id': f'{name}:{model}', 'provider': name}
-            for name, provider in providers.items()
-            if provider.key() or provider.type in ('demo', 'ollama')
-            for model in provider.models if supports_chat(provider, model)
-        ]}
+        return {'models': chat_models(service.config)}
 
     async def start(draft, request):
         if not request.state.user['can_run']:
@@ -77,9 +95,8 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
     @app.get('/api/v1/word/agents')
     def word_agents(request: Request):
         require_word(request)
-        agents = list_agents()['agents']
-        published = {entry['id']: entry['original_name'] for entry in service.registry.shared_store.list()} if service.registry.shared_store else {}
-        return {'agents': [{**agent, 'name': published.get(agent['id'], agent['id'])} for agent in agents]}
+        with registry_lock:
+            return {'agents': list(office_agents(service.registry).values())}
 
     @app.post('/api/v1/word/runs', status_code=202)
     async def start_word_review(draft: WordReview, request: Request):
@@ -90,12 +107,7 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
             raise HTTPException(400, 'Для рецензирования нужен DOCX')
         model = 'demo:office'
         if draft.agent.startswith('shared_'):
-            available = [row['id'] for row in list_models()['models']]
-            if not available:
-                raise HTTPException(400, 'Для общего агента нужна настроенная модель')
-            preferred = service.registry.build(draft.agent).model
-            model = preferred if preferred in available and not preferred.startswith('demo:') else next(
-                (name for name in available if not name.startswith('demo:')), available[0])
+            model = shared_chat_model(service.config, service.registry.build(draft.agent).model)
         request.state.word_file = draft.file_id
         response = await start_chat(chat_type(
             agent=draft.agent, model=model, conversation=True, connections=[], files=[draft.file_id],

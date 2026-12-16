@@ -34,14 +34,17 @@ class Attachment(StrictModel):
     size: int = Field(ge=0)
 
 
-class MailAnalysis(StrictModel):
-    model: str = Field(max_length=256)
-    mode: Literal['summary', 'triage', 'reply']
+class MailContent(StrictModel):
     subject: str = Field(default='', max_length=998)
     sender: str = Field(default='', max_length=512)
     body: str = Field(default='', max_length=60_000)
     attachments: list[Attachment] = Field(default_factory=list, max_length=100)
     truncated: bool = False
+
+
+class MailAnalysis(MailContent):
+    model: str = Field(max_length=256)
+    mode: Literal['summary', 'triage', 'reply']
 
 
 def register_outlook_addin(app, static, service):

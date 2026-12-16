@@ -68,6 +68,37 @@ test('sends scoped requests, refuses redirects, and polls to completion', async 
     assert.deepEqual(JSON.parse(calls[1][1].body), payload);
 });
 
+test('creates a draft without running the agent and builds the link only from the configured origin', async () => {
+    const origin = 'https://ai.example.org:8443';
+    const id = 'a0'.repeat(16);
+    const payload = {
+        agent: 'software_developer', instruction: 'Check the conversion', mode: 'review',
+        filename: 'private.js', language: 'javascript', start_line: 5, code: 'return Number(input);',
+    };
+    const calls = [];
+    const client = createClient({origin: origin + '/', token: 'private-token'}, async (url, options) => {
+        calls.push({url, options});
+        return Response.json({draft_id: id, expires_in: 600, url: 'https://unrelated.example/'});
+    });
+    assert.equal(await client.createDraft(payload), origin + '/#draft=' + id);
+    assert.equal(calls.length, 1);
+    const [{url, options}] = calls;
+    assert.equal(url, origin + '/api/v1/vscode/drafts');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, 'Bearer private-token');
+    assert.deepEqual(JSON.parse(options.body), payload);
+});
+
+test('rejects malformed or non-string draft IDs before building the browser link', async () => {
+    const valid = 'a'.repeat(32);
+    for (const id of [null, [valid], valid.toUpperCase(), valid.slice(1), valid + '0', valid + '?code=data', valid + '\n']) {
+        const client = createClient({origin: 'http://localhost:8080', token: 'test-token'},
+            async () => Response.json({draft_id: id, expires_in: 600}));
+        await assert.rejects(client.createDraft({}), /идентификатор черновика/);
+    }
+});
+
 test('cancels the run even when the editor abandons the request during startup', async () => {
     const id = 'a'.repeat(32);
     const paths = [];

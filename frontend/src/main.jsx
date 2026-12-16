@@ -5,6 +5,8 @@ import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import TemporaryChat from './TemporaryChat';
 import {useTokenBudget} from './TokenBudget';
+import ClientDraft, {UserMessage} from './ClientDraft';
+import {draftId, draftMessage} from './client-draft';
 import {contextTokens} from './token-budget';
 import {GuideCards} from './TeamAccess';
 import Projects from './Projects';
@@ -102,6 +104,9 @@ function App({accountMenu}) {
   const [automation, setAutomation] = useState(null);
   const [automationPreset, setAutomationPreset] = useState(null);
   const [filePicker,setFilePicker]=useState(false);
+  const [openingDraft,setOpeningDraft] = useState(() => !!draftId(location));
+  const [clientDraft,setClientDraft] = useState(null);
+  const [developer,setDeveloper] = useState(null);
   const [trialFiles, setTrialFiles] = useState([]);
   const [workspace, setWorkspace] = useState({agents: [], skills: [], guides: [], models: [], errors: {}});
   const [page, setPage] = useState(() => ['google', 'exchange'].includes(new URLSearchParams(location.search).get('cloud')) ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
@@ -148,8 +153,9 @@ function App({accountMenu}) {
   const [temporary,setTemporary]=useState(false);
   const [privateMode, setPrivateMode] = useState(false);
   const budget = useTokenBudget(api, privateMode ? null : project, busy, page === 'chat' && !temporary);
-  const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions),
-    [messages, privateMode, busy, project]);
+  const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions) +
+    (clientDraft?.context ? contextTokens([{role:'user',text:draftMessage('',clientDraft)}]) : 0),
+    [messages, privateMode, busy, project, clientDraft]);
   const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
   const [reconnecting,setReconnecting]=useState(false);
   const [canDetach,setCanDetach]=useState(false);
@@ -166,12 +172,16 @@ function App({accountMenu}) {
   }, [page, privateMode]);
   function togglePrivacy(enabled) {
     if (busy || courtRequest) return;
+    if (enabled && clientDraft?.context) {
+      reportError(Error('Уберите письмо или код из задания перед включением приватного режима.'));
+      return;
+    }
     if (!enabled && input.trim() && !window.confirm('Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
     setError('');
     setResultPanel(null);
     pauseQueues();
     setPrivateMode(enabled);
-    if (enabled) setTrialFiles([]);
+    if (enabled) {setTrialFiles([]); setClientDraft(null);}
     setPrivacyConnection(undefined);
     setSteps([]);
     messageField.current?.focus();
@@ -189,7 +199,8 @@ function App({accountMenu}) {
   const [mobileMenu, setMobileMenu] = useState('closed');
   const [mobile, setMobile] = useState(() => matchMedia(mobileViewport).matches);
   const [chatMenu, setChatMenu] = useState(() => savedNavigationMode(chatNavigationKey, 'closed'));
-  const menuMode = mobile ? mobileMenu : page === 'chat' ? chatMenu : desktopMenu;
+  const [focusDraft,setFocusDraft] = useState(openingDraft);
+  const menuMode = mobile ? mobileMenu : page === 'chat' ? (focusDraft ? 'closed' : chatMenu) : desktopMenu;
   const setMenuMode = mobile ? setMobileMenu : page === 'chat' ? setChatMenu : setDesktopMenu;
   useEffect(() => {try {localStorage.setItem(chatNavigationKey, chatMenu);} catch {}}, [chatMenu]);
   const menuOpen = menuMode !== 'closed';
@@ -221,14 +232,18 @@ function App({accountMenu}) {
     const next = value ?? !groups[key];
     return groups[key] === next ? groups : {...groups, [key]: next};
   });
-  const toggleMenu = () => setMenuMode(current => current === 'closed' ? 'rail' : 'closed');
+  const toggleMenu = () => {
+    if (page === 'chat') setFocusDraft(false);
+    setMenuMode(menuMode === 'closed' ? 'rail' : 'closed');
+  };
   const resizeMenu = () => setMenuMode(current => current === 'expanded' ? 'rail' : 'expanded');
   const dialogLoad=useRef(0);
   const activeRun = useRef(null), form = useRef(null);
   const [stopping, setStopping] = useState(false);
   const usableModels=workspace.models.filter(m=>workspace.providers?.some(p=>p.name===m.split(':')[0]&&p.configured));
   const plainModel=chatModel||usableModels.find(m=>!m.startsWith('demo:'))||usableModels[0]||'demo:office';
-  const resolvedAgent = chatMode ? (workspace.agents.find(a=>a.name===connected)||{name:'plain_chat',model:plainModel,skills:[]}) : workspace.agents.find(a => a.name === agentName);
+  const usingDeveloper = !!developer && chatMode && connected === developer.name;
+  const resolvedAgent = chatMode ? ((usingDeveloper && developer) || workspace.agents.find(a=>a.name===connected)||{name:'plain_chat',model:plainModel,skills:[]}) : workspace.agents.find(a => a.name === agentName);
 
   const agent=resolvedAgent?.name.startsWith('shared_')?{...resolvedAgent,model:plainModel}:resolvedAgent;
   const folderKey = folderIds.join(',');
@@ -334,7 +349,43 @@ function App({accountMenu}) {
   }
   const reportError = e => setError(e.message || String(e));
   const notify = text => {setToast(text); setTimeout(() => setToast(''), 3500);};
-  useEffect(() => {refresh().catch(reportError);}, []);
+  useEffect(() => {
+    // App only mounts after authentication. Keep the fragment through login.
+    const id = draftId(location);
+    if (id) history.replaceState(history.state, '', location.pathname);
+    async function initialize() {
+      const data = await refresh();
+      if (!id) return;
+      const draft = await api('/chat/drafts/claim',post({draft_id:id}));
+      if (!draft.developer_template && !data.agents.some(item => item.name === draft.agent)) {
+        throw Error('Агент недоступен. Подготовьте задание заново.');
+      }
+      clearChat();
+      setFocusDraft(true);
+      if (draft.developer_template) {
+        setDeveloper({name:draft.agent, model:draft.model, skills:[], display_name:display(draft.agent)});
+      }
+      setClientDraft({source:draft.source, context:draft.context});
+      setConnected(draft.agent);
+      if (draft.agent.startsWith('shared_')) setChatModel(draft.model);
+      setTrialFiles(draft.files);
+      setChatConnections([]);
+      setMemoryEnabled(false);
+      setInput(draft.message);
+    }
+    initialize().catch(reportError).finally(() => setOpeningDraft(false));
+    const receive = () => {
+      if (!draftId(location)) return;
+      if (!activeRun.current && window.confirm('Открыть подготовленное задание? Несохранённый текст в этой вкладке будет потерян.')) {
+        location.reload();
+      } else {
+        history.replaceState(history.state, '', location.pathname);
+        notify('Чтобы открыть задание, перейдите по ссылке в новой вкладке.');
+      }
+    };
+    window.addEventListener('hashchange', receive);
+    return () => window.removeEventListener('hashchange', receive);
+  }, []);
   useEffect(() => {api('/conversations').then(setSessions).catch(reportError);}, [workspace.agents.length,busy]);
   function navigate(value, preset = null) {
     if (activeRun.current?.private && value !== 'chat') return;
@@ -348,7 +399,13 @@ function App({accountMenu}) {
   function newChat() {
     if (!busy) clearChat();
   }
+  function resetClientDraft() {
+    setClientDraft(null);
+    setDeveloper(null);
+    setFocusDraft(false);
+  }
   function clearChat() {
+    resetClientDraft();
     pauseQueues();
     setResultPanel(null);
     finishCourtRequest();
@@ -387,7 +444,7 @@ function App({accountMenu}) {
       }
       setChatMode(true);
       setConnected(name);
-      setTrialFiles([]);
+      if (!clientDraft) setTrialFiles([]);
       navigate('chat');
       return true;
     } catch (error) {
@@ -467,6 +524,7 @@ function App({accountMenu}) {
       if(revision!==dialogLoad.current||activeRun.current)return;
       const existing=available.find(row=>row.scope===item.scope&&row.id===item.id&&(shared||row.agent===item.agent));
       const last=history.findLast(m=>m.role==='user');
+      resetClientDraft();
       setResultPanel(null);setTrialFiles([]);setPrivateMode(false);setComposerRevision(current=>current+1);
       setInput('');setChatMode(shared);setProject(settings.project||null);setThinking(null);
       setConnected(settings.project?.current_agent||(shared&&existing&&existing.agent!=='plain_chat'?existing.agent:''));
@@ -762,7 +820,16 @@ function App({accountMenu}) {
       reportError(Error('Лимит токенов исчерпан. Откройте бюджет под полем ввода, чтобы проверить остаток.'));
       return false;
     }
-    if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
+    const imported = !queuedId && !legalPractice && !quickAction && clientDraft;
+    const task = text;
+    if (imported) {
+      text = draftMessage(task, imported);
+      if (text.length > 100000) {
+        reportError(Error('Сократите задание и материалы до 100 000 символов.'));
+        return false;
+      }
+    }
+    if (!imported && !legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
       if (request?.url) {
         setInput('');
@@ -775,7 +842,7 @@ function App({accountMenu}) {
         legalPractice = request;
       }
     }
-    if (!legalPractice && !queuedId) {setInput(''); setTrialFiles([]);}
+    if (!legalPractice && !queuedId) setInput('');
     setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const turnId = crypto.randomUUID();
@@ -852,7 +919,8 @@ function App({accountMenu}) {
     try {
       const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
         project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
-        connections:chatConnections, model:plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
+        developer_template:usingDeveloper && !quickAction,
+        connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       accepted = true;
       if (skippedRules.length) setSkippedRules([]);
@@ -882,8 +950,12 @@ function App({accountMenu}) {
       finishQueueTurn(run);
       setReconnecting(false);setCanDetach(false);run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
     if (!accepted) {
-      if(!queuedId)setInput(current => current || text);
+      if(!queuedId)setInput(current => current || task);
       setMessages(current => current.filter(message => ![turnId, replyId].includes(message.id)));
+    }
+    if (accepted && !queuedId && !legalPractice) {
+      setTrialFiles([]);
+      if (imported) setClientDraft(null);
     }
     return accepted;
   }
@@ -936,6 +1008,7 @@ function App({accountMenu}) {
     messages.find(message => message.role === 'user' && !message.private)?.text.split('\n')[0];
   const chatAgents = workspace.agents.map(item => ({...item, display_name: display(item.name)}));
 
+  if (openingDraft) return <div role="status" className="draft-loading">Открываем задание…</div>;
   return <div className="app-shell workspace-shell">
     <WorkspaceSidebar mode={menuMode} mobile={mobile} groups={sidebarGroups} onToggleGroup={toggleSidebarGroup}
       navigation={nav} page={page} busy={busy} onNavigate={selectPage} onResize={resizeMenu} onClose={() => setMenuMode('closed')}
@@ -982,7 +1055,7 @@ function App({accountMenu}) {
       {page === 'chat' && <>
         <ChatToolbar onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
-          agents={chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
+          agents={developer ? [developer, ...chatAgents.filter(a => a.name !== developer.name)] : chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
           memoryEnabled={memoryEnabled} memoryBusy={memoryBusy} onMemoryChange={changeMemory} onManageMemory={() => setReuseDraft({kind: 'manage'})}
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
@@ -992,9 +1065,9 @@ function App({accountMenu}) {
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
-          onLegalPractice={!privateMode && legalAgent && !courtRequest ? draft =>
+          onLegalPractice={!clientDraft && !privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
-        {!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
+        {!clientDraft&&!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
         {!privateMode&&session&&branches&&<BranchBar key={session} links={branches} title={dialogTitle} session={session}
           api={api} disabled={!canFork} onOpen={item=>branchAction(()=>openSession(item))}/>}
         {canFork&&forkMessage&&<ForkDialog message={forkMessage} session={session} agent={chatMode?null:agentName}
@@ -1013,7 +1086,9 @@ function App({accountMenu}) {
               <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
             </div>
           </details>}
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+          {!messages.length && clientDraft ? <ClientDraft draft={clientDraft} agent={display(agent?.name)}
+            onEdit={context => setClientDraft(current => ({...current, context}))}/> :
+            !messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks onPreview={openPreview} files={filesByAnswer.get(i)}/>}
 {m.mcpSelection?.available > 0 && <details className="mcp-receipt">
   <summary>Инструменты MCP · подобрано {m.mcpSelection.selected.length} из {m.mcpSelection.available}</summary>
@@ -1035,8 +1110,10 @@ function App({accountMenu}) {
         <Composer budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
-          onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
-        {freshChat && !privateMode && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
+          onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
+          onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
+          web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode && !usingDeveloper} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+        {freshChat && !privateMode && !clientDraft && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
         </div>
         {resultPanel&&<ResultPanel key={resultPanel.file?.id||resultPanel.message.id||resultPanel.url}
           result={resultPanel} api={api} onClose={closePreview} busy={busy} privateMode={privateMode}

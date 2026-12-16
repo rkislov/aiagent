@@ -1313,3 +1313,32 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .mcp-receipt summary{cursor:pointer;width:fit-content;padding:4px 0}
 .mcp-receipt summary:hover,.mcp-receipt[open] summary{color:var(--accent)}
 .mcp-receipt ul{margin:4px 0 0;padding-left:1rem}
+
+/* Prepared tasks from desktop clients */
+.draft-loading{display:grid;place-items:center;min-height:100dvh;color:var(--muted)}
+.client-draft{width:min(720px,100%);margin:0 auto 12px;padding:8px 8px 0;text-align:center}
+.draft-origin{display:inline-flex;align-items:center;gap:7px;border-radius:20px;padding:6px 12px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));font-size:13px;font-weight:550}
+.client-draft h2{color:var(--text);font-size:clamp(26px,4vw,36px);line-height:1.2;letter-spacing:-.03em;margin:12px 0 6px;overflow-wrap:anywhere}
+.client-draft p{color:var(--muted);margin:0 0 20px;font-size:14px}
+.draft-materials{position:relative;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:14px;min-width:0;white-space:normal;color:var(--text)}
+.draft-materials summary{display:flex;align-items:center;gap:9px;min-height:46px;padding:8px 14px;cursor:pointer;font-size:13px}
+.client-draft summary{padding-right:48px}
+.draft-materials summary::-webkit-details-marker{display:none}
+.draft-materials summary svg{flex:none;color:var(--muted)}
+.draft-materials details[open] svg{transform:rotate(90deg)}
+.draft-materials summary span{flex:1;min-width:0;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.draft-materials :is(textarea,pre){width:calc(100% - 20px);margin:0 10px 10px;display:block;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;line-height:1.55;font-size:13px;text-align:left;color:var(--text);padding:10px;border-radius:9px;max-height:34dvh}
+.draft-materials textarea{height:clamp(100px,24dvh,250px);resize:vertical}
+.draft-outlook :is(textarea,pre){font-family:inherit}
+.draft-vscode :is(textarea,pre){font-family:ui-monospace,Menlo,Consolas,monospace;tab-size:4}
+.draft-materials button.draft-remove{position:absolute;top:5px;right:5px;display:grid;place-items:center;height:36px;width:36px;background:none;color:var(--muted);border:0;border-radius:10px;cursor:pointer}
+.draft-materials button.draft-remove:hover{background:var(--input);color:var(--text)}
+.user-bubble .draft-materials{margin-top:8px;max-width:min(500px,100%)}
+.chat-workspace .document-previews{align-items:center;gap:8px;padding:2px 0 10px;overflow:auto;max-height:24dvh}
+.chat-workspace .document-previews>span{min-width:0;max-width:100%;padding:4px 5px 4px 10px;gap:7px;background:var(--input);border:1px solid var(--border);border-radius:11px;line-height:1.45;font-size:13px}
+.chat-workspace .document-previews>span>svg{flex:none;color:var(--accent)}
+.chat-workspace .document-previews>span>:is(a,span){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:36ch;min-width:0;color:var(--text);font-weight:500}
+.chat-workspace .document-previews button{display:grid;place-items:center;min-height:28px;width:28px;flex:none;border-radius:8px;color:var(--muted);padding:0}
+.chat-workspace .document-previews button:hover{background:var(--surface);color:var(--text)}
+.chat-workspace .document-previews .word-output{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-size:13px;line-height:1.25;color:var(--muted);padding:4px 6px;margin:0;cursor:pointer}
+.chat-workspace .word-output input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}

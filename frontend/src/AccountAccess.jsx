@@ -17,7 +17,7 @@ async function request(path, method = 'GET', body) {
 }
 
 const date = value => new Date(value * 1000).toLocaleDateString('ru-RU');
-const vscodeDownload = 'https://github.com/rkislov/aiagent/releases/download/vscode-v0.3.0/aiagent-vscode-0.3.0.vsix';
+const vscodeDownload = '/static/aiagent-vscode-0.4.0.vsix';
 
 export default function AccountAccess({kind, close, username, passkeysAvailable, startAdding = false}) {
   const passkeys = kind === 'passkeys';
@@ -145,7 +145,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
           setClientType('vscode');
           setAdding(true);
         }}>Создать токен для VS Code</button>
-        <a className="button secondary" href={vscodeDownload}>Скачать расширение VS Code (.vsix)</a>
+        <a className="button secondary" download href={vscodeDownload}>Скачать расширение VS Code (.vsix)</a>
       </div>
       <div className="button-row">
         <button className="button secondary" disabled={busy || adding} onClick={() => {

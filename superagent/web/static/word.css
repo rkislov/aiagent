@@ -41,6 +41,7 @@ h2 { font-size: 16px; }
 #error { color: var(--error); margin: 10px 0; }
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   margin: 12px 0;
   padding: 13px;
@@ -73,6 +74,12 @@ input[type="password"], select, textarea { width: 100%; }
 a { color: var(--ink); text-underline-offset: 3px; }
 button { cursor: pointer; font-weight: 600; }
 button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.task-actions { gap: 6px; }
+.task-actions button { flex: 1 0 auto; padding: 9px 5px; font-size: 13px; }
+#open-chat { background: var(--surface); }
+#open-chat::after { content: ' ↗' / ''; }
+#open-chat:enabled:hover { background: var(--input); border-color: var(--accent); }
+#draft-link { font-size: 13px; text-align: center; }
 button.quiet { padding: 4px 7px; font-size: 12px; }
 button:disabled { opacity: .58; cursor: default; }
 :focus-visible { outline: 2px solid #8e78ff; outline-offset: 2px; }

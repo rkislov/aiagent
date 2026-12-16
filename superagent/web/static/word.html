@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>aiagent для Word</title>
-  <link rel="stylesheet" href="/static/word.css?v=4">
+  <link rel="stylesheet" href="/static/word.css?v=5">
   <script src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
-  <script type="module" src="/static/word.mjs?v=8"></script>
+  <script type="module" src="/static/word.mjs?v=9"></script>
 </head>
 <body>
   <main>
@@ -37,8 +37,13 @@
       </fieldset>
       <label for="message">Что нужно изменить</label>
       <textarea id="message" rows="4" maxlength="10000" placeholder="Уточни сроки поставки и поясни существенные изменения." required></textarea>
-      <button id="start" class="primary">Отправить агенту</button>
+      <div class="actions task-actions">
+        <button id="start" class="primary">Отправить агенту</button>
+        <button id="open-chat" type="button" aria-describedby="draft-hint">Открыть в чате</button>
+      </div>
       <button id="stop" type="button" hidden>Остановить</button>
+      <a id="draft-link" target="_blank" rel="noopener noreferrer" hidden>Открыть черновик вручную</a>
+      <p class="hint" id="draft-hint">«Открыть в чате» загрузит файл в aiagent. Сервер хранит черновик до 10 минут. Агент начнёт работу, когда вы отправите задание в чате.</p>
     </form>
     <section id="approval" class="card" aria-labelledby="approval-title" hidden>
       <h2 id="approval-title">Подтвердите действие</h2>

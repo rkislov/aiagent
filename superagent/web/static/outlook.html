@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>aiagent для Outlook</title>
-  <link rel="stylesheet" href="/static/word.css?v=4">
-  <link rel="stylesheet" href="/static/outlook.css?v=1">
+  <link rel="stylesheet" href="/static/word.css?v=5">
+  <link rel="stylesheet" href="/static/outlook.css?v=2">
   <script defer src="https://officeapis.public.onecdn.static.microsoft/1/office.js"></script>
-  <script defer src="/static/outlook.js?v=1"></script>
+  <script type="module" src="/static/outlook.js?v=2"></script>
 </head>
 <body>
   <main>
     <header>
-      <img src="/static/word-icon32.png" width="32" height="32" alt="">
+      <img src="/static/favicon.svg" width="32" height="32" alt="">
       <h1>aiagent для Outlook</h1>
       <button id="disconnect" class="quiet" type="button" hidden>Отключить</button>
     </header>
@@ -52,17 +52,28 @@
     </form>
 
     <form class="card" id="analysis" hidden>
-      <label for="model">Модель для анализа</label>
-      <select id="model" required></select>
       <label for="mode">Что сделать</label>
       <select id="mode">
         <option value="summary">Краткое содержание</option>
         <option value="triage">Приоритет, задачи и сроки</option>
         <option value="reply">Черновик ответа</option>
       </select>
-      <p class="hint" id="send-hint">По кнопке «Анализировать» текст письма и список вложений передаются выбранной модели.</p>
-      <button id="analyze" class="primary">Анализировать</button>
+      <label for="model">Модель для анализа</label>
+      <select id="model" required></select>
+      <label for="agent">Агент для чата</label>
+      <select id="agent"></select>
+      <details class="instruction">
+        <summary id="instruction-title">Уточнить задачу для чата</summary>
+        <textarea id="instruction" aria-labelledby="instruction-title" rows="2" maxlength="9500" placeholder="Например, укажи суммы в рублях"></textarea>
+      </details>
+      <p class="hint" id="send-hint">«Анализировать» передаст модели письмо, имена и размеры вложений.</p>
+      <div class="actions task-actions">
+        <button id="analyze" class="primary">Анализировать</button>
+        <button id="open-chat" type="button" aria-describedby="draft-hint">Открыть в чате</button>
+      </div>
       <button id="stop" type="button" hidden>Остановить ожидание</button>
+      <a id="draft-link" target="_blank" rel="noopener noreferrer" hidden>Открыть черновик вручную</a>
+      <p class="hint" id="draft-hint">«Открыть в чате» сохранит эти данные в черновике на сервере aiagent до 10 минут. Агент начнёт работу, когда вы отправите задание в чате.</p>
     </form>
 
     <section class="card" id="result" aria-labelledby="result-title" hidden>

@@ -1,7 +1,7 @@
 const vscode = require('vscode');
 const {CODE_LIMIT, PROJECT_FILE_LIMIT} = require('./client');
 
-async function chooseProject(uri, selection) {
+async function chooseProject(uri, selection, draft) {
     const folders = vscode.workspace.workspaceFolders;
     if (!folders?.length) throw new Error('Откройте папку проекта в VS Code.');
     const selected = new Map((selection?.length ? selection : uri ? [uri] : [])
@@ -23,11 +23,14 @@ async function chooseProject(uri, selection) {
         }
         if (selected.size > PROJECT_FILE_LIMIT) throw new Error('Выберите до 12 файлов за один запрос.');
         const detail = [...selected.values()].map(file => vscode.workspace.asRelativePath(file)).join(', ');
-        const action = await vscode.window.showQuickPick([
+        const actions = draft ? [{label: 'Подготовить черновик', mode: 'project_review', detail}] : [
             {label: 'Предложить правки', mode: 'project_edit', detail},
             {label: 'Попросить ревью', mode: 'project_review', detail},
-            {label: 'Добавить файлы из другой папки…'},
-        ], {title: 'aiagent · Выбрано файлов: ' + selected.size, placeHolder: 'Выберите действие для набора файлов'});
+        ];
+        actions.push({label: 'Добавить файлы из другой папки…'});
+        const action = await vscode.window.showQuickPick(actions, {
+            title: 'aiagent · Выбрано файлов: ' + selected.size, placeHolder: 'Выберите действие для набора файлов',
+        });
         if (!action) return;
         if (action.mode) return {mode: action.mode, uris: [...selected.values()]};
         const files = await pick();

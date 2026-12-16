@@ -55,7 +55,8 @@ function matchesSnapshot(document, snapshot) {
 }
 
 function createClient({origin, token}, fetchImpl = fetch) {
-    const base = serverOrigin(origin) + '/api/v1/vscode';
+    const server = serverOrigin(origin);
+    const base = server + '/api/v1/vscode';
 
     async function request(path, body, signal) {
         const timeout = AbortSignal.timeout(15_000);
@@ -87,6 +88,13 @@ function createClient({origin, token}, fetchImpl = fetch) {
             const result = await request('/agents');
             if (!Array.isArray(result.agents)) throw new Error('Сервер вернул неверный список агентов.');
             return result.agents;
+        },
+        async createDraft(payload) {
+            const {draft_id: id} = await request('/drafts', payload);
+            if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) {
+                throw new Error('Сервер не вернул корректный идентификатор черновика.');
+            }
+            return server + '/#draft=' + id;
         },
         async run(payload, signal, report) {
             signal.throwIfAborted();

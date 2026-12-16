@@ -97,7 +97,22 @@ function activate(context) {
         void window.showInformationMessage('Правка внесена в редактор. Её можно отменить обычной командой «Отменить».');
     }
 
-    async function requestCode(payload, scope, beforeSend) {
+    async function confirmDraft(origin, agent, task, scope) {
+        const files = task.files
+            ? task.files.map(file => file.path + ' · ' + file.code.length + ' симв.').join('\n')
+            : scope + ' · ' + task.code.length + ' симв.';
+        const detail = [
+            'Сервер ' + origin + ' сохранит задачу и код до первого открытия, максимум на 10 минут. '
+                + 'Модель получит запрос только после отправки в браузере.',
+            agent + ' · ' + task.instruction,
+            files,
+        ].join('\n\n');
+        const action = 'Передать и открыть';
+        const choice = await window.showWarningMessage('Открыть черновик в браузере?', {modal: true, detail}, action);
+        return choice === action;
+    }
+
+    async function requestCode(payload, scope, beforeSend, draft) {
         const editing = payload.mode.endsWith('edit');
         const connection = (await getConnection()) || (await connect());
         if (!connection) return;
@@ -110,14 +125,24 @@ function activate(context) {
         const selected = await window.showQuickPick(items, {placeHolder: 'Выберите агента для работы с кодом'});
         if (!selected) return;
         const instruction = await window.showInputBox({
-            title: editing ? 'aiagent · Что изменить?' : 'aiagent · Что проверить?',
-            prompt: scope + ' · сервер ' + connection.origin,
-            value: editing ? undefined : 'Найди ошибки и предложи проверки.',
+            title: draft ? 'aiagent · Задача для черновика' : editing ? 'aiagent · Что изменить?' : 'aiagent · Что проверить?',
+            prompt: (draft ? '' : 'Отправить · ') + scope + ' · сервер ' + connection.origin,
+            value: draft || editing ? undefined : 'Найди ошибки и предложи проверки.',
             validateInput: value => !value.trim() || value.length > 4_000 ? 'Опишите задачу, до 4000 символов.' : undefined,
         });
         if (!instruction) return;
+        const task = {...payload, agent: selected.id, instruction: instruction.trim()};
+        if (draft && !await confirmDraft(connection.origin, selected.label, task, scope)) return;
         await beforeSend();
-
+        if (draft) {
+            const url = await window.withProgress({
+                location: vscode.ProgressLocation.Notification, title: 'aiagent · Создаю черновик',
+            }, () => client.createDraft(task));
+            if (!await vscode.env.openExternal(vscode.Uri.parse(url))) {
+                throw new Error('Черновик создан, но браузер не открылся. Проверьте браузер по умолчанию.');
+            }
+            return;
+        }
         return window.withProgress({
             location: vscode.ProgressLocation.Notification, title: 'aiagent · ' + selected.label, cancellable: true,
         }, async (progress, cancellation) => {
@@ -126,8 +151,7 @@ function activate(context) {
             const subscription = cancellation.onCancellationRequested(() => controller.abort());
             try {
                 progress.report({message: 'Ожидаю ответ модели…'});
-                const result = await client.run({...payload, agent: selected.id, instruction: instruction.trim()}, controller.signal,
-                message => progress.report({message}));
+                const result = await client.run(task, controller.signal, message => progress.report({message}));
                 return cancellation.isCancellationRequested ? undefined : result;
             } catch (error) {
                 if (!controller.signal.aborted) throw error;
@@ -137,7 +161,7 @@ function activate(context) {
         });
     }
 
-    async function run(mode) {
+    async function run(mode, draft = false) {
         if (!vscode.workspace.isTrusted) throw new Error('Откройте доверенное рабочее пространство.');
         const editor = window.activeTextEditor;
         if (!editor || editor.document.uri.scheme === 'aiagent') throw new Error('Откройте файл с кодом.');
@@ -154,12 +178,14 @@ function activate(context) {
         const name = path.basename(doc.uri.path) || 'Фрагмент';
         const eol = doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
         if (!code.trim()) throw new Error('В файле или выделении нет кода.');
+        if (draft && code.includes('\0')) throw new Error('Выберите текстовый фрагмент кода.');
         if (code.length > CODE_LIMIT) throw new Error('Выделите фрагмент до 60 000 символов.');
 
+        const scope = wholeFile ? 'Файл целиком · ' + name : 'Выделение из ' + name + ' со строки ' + (range.start.line + 1);
         const answer = await requestCode({mode, filename: name, language: doc.languageId, code, start_line: range.start.line + 1},
-            (wholeFile ? 'Отправить файл ' : 'Отправить выделение из ') + name, () => {
+            scope, () => {
                 if (!matchesSnapshot(doc, snapshot)) throw new Error('Файл изменился. Запустите запрос заново.');
-            });
+            }, draft);
         if (answer === undefined) return;
         if (mode === 'review') return showAnswer(answer);
 
@@ -209,13 +235,13 @@ function activate(context) {
             offer.resources);
     }
 
-    async function runProject(uri, selection) {
+    async function runProject(uri, selection, draft = false) {
         if (!vscode.workspace.isTrusted) throw new Error('Откройте доверенное рабочее пространство.');
-        const target = await chooseProject(uri, selection);
+        const target = await chooseProject(uri, selection, draft);
         if (!target) return;
         const files = await readProject(target.uris);
         const answer = await requestCode({mode: target.mode, files: files.map(file => file.input)},
-            'Отправить выбранные файлы (' + files.length + ')', () => currentDocuments(files));
+            'Выбранные файлы (' + files.length + ')', () => currentDocuments(files), draft);
         if (answer === undefined) return;
         if (target.mode === 'project_review') return showAnswer(answer);
 
@@ -298,7 +324,9 @@ function activate(context) {
         },
         review: () => run('review'),
         edit: () => run('edit'),
-        project: runProject,
+        openDraft: () => run('review', true),
+        project: (uri, selection) => runProject(uri, selection),
+        openProjectDraft: (uri, selection) => runProject(uri, selection, true),
         projectPreview: () => proposal?.kind === 'project' && openProjectPreview(proposal),
         applyProject,
         apply: uri => {

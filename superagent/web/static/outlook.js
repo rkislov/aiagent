@@ -1,8 +1,14 @@
-'use strict';
+import {agentOption, draftLink} from './office-draft.mjs?v=1';
 
 const element = id => document.getElementById(id);
+const chat = draftLink(element('draft-link'));
 const tokenKey = 'aiagent-outlook-token';
 const bodyLimit = 60000;
+const tasks = {
+  summary: 'Кратко изложи суть письма, основные сведения и вопросы отправителя.',
+  triage: 'Определи тему, приоритет и требуется ли ответ. Перечисли задачи, сроки и ответственных, которые явно указаны. Отдельно отметь, что нужно уточнить.',
+  reply: 'Составь короткий черновик ответа, готовый к копированию. Не давай обещаний за пользователя.',
+};
 
 let token = '';
 let currentMail = null;
@@ -55,13 +61,17 @@ function syncControls() {
   element('analysis').hidden = !token;
   element('disconnect').hidden = !token;
   element('stop').hidden = !analysis;
-  element('analyze').disabled = Boolean(analysis) || !element('model').value ||
-    !(hosted ? currentMail?.payload : element('pasted-mail').value.trim());
+  const ready = !analysis && (hosted ? currentMail?.payload : element('pasted-mail').value.trim());
+  element('analyze').disabled = !ready || !element('model').value;
+  element('open-chat').disabled = !ready || !element('agent').value;
+  for (const id of ['agent', 'model']) element(id).disabled = Boolean(analysis) || !element(id).value;
+  for (const id of ['mode', 'instruction']) element(id).disabled = Boolean(analysis);
 }
 
 function clearResult() {
   analysis?.abort();
   analysis = null;
+  chat.clear();
   element('answer').textContent = '';
   element('result').hidden = true;
   element('copy').textContent = 'Скопировать';
@@ -89,13 +99,19 @@ function showMail(payload) {
   }));
 }
 
+function mailChanged() {
+  return hosted && currentMail?.itemId !== Office.context.mailbox.item?.itemId;
+}
+
 async function readMail() {
   const version = ++mailVersion;
+  const item = Office.context.mailbox.item;
+  const changed = currentMail && mailChanged();
+  if (changed) element('instruction').value = '';
   currentMail = null;
   clearResult();
   error();
   element('mail-preview').hidden = true;
-  const item = Office.context.mailbox.item;
   if (!item || item.itemType !== Office.MailboxEnums.ItemType.Message) {
     status('Откройте письмо в Outlook.');
     return;
@@ -132,7 +148,7 @@ async function readMail() {
     };
     currentMail = {itemId: item.itemId, payload};
     showMail(payload);
-    status('Письмо готово к анализу.');
+    status(changed ? 'Открыто другое письмо. Проверьте его перед продолжением.' : 'Письмо готово к анализу.');
   } catch (failure) {
     if (version === mailVersion) {
       status('Письмо недоступно.');
@@ -147,11 +163,24 @@ async function connect(credential, remember) {
   const result = await request('models', {credential});
   const select = element('model');
   select.replaceChildren(...result.models.map(model => new Option(model, model)));
+  const agents = element('agent');
+  agents.replaceChildren(new Option('Загружаю агентов…', ''));
   token = credential;
   storeToken(remember ? credential : '');
   element('token').value = '';
   syncControls();
   if (!result.models.length) error('Подключите разговорную модель в настройках aiagent.');
+  // Direct analysis can already be used, even if the agent list is unavailable.
+  try {
+    const data = await request('agents', {credential});
+    if (token !== credential) return;
+    agents.replaceChildren(...data.agents.map(agentOption));
+    if (!data.agents.length) agents.add(new Option('Нет доступных агентов', ''));
+  } catch {
+    if (token !== credential) return;
+    agents.replaceChildren(new Option('Не удалось загрузить агентов', ''));
+  }
+  syncControls();
 }
 
 element('connect').addEventListener('submit', async event => {
@@ -170,6 +199,7 @@ element('connect').addEventListener('submit', async event => {
 
 element('disconnect').addEventListener('click', () => {
   token = '';
+  element('instruction').value = '';
   storeToken('');
   clearResult();
   error();
@@ -186,15 +216,15 @@ element('stop').addEventListener('click', () => {
   status('Ожидание остановлено.');
 });
 
-element('analysis').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (analysis || !token) return;
-  if (hosted && currentMail?.itemId !== Office.context.mailbox.item?.itemId) {
+async function analyze(inChat) {
+  if (analysis || !token || !element(inChat ? 'agent' : 'model').value) return;
+  if (mailChanged()) {
     await readMail();
-    status('Открыто другое письмо. Проверьте его и запустите анализ.');
     return;
   }
-  const payload = hosted ? currentMail?.payload : {body: element('pasted-mail').value.trim()};
+  const payload = hosted ? currentMail?.payload : {
+    subject: '', sender: '', body: element('pasted-mail').value.trim(), attachments: [], truncated: false,
+  };
   if (!payload?.body && !payload?.subject && !payload?.attachments?.length) {
     error('В письме нет данных для анализа.');
     return;
@@ -204,13 +234,25 @@ element('analysis').addEventListener('submit', async event => {
   const controller = new AbortController();
   analysis = controller;
   syncControls();
-  status('Модель анализирует письмо…');
+  status(inChat ? 'Готовлю черновик…' : 'Модель анализирует письмо…');
   try {
-    const result = await request('analyze', {
-      draft: {...payload, mode: element('mode').value, model: element('model').value},
-      signal: controller.signal,
-    });
+    const mode = element('mode').value;
+    const draft = inChat ? {
+      agent: element('agent').value,
+      message: [tasks[mode], element('instruction').value.trim()].filter(Boolean).join('\n\n'),
+      mail: payload,
+    } : {...payload, mode, model: element('model').value};
+    const result = await request(inChat ? 'drafts' : 'analyze', {draft, signal: controller.signal});
     if (analysis !== controller) return;
+    if (mailChanged()) {
+      await readMail();
+      return;
+    }
+    if (inChat) {
+      chat.open(result);
+      status('Черновик готов. Проверьте и отправьте его в чате.');
+      return;
+    }
     element('answer').textContent = result.answer;
     element('result').hidden = false;
     status('Анализ готов.');
@@ -220,13 +262,26 @@ element('analysis').addEventListener('submit', async event => {
       token = '';
       storeToken('');
     }
-    status('Анализ не завершён.');
+    status(inChat ? 'Не удалось открыть черновик.' : 'Анализ не завершён.');
     error(failure.message);
   } finally {
     if (analysis === controller) {
       analysis = null;
       syncControls();
     }
+  }
+}
+
+element('analysis').addEventListener('input', chat.clear);
+element('analysis').addEventListener('submit', event => {
+  event.preventDefault();
+  analyze(false);
+});
+element('open-chat').addEventListener('click', () => analyze(true));
+element('draft-link').addEventListener('click', event => {
+  if (mailChanged()) {
+    event.preventDefault();
+    readMail();
   }
 });
 

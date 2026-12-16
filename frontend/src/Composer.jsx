@@ -3,7 +3,7 @@ import TokenBudget from './TokenBudget';
 import {estimateTokens} from './token-budget';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
-import {Files, ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
+import {FileText, Files, ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
@@ -47,7 +47,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -265,8 +265,16 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
       : onSetupPrivacy ? <>Выберите модель обезличивания <button type="button" onClick={onSetupPrivacy}>Подключения → Модели</button></>
       : 'Попросите администратора выбрать модель для приватных процессов.'}
   </div>}
-  {!enqueue&&!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}>{file.local?<span>{file.name}</span>:<a href={file.url}>{file.name}</a>}<button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
-   {!privateMode&&<label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
+  {!enqueue&&!!files.length&&<div className="document-previews">
+   {files.map(file=><span key={file.id}>
+    <FileText size={17} aria-hidden="true"/>
+    {file.local?<span title={file.name}>{file.name}</span>:<a href={file.url} title={file.name}>{file.name}</a>}
+    <button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>{
+      setFiles(current=>current.filter(f=>f.id!==file.id));
+      if(initialFiles.some(f=>f.id===file.id))onRemoveInitial?.(file.id);
+    }}><X size={14}/></button>
+   </span>)}
+   {!privateMode&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
   </div>}
   {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>
