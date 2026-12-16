@@ -9,24 +9,35 @@ export function artifactUrl(file) {
 }
 
 export function answerArtifacts(messages) {
-  const answers = new Map();
-  let pending = new Map();
+  const filesByAnswer = new Map();
+  const movedToAnswer = new Set();
+  let toolRows = [];
+  const pending = new Map();
   for (const [index, message] of messages.entries()) {
-    if (message.role === 'user') pending = new Map();
+    if (message.role === 'user') {
+      pending.clear();
+      toolRows = [];
+    }
     if (message.role === 'tool' && message.status === 'ok' && artifactSkills.has(message.skill)) {
       const file = message.output?.file;
-      if (artifactUrl(file)) pending.set(file.id, file);
+      if (artifactUrl(file)) {
+        pending.set(file.id, file);
+        toolRows.push(index);
+      }
     }
     if (message.role === 'assistant' && message.messageId) {
       for (const file of message.files || []) {
         if (artifactUrl(file)) pending.set(file.id, file);
       }
       if (!pending.size) continue;
-      answers.set(index, Array.from(pending.values()));
-      pending = new Map();
+      filesByAnswer.set(index, Array.from(pending.values()));
+      // Until an answer is saved, the tool result is the only download available.
+      for (const row of toolRows) movedToAnswer.add(row);
+      toolRows = [];
+      pending.clear();
     }
   }
-  return answers;
+  return {filesByAnswer, movedToAnswer};
 }
 
 export function resolveSandboxLink(url, files) {

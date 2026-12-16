@@ -1,6 +1,6 @@
 import React from 'react';
-import {Elapsed} from './Progress';
-import {Globe,Search,BookOpen,Mail,Calendar,FileText,ImagePlus,Presentation,Sparkles,ShieldCheck,Settings2,ChevronDown,Check,FolderOpen,XCircle} from 'lucide-react';
+import Progress, {Elapsed} from './Progress';
+import {ArrowRight,Globe,Search,BookOpen,Mail,Calendar,FileText,ImagePlus,Presentation,Sparkles,ShieldCheck,Settings2,ChevronDown,Check,FolderOpen,XCircle} from 'lucide-react';
 
 const labels={office_redline:'Рецензирование Word',office_compare_redline:'Сравнение с исправлениями Word',shodan_check:'Проверка инвентаря в Shodan',web_search:'Поиск в интернете',web_read:'Чтение страницы',rss_read:'Чтение RSS',imap_read:'Чтение почты',caldav_read:'Чтение календаря',office_create:'Создание документа',office_read:'Чтение документа',office_edit:'Изменение документа',office_compare:'Сравнение документов',office_list:'Личные документы',image_generate:'Генерация изображения',knowledge_search:'Поиск в базе знаний',knowledge_index:'Добавление знаний',knowledge_list:'Подключённые базы знаний',knowledge_forget:'Обновление базы знаний',dialog_search:'Поиск по диалогам',schedule_save:'Настройка расписания'};
 Object.assign(labels, {presentation_create: 'Презентация PowerPoint', garant_search: 'Поиск в ГАРАНТе',
@@ -22,20 +22,25 @@ export const stageLabels = {thinking: 'Обдумываю запрос', analysi
   office_create: 'Собираю документ', office_redline: 'Проверяю и сохраняю правки Word', office_compare_redline: 'Сравниваю версии Word',
   web_search: 'Ищу в интернете', web_read: 'Читаю веб-страницу', image_generate: 'Генерирую изображение'};
 
-export default function SkillActivity({steps, started, active, outcome, stopping}) {
-  if (!steps.length) return null;
-  const current = steps.at(-1);
-  const title = stopping ? 'Останавливаю запуск…' : active ? stageLabels[current] || skillLabel(current) :
+export default function SkillActivity({steps, started, active, outcome, stopping, reconnecting, onDetach}) {
+  if (!steps.length && !onDetach) return null;
+  const current = steps.at(-1) || 'thinking';
+  const title = stopping ? 'Останавливаю запуск…' : reconnecting ? 'Восстанавливаю связь…' : active ? stageLabels[current] || skillLabel(current) :
     outcome === 'stopped' ? 'Запуск остановлен' : 'Этапы работы';
   const process = ['thinking', 'analysis', 'writing', 'waiting'].includes(current);
-  return <details className="agent-activity floating-tile">
-    <summary>
-      {active ? (current === 'waiting' ? <ShieldCheck size={19}/> : process ? <Sparkles size={19} className="model-breath"/> : <SkillIcon active skill={current}/>) : outcome ? <XCircle size={18}/> : <Check size={18}/>}
-      <strong role={active ? 'status' : undefined}>{title}</strong>
-      {active && current !== 'waiting' && <span className="activity-dots" aria-hidden="true"><i/><i/><i/></span>}
-      {active && started && <Elapsed started={started}/>}
-      <ChevronDown size={16} className="activity-chevron" aria-hidden="true"/>
-    </summary>
-    <ol>{steps.map((step, index) => <li key={index}>{stageLabels[step] || skillLabel(step)}</li>)}</ol>
-  </details>;
+  return <div className="activity-panel floating-tile">
+    <details className="agent-activity">
+      <summary>
+        {active ? (current === 'waiting' ? <ShieldCheck size={19}/> : process ? <Sparkles size={19} className="model-breath"/> : <SkillIcon active skill={current}/>) : outcome ? <XCircle size={18}/> : <Check size={18}/>}
+        <strong role={active ? 'status' : undefined}>{title}</strong>
+        {active && started && <Elapsed started={started}/>}
+        <ChevronDown size={16} className="activity-chevron" aria-hidden="true"/>
+      </summary>
+      <ol>{steps.map((step, index) => <li key={index}>{stageLabels[step] || skillLabel(step)}</li>)}</ol>
+    </details>
+    {onDetach && <button type="button" className="chat-detach" disabled={stopping} onClick={onDetach}>
+      Оставить в фоне <ArrowRight size={14}/>
+    </button>}
+    {active && current !== 'waiting' && <Progress label={title}/>}
+  </div>;
 }

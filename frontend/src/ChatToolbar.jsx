@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Archive, ArchiveRestore, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import {Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
 import ChatSettings from './ChatSettings';
 
 export function NavigationToggle({open, onToggle}) {
@@ -45,15 +45,15 @@ export default function ChatToolbar({
     setPanel(current => current === next ? null : next);
   }
 
-  return <header className="chat-header relative flex flex-wrap items-center gap-2.5 rounded-2xl" ref={toolbar}>
+  return <header className="chat-header floating-tile relative flex flex-wrap items-center gap-2.5 rounded-2xl" ref={toolbar}>
     <NavigationToggle open={menuOpen} onToggle={onToggleMenu}/>
     <div className="chat-heading min-w-0 flex-1">
       <h1 title={title}>{title || (legacy ? 'Диалог агента' : 'Новый диалог')}</h1>
       {project?<button className="project-label" onClick={onProject} disabled={busy} title="Открыть проекты">{project.title} · {privateMode?'Контекст отключён':agent?.display_name||'Проект'}</button>:
-        agent && !privateMode && <p title={agent.display_name}>{agent.display_name}</p>}
+        <p>{privateMode ? 'Приватный режим' : agent?.display_name || 'Ассистент'}</p>}
     </div>
     <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
-      {project&&!privateMode&&<button type="button" disabled={busy} className="chat-toolbar-button" title="Новый диалог в проекте" onClick={onNewProjectChat}><Plus size={17}/><span>В проекте</span></button>}
+      {project&&!privateMode&&<button type="button" disabled={busy} className="chat-toolbar-button" aria-label="Новый диалог в проекте" title="Новый диалог в проекте" onClick={onNewProjectChat}><FolderPlus size={17}/><span>В проекте</span></button>}
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
         onClick={() => toggle('history')}><History size={17}/><span>История</span></button>

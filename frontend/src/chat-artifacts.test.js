@@ -11,8 +11,9 @@ test('lists all saved files after their answer without including read sources or
     create(second), create(document), {role: 'assistant', text: 'Работаю'},
     {role: 'assistant', messageId: 7}, {role: 'user'}, {role: 'assistant', messageId: 8},
     {role: 'user'}, {...create(second), status: 'error'}, {role: 'assistant', messageId: 9}];
-  const result = answerArtifacts(turn);
-  assert.deepEqual([...result.entries()], [[6, [document, second]]]);
+  const {filesByAnswer, movedToAnswer} = answerArtifacts(turn);
+  assert.deepEqual([...movedToAnswer], [1, 3, 4]);
+  assert.deepEqual([...filesByAnswer.entries()], [[6, [document, second]]]);
 });
 
 test('maps a sandbox link only to a unique real filename from that answer', () => {
@@ -21,4 +22,12 @@ test('maps a sandbox link only to a unique real filename from that answer', () =
   assert.equal(resolveSandboxLink('sandbox:/mnt/data/other.docx', [document]), '');
   assert.equal(resolveSandboxLink(url, [document, {...document, id: second.id}]), '');
   assert.equal(artifactUrl({...document, id: '../invalid'}), '');
+});
+
+test('keeps unsaved and interrupted downloads in place, even if a later request returns the same file', () => {
+  const turn = [create(document), {role: 'assistant', text: 'Пишу'}, {role: 'user'},
+    create(document), {role: 'assistant', messageId: 3}, create(second)];
+  const {filesByAnswer, movedToAnswer} = answerArtifacts(turn);
+  assert.deepEqual([...movedToAnswer], [3]);
+  assert.deepEqual([...filesByAnswer], [[4, [document]]]);
 });

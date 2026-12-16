@@ -1,3 +1,4 @@
+import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import Projects from './Projects';
 import PromptLibrary from './PromptLibrary';
@@ -77,12 +78,13 @@ function CodeEditor({value, onChange, language = 'python'}) {
 
 const mobileViewport = '(max-width:760px)';
 const navigationKey = 'aiagent-navigation-mode';
-function savedNavigationMode() {
+const chatNavigationKey = 'aiagent-chat-navigation';
+function savedNavigationMode(key = navigationKey, fallback = 'rail') {
   try {
-    const mode = localStorage.getItem(navigationKey);
-    if (mode === 'closed' || mode === 'expanded') return mode;
+    const mode = localStorage.getItem(key);
+    if (['closed', 'expanded', 'rail'].includes(mode)) return mode;
   } catch {}
-  return 'rail';
+  return fallback;
 }
 
 function App({accountMenu}) {
@@ -116,7 +118,7 @@ function App({accountMenu}) {
   }
   useEffect(() => {if (['chat', 'folders','projects'].includes(page)) loadFolders().catch(reportError);}, [page]);
   const [messages, setMessages] = useState([]), [session, setSession] = useState(null), [sessions, setSessions] = useState([]);
-  const filesByAnswer = useMemo(() => answerArtifacts(messages), [messages]);
+  const {filesByAnswer, movedToAnswer} = useMemo(() => answerArtifacts(messages), [messages]);
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [privateMode, setPrivateMode] = useState(false);
@@ -156,8 +158,10 @@ function App({accountMenu}) {
   const [desktopMenu, setDesktopMenu] = useState(savedNavigationMode);
   const [mobileMenu, setMobileMenu] = useState('closed');
   const [mobile, setMobile] = useState(() => matchMedia(mobileViewport).matches);
-  const menuMode = mobile ? mobileMenu : desktopMenu;
-  const setMenuMode = mobile ? setMobileMenu : setDesktopMenu;
+  const [chatMenu, setChatMenu] = useState(() => savedNavigationMode(chatNavigationKey, 'closed'));
+  const menuMode = mobile ? mobileMenu : page === 'chat' ? chatMenu : desktopMenu;
+  const setMenuMode = mobile ? setMobileMenu : page === 'chat' ? setChatMenu : setDesktopMenu;
+  useEffect(() => {try {localStorage.setItem(chatNavigationKey, chatMenu);} catch {}}, [chatMenu]);
   const menuOpen = menuMode !== 'closed';
   const [composerRevision, setComposerRevision] = useState(0);
   const [sidebarGroups, setSidebarGroups] = useState(() => {
@@ -190,7 +194,7 @@ function App({accountMenu}) {
   const toggleMenu = () => setMenuMode(current => current === 'closed' ? 'rail' : 'closed');
   const resizeMenu = () => setMenuMode(current => current === 'expanded' ? 'rail' : 'expanded');
   const dialogLoad=useRef(0);
-  const activeRun = useRef(null), bottom = useRef(null), form = useRef(null);
+  const activeRun = useRef(null), form = useRef(null);
   const [stopping, setStopping] = useState(false);
   const usableModels=workspace.models.filter(m=>workspace.providers?.some(p=>p.name===m.split(':')[0]&&p.configured));
   const plainModel=chatModel||usableModels.find(m=>!m.startsWith('demo:'))||usableModels[0]||'demo:office';
@@ -233,7 +237,6 @@ function App({accountMenu}) {
   const notify = text => {setToast(text); setTimeout(() => setToast(''), 3500);};
   useEffect(() => {refresh().catch(reportError);}, []);
   useEffect(() => {api('/conversations').then(setSessions).catch(reportError);}, [workspace.agents.length,busy]);
-  useEffect(() => {bottom.current?.scrollIntoView({behavior: 'smooth'});}, [messages]);
   function navigate(value, preset = null) {
     if (activeRun.current?.private && value !== 'chat') return;
     if (busy && value !== 'operations' && value !== 'chat') return;
@@ -807,7 +810,7 @@ function App({accountMenu}) {
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
         {!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
         <div className={freshChat ? 'chat-stage chat-stage-empty' : 'chat-stage'}>
-        <div className="chat-scroll">
+        <ChatScroll session={session} empty={freshChat}>
           {courtRequest && <KadChrome request={courtRequest} busy={busy} onFile={readCourtAct} onCancel={() => finishCourtRequest(true)}/>}
           {!privateMode && attachedContext && <details className="floating-tile rounded-xl border p-3 mx-auto my-2 max-w-3xl">
             <summary>Подключённый контекст · {attachedContext.source.title}</summary>
@@ -822,13 +825,10 @@ function App({accountMenu}) {
 {filesByAnswer.has(i) && <ArtifactLinks files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
 {m.private && <PrivateAnswer result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
-{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
-        </div>
-        {canDetach&&!privateMode&&<div className="chat-detach">
-          {reconnecting&&<span role="status">Восстанавливаю связь…</span>}
-          <button type="button" className="studio-link" disabled={stopping} onClick={detachRun}>Оставить в фоне <ArrowRight size={14}/></button>
-        </div>}
-        <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}/>
+{m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks output={m.output}/>}</div>)}</div>}
+        </ChatScroll>
+        <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
+          reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>
         <Composer showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>

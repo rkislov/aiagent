@@ -1,21 +1,28 @@
 import React from 'react';
-import {Download} from 'lucide-react';
+import {Download, FileText, FileSpreadsheet, Presentation, Image} from 'lucide-react';
 import {artifactUrl} from './chat-artifacts';
 
 export default function ArtifactLinks({output, files}) {
   const artifacts = (files || [output?.file]).filter(artifactUrl);
   if (!artifacts.length) return null;
   return <div className="artifact-result" aria-label={files ? 'Подготовленные файлы' : undefined}>
-    {files && <strong>Подготовленные файлы</strong>}
+    {artifacts.length > 1 && <strong>Подготовленные файлы</strong>}
     {artifacts.map(file => {
       const url = artifactUrl(file);
+      const Icon = file.extension === 'png' ? Image : file.extension === 'xlsx' ? FileSpreadsheet :
+        file.extension === 'pptx' ? Presentation : FileText;
       return <React.Fragment key={file.id}>
-        {!files && file.extension === 'png' && <img src={url} alt="Сгенерированное изображение"/>}
-        <a className="button secondary max-w-full" href={url} download={file.name}>
-          <Download size={16} className="shrink-0"/>Скачать {file.name}
-        </a>
-        {['docx', 'xlsx', 'pptx'].includes(file.extension) &&
-          <a className="button secondary" href={'/api/files/' + file.id + '/pdf'} download>Скачать в PDF</a>}
+        {file.extension === 'png' && <img src={url} alt="Сгенерированное изображение"/>}
+        <div className="artifact-card">
+          <a className="artifact-file" href={url} download={file.name} aria-label={'Скачать ' + file.name} title={file.name}>
+            <Icon size={20} aria-hidden="true"/>
+            <span>{file.name}<small>Скачать файл</small></span>
+            <Download size={16} aria-hidden="true"/>
+          </a>
+          {['docx', 'xlsx', 'pptx'].includes(file.extension) &&
+            <a className="artifact-pdf" href={'/api/files/' + file.id + '/pdf'} download
+              title="Скачать в PDF" aria-label={'Скачать в PDF · ' + file.name}>PDF</a>}
+        </div>
       </React.Fragment>;
     })}
   </div>;
