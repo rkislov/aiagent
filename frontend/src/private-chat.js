@@ -74,7 +74,7 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, model, reasoning, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
   if (!model || model.startsWith('demo:')) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
@@ -112,7 +112,7 @@ export async function privateChat({api, run, task, files, model, stage, connecti
   const {message} = draft.payload();
   stage('2/3 · Выполняю запрос с обезличенным текстом');
   // Wait for the ID even on Stop so that an already accepted job can be cancelled.
-  const started = await api('/privacy/runs', post({model, message}));
+  const started = await api('/privacy/runs', post({model, message, ...(reasoning == null ? {} : {reasoning})}));
   run.id = started.run_id;
   if (signal.aborted) {
     await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});

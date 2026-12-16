@@ -1,3 +1,5 @@
+import {slashQuery} from './PromptLibrary';
+import {Brain, Library} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
@@ -12,7 +14,7 @@ const dictationStatus = {
 };
 
 const noFiles = [];
-export default function Composer({input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -150,6 +152,8 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
  }
  async function submit(e){
   e?.preventDefault();
+  const query=slashQuery(input);
+  if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
   if(privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
@@ -194,14 +198,21 @@ export default function Composer({input,setInput,busy,agent,send,stop,stopping=f
    <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
    <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
   </>}
+  {slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined} readOnly={dictating||(privateMode&&busy)} onChange={e=>setInput(e.target.value)}
    placeholder={privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":"Напишите сообщение…"} rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
+   <button type="button" aria-label="Библиотека промптов" title="Библиотека промптов · /" className="composer-tool" disabled={busy||loading||dictating}
+     onClick={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}><Library size={17}/></button>
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
      disabled={busy||loading||dictating} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
+   <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
+     aria-label="Рассуждение" aria-pressed={reasoning===true} title={switchable?'Рассуждение · '+(reasoning===null?'как у модели':reasoning?'включено':'выключено'):'Режим задаёт модель. Выбрать другую модель'}
+     onClick={()=>{if(!switchable){onChooseModel();return;}setReasoning(reasoning!==true);}}>
+     <Brain size={17}/><span>{!switchable?'Рассуждение · модель':reasoning===null?'Рассуждение · авто':reasoning?'Рассуждение':'Без рассуждения'}</span></button>
    {privateMode?<button type="button" className="composer-tool" aria-label="Прикрепить документ" title="TXT или DOCX · до 30 МиБ"
      disabled={busy||files.length>=12} onClick={()=>filePicker.current?.click()}><Paperclip size={18}/></button>:<>
    <details ref={attachments} className="composer-attachments" onKeyDown={event=>{

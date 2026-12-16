@@ -143,6 +143,7 @@ export default function QuickActions({api, agents, onRun, disabled, reportError}
             placeholder="Выберите или введите название" onChange={event => change('category', event.target.value)}/></label>
           <datalist id="quick-action-category-names">{categories.map(name => <option key={name} value={name}/>)}</datalist>
           <label>Текст запроса<textarea required maxLength={4000} rows={5} value={editing.action.prompt} onChange={event => change('prompt', event.target.value)}/></label>
+          <small>{'Добавьте {{Тема}} или {{Формат:Список|Таблица}}, чтобы перед отправкой заполнить поля и проверить черновик.'}</small>
           <details className="quick-action-options"><summary>Дополнительно</summary>
             <label>Краткое описание<input maxLength={160} value={editing.action.description} onChange={event => change('description', event.target.value)}/></label>
             <label>При нажатии<select value={editing.action.mode} onChange={event => change('mode', event.target.value)}>

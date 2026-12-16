@@ -26,6 +26,8 @@ class OllamaProvider(OpenAIProvider):
         try:
             with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 body = {"model": self.model, "messages": messages, "stream": True}
+                if self.reasoning is not None:
+                    body["think"] = self.reasoning
                 if tools:
                     body["tools"] = tools
                 with client.stream("POST", f"{self.base_url}/api/chat", json=body) as response:

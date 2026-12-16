@@ -68,6 +68,9 @@ class WebSetting(StrictModel):
 
 
 class ChatRequest(StrictModel):
+    reasoning: bool | None = None
+    project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
+    project_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     agent: str | None = None
     conversation: bool = False
     connections: list[str] | None = Field(default=None, max_length=len(CONNECTIONS))
@@ -97,6 +100,7 @@ class ChatRequest(StrictModel):
 
 
 class MaskedDocumentRequest(StrictModel):
+    reasoning: bool | None = None
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$", max_length=256)
     message: str = Field(min_length=1, max_length=100_000)
 
@@ -435,6 +439,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_agent_catalog(app, owner.root, service, registry_lock)
     from superagent.web.quick_actions import register_quick_actions
     register_quick_actions(app, service, registry_lock)
+    from superagent.web.projects import register_projects, current_project, bind_project
+    from superagent.web.prompts import register_prompts
+    register_projects(app, service, streams_lock, active_chat_sessions)
+    register_prompts(app, service)
     from superagent.web.reuse import register_reuse
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history
@@ -988,7 +996,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         with registry_lock:
             service.registry.scan()
             from superagent.core.chat_connections import available
-            from superagent.core.providers.capabilities import supports_chat
+            from superagent.core.providers.capabilities import supports_chat, supports_reasoning_toggle
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             shared = service.registry.shared_store
@@ -999,6 +1007,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
+                    "reasoning_models": [f"{name}:{m}" for name,p in providers.items() for m in p.models if supports_reasoning_toggle(p,m)],
                     "models": [f"{name}:{m}" for name, p in providers.items() for m in p.models if supports_chat(p,m)],
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 
@@ -1132,8 +1141,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.integrations.smart_folders import SmartFolders
         memory=service.runner.conversation_memory()
         available={c['id'] for c in Knowledge(service.root).collections()}
+        project = current_project(service, session_id)
         folders = memory.folders(session_id)
-        return {'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
+        if project:
+            folders = [key for key in folders if key in project['folders']]
+        return {**({'project': project} if project else {}), 'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
                 'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
                 'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else [],
                 'context': memory.attached_context(session_id)}
@@ -1149,6 +1161,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             memory.knowledge(session_id,Knowledge(service.root).validate_collections(draft.knowledge_collections))
         if draft.smart_folders is not None:
             from superagent.integrations.smart_folders import SmartFolders
+            project = current_project(service, session_id)
+            if project and set(draft.smart_folders) - set(project['folders']):
+                raise ValueError('Сначала добавьте папку в проект.')
             memory.folders(session_id, [row['id'] for row in SmartFolders(service.root).select(draft.smart_folders)])
         return {'web_enabled': memory.web(session_id, draft.web_enabled), 'memory_enabled': memory.memory_enabled(session_id, draft.memory_enabled),
                 'knowledge_collections':memory.knowledge(session_id),
@@ -1402,6 +1417,22 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
+        if draft.project_id and (not draft.conversation or masked_document or source != 'chat'):
+            raise ValueError('Проект доступен только в обычном веб-диалоге.')
+        override = None
+        if draft.reasoning is not None:
+            from superagent.core.providers.capabilities import supports_reasoning_toggle
+            from superagent.core.providers.factory import make_provider
+            from superagent.core.providers.pool import resolve_provider
+            ref = selected_agent.model if selected_agent and not selected_agent.name.startswith('shared_') else draft.model
+            name, model_id = ref.split(':', 1)
+            endpoint = resolve_provider(service.config, name)
+            if (source != 'chat' or not draft.conversation or draft.legal_practice or not endpoint
+                    or not supports_reasoning_toggle(endpoint, model_id)):
+                raise ValueError('Модель не поддерживает переключение рассуждения. Выберите автоматический режим.')
+            override = make_provider(ref, service.config)
+            override.reasoning = draft.reasoning
+        check_project = draft.conversation and (draft.project_id or draft.session_id)
         draft.session_id = draft.session_id or uuid4().hex
         session_key = (service.root, '__conversation__' if draft.conversation else draft.agent, draft.session_id)
         with streams_lock:
@@ -1411,6 +1442,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 raise HTTPException(429, "Too many active runs")
             if draft.transport == 'poll' and len(poll_runs) >= 64:
                 raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
+            project = bind_project(service, draft) if check_project else None
             active_streams.add(cancellation)
             active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
@@ -1472,9 +1504,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                         preview = photo_preview(photo_store, photo_id)
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
                 if masked_document:
-                    run = service.runner.run_masked_document(draft.message, draft.model, cancellation)
+                    run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)
                 with closing(run):
@@ -1575,7 +1607,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):
         request.state.masked_document = True
         response = await chat(ChatRequest(
-            model=draft.model, message=draft.message, conversation=True, transport='poll',
+            model=draft.model, message=draft.message, reasoning=draft.reasoning, conversation=True, transport='poll',
             connections=[], web_enabled=False, knowledge_collections=[],
         ), request)
         response.status_code = 202

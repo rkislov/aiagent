@@ -11,7 +11,7 @@ export function NavigationToggle({open, onToggle}) {
 }
 
 export default function ChatToolbar({
-  privateMode, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
+  reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
@@ -49,9 +49,11 @@ export default function ChatToolbar({
     <NavigationToggle open={menuOpen} onToggle={onToggleMenu}/>
     <div className="chat-heading min-w-0 flex-1">
       <h1 title={title}>{title || (legacy ? 'Диалог агента' : 'Новый диалог')}</h1>
-      {agent && !privateMode && <p title={agent.display_name}>{agent.display_name}</p>}
+      {project?<button className="project-label" onClick={onProject} disabled={busy} title="Открыть проекты">{project.title} · {privateMode?'Контекст отключён':agent?.display_name||'Проект'}</button>:
+        agent && !privateMode && <p title={agent.display_name}>{agent.display_name}</p>}
     </div>
     <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
+      {project&&!privateMode&&<button type="button" disabled={busy} className="chat-toolbar-button" title="Новый диалог в проекте" onClick={onNewProjectChat}><Plus size={17}/><span>В проекте</span></button>}
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
         onClick={() => toggle('history')}><History size={17}/><span>История</span></button>
@@ -79,7 +81,7 @@ export default function ChatToolbar({
       </div>
     </section>}
     {settingsSection && <ChatSettings privateMode={privateMode} initialSection={settingsSection} onClose={onCloseSettings}
-      {...{models, model, setModel, agents, connected, onAgent, busy, sources, selectedSources, onSources, onSettings,
+      {...{reasoningModels, models, model, setModel, agents, connected, onAgent, busy, sources, selectedSources, onSources, onSettings,
         knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory, accountMenu, onLegalPractice}}/>}
   </header>;
 }

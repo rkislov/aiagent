@@ -13,6 +13,8 @@ from .connection import model_connection
 
 
 class OpenAIProvider:
+    reasoning = None
+
     def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True):
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
@@ -38,6 +40,8 @@ class OpenAIProvider:
 
     def _stream(self, messages: list[dict], tools: list[dict]):
         body = {"model": self.model, "messages": messages, "stream": True}
+        if self.reasoning is not None:
+            body["reasoning_effort"] = "medium" if self.reasoning else "none"
         hostname = urlsplit(self.base_url).hostname
         if hostname == 'api.deepseek.com':
             # Tool turns use the non-thinking mode; no hidden reasoning needs replaying.

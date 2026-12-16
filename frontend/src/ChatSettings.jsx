@@ -3,7 +3,7 @@ import {Bookmark, Bot, Plug, Scale, Search, SlidersHorizontal, X} from 'lucide-r
 import ThemeToggle from './ThemeToggle';
 import LegalPractice from './LegalPractice';
 
-export default function ChatSettings({privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
+export default function ChatSettings({reasoningModels=[], privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
   busy, sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
   onManageMemory, accountMenu, onLegalPractice}) {
   const dialog = useRef(null);
@@ -42,13 +42,14 @@ export default function ChatSettings({privateMode, initialSection, onClose, mode
           {active?.id === 'assistant' && <>
             <div className="chat-settings-grid grid gap-3">
               <label>Модель чата<select aria-label="Модель чата" value={model} disabled={busy} onChange={event => setModel(event.target.value)}>
-                {models.map(item => <option key={item}>{item}</option>)}
+                {models.map(item => <option key={item} value={item}>{item}{reasoningModels.includes(item)?' · рассуждение':''}</option>)}
               </select></label>
               {!privateMode && <label>Агент<select aria-label="Подключить агента" value={connected || ''} disabled={busy} onChange={event => onAgent(event.target.value)}>
                 <option value="">Обычный чат</option>
                 {agents.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name}</option>)}
               </select></label>}
             </div>
+            {active?.id==='assistant'&&<small className="muted">У моделей с отметкой «рассуждение» можно менять режим рядом с полем ввода. Включение может увеличить расход токенов и время ответа.</small>}
             {privateMode && <p className="muted">Модель получит только обработанный текст текущего запроса. Агент, источники и история отключены.</p>}
             {!privateMode && connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
           </>}
