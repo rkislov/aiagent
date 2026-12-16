@@ -26,4 +26,5 @@ def configured_provider(name, provider, model_id, config):
     if provider.type not in classes:
         raise ProviderError(f"Unsupported provider type: {provider.type}")
     return classes[provider.type](model_id, provider.base_url, provider.key(), config.model_timeout,
+                                  budget_operations=config._budget_operations,
                                   usage_sink=config._record_usage, model_ref=model, verify_tls=provider.verify_tls)

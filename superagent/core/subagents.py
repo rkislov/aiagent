@@ -14,6 +14,7 @@ from superagent.integrations.office_files import OfficeFiles
 from .contract_team import TeamProgress
 from .guide_tools import prepare_guides
 from .providers.connection import cancel_model_requests
+from .budgets import BudgetExceeded
 from .providers.factory import make_provider
 
 MAX_SECONDS = 120
@@ -220,7 +221,7 @@ class SubagentTeam(TeamProgress):
                 if len(answer) > REPORT_CHARS or any(d.get('partial') or d.get('error') for d in files):
                     output['partial'] = 'Документ или отчёт передан не полностью'
             except Exception as exc:
-                output = {'error': 'Помощник не смог обработать поручение'}
+                output = {'error': str(exc) if isinstance(exc, BudgetExceeded) else 'Помощник не смог обработать поручение'}
                 if isinstance(exc, ValueError) and str(exc) in ('Нет доступных материалов', 'Нет ответа'):
                     output['error'] = str(exc)
                 if getattr(exc, 'status', None) is not None:

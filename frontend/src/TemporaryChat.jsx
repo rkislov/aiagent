@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
 import Markdown from './Markdown';
+import TokenBudget, {useTokenBudget} from './TokenBudget';
+import {contextTokens, estimateTokens} from './token-budget';
 
 const lifetime=60*60*1000;
 
@@ -13,6 +15,13 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
   const [stage,setStage]=useState(''), [error,setError]=useState('');
   const [model,setModel]=useState(initialModel), [privacy,setPrivacy]=useState(initialPrivate);
   const [connection,setConnection]=useState(null);
+  const busy=!!stage;
+  const budget=useTokenBudget(api,null,busy);
+  const context=React.useMemo(()=>contextTokens(history.slice(-20).flatMap(turn=>[
+    {role:'user',text:turn.prompt},{role:'assistant',text:turn.answer}
+  ])),[history]);
+  const serverMask=privacy&&!!connection?.connection;
+  const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask});
   const target=connection?.localModel || connection?.model;
   const close=useRef(onClose);
   close.current=onClose;
@@ -59,7 +68,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
   }
   async function send(e){
     e.preventDefault();
-    if(active.current||!text.trim()||!model)return;
+    if(active.current||disabled)return;
     if(Date.now()>=expires)return end();
     const run={controller:new AbortController()};
     active.current=run;
@@ -102,8 +111,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
   }
-  const busy=!!stage;
-  const disabled=busy||!text.trim()||!model||(privacy&&!target);
+  const disabled=budget.blocked||busy||!text.trim()||!model||(privacy&&!target);
   return <dialog ref={dialog} className="temp-chat" aria-label="Временный чат" onCancel={e=>{e.preventDefault();end();}}
     onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();add(e.dataTransfer.files);}}>
     <header>
@@ -145,5 +153,6 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
         </div>
       </div>
     </form>
+    <TokenBudget budget={budget} estimate={estimate} calls={serverMask?2:1} hasFiles={!!files.length}/>
   </dialog>;
 }

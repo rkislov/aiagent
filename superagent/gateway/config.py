@@ -362,6 +362,7 @@ class Config(StrictModel):
         return tuple((name, p) for name, p in self.providers.items() if p.privacy_model)
 
     _record_usage = PrivateAttr(default=None)
+    _budget_operations = PrivateAttr(default=None)
     embeddings: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     image_generation: ImageGenerationConfig = Field(default_factory=ImageGenerationConfig)
     web_hosts: list[str] = Field(default_factory=lambda: ["localhost", "127.0.0.1", "[::1]"])

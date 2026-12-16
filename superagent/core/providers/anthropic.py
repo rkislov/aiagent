@@ -38,10 +38,10 @@ def anthropic_messages(messages):
 
 
 class AnthropicProvider(OpenAIProvider):
-    def _stream(self, messages, tools):
+    def _stream(self, messages, tools, max_output=None):
         if not self.api_key:
             raise ProviderError("Set ANTHROPIC_API_KEY or configure an API key")
-        body = {"model": self.model, "max_tokens": 4096, "stream": True,
+        body = {"model": self.model, "max_tokens": max_output or 4096, "stream": True,
                 "system": "\n".join(m["content"] for m in messages if m["role"] == "system"),
                 "messages": anthropic_messages(messages)}
         if tools:
@@ -49,6 +49,7 @@ class AnthropicProvider(OpenAIProvider):
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
         content, calls, usage = "", {}, {}
         finished = False
+        truncated = False
         try:
             with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 with stream_model_response(client, f"{self.base_url}/v1/messages", body=body, headers=headers) as response:
@@ -61,6 +62,7 @@ class AnthropicProvider(OpenAIProvider):
                         if data["type"] == "message_start":
                             usage.update(data["message"].get("usage") or {})
                         elif data["type"] == "message_delta":
+                            truncated = (data.get("delta") or {}).get("stop_reason") == "max_tokens"
                             usage.update(data.get("usage") or {})
                         elif data["type"] == "message_stop":
                             finished = True
@@ -89,4 +91,7 @@ class AnthropicProvider(OpenAIProvider):
             message["tool_calls"] = list(calls.values())
         if not content and not calls:
             raise ProviderError("Anthropic returned an empty response")
-        yield {"type": "message", "message": message}
+        event = {"type": "message", "message": message}
+        if max_output and truncated:
+            event["truncated"] = True
+        yield event

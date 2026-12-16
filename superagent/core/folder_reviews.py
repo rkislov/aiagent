@@ -13,6 +13,7 @@ from superagent.integrations.office_files import OfficeFiles
 from superagent.integrations.word_report import report_bytes
 from superagent.schedules import background_workspaces
 
+from .budgets import BudgetExceeded
 from .providers.capabilities import supports_chat
 from .providers.factory import make_provider
 from .providers.pool import resolve_provider
@@ -56,6 +57,17 @@ def batches(fragments):
         yield chunk
 
 
+def partial_findings(reports, reviewed, total, reason):
+    notice = f'{reason} Анализ не завершён. Проверено {reviewed} из {total} частей. Ниже приведены промежуточные выводы.'
+    findings = '\n\n'.join(reports)
+    if len(findings) > MODEL_REPORT_LIMIT:
+        # Leave space for every reviewed section, including the end of the document.
+        limit = MODEL_REPORT_LIMIT // len(reports) - 3
+        findings = '\n\n'.join(text[:limit] + '…' if len(text) > limit else text for text in reports)
+        notice += ' Текст выводов сокращён.'
+    return notice, findings
+
+
 def checked_answer(provider, instructions, task, data, stop):
     if stop.is_set():
         return None
@@ -91,29 +103,35 @@ def review(service, store, job, stop, title, agent):
 
     parts = list(batches(fragments))
     reports = []
+    notices = []
     summary_clipped = False
-    for index, chunk in enumerate(parts, 1):
-        yield {'type': 'phase', 'phase': 'reviewing',
-               'detail': f'Часть {index} из {len(parts)}' if len(parts) > 1 else ''}
-        task = 'Подготовь итоговый отчёт.' if len(parts) == 1 else 'Проверь эту часть договора. Ограничь выводы 2500 символами.'
-        answer = checked_answer(model, instructions, task,
-                                service.audit.redact({'document': document, 'part': index,
-                                                      'parts': len(parts), 'fragments': chunk}), stop)
-        if answer is None:
-            return
-        summary_clipped |= len(parts) > 1 and len(answer) > 4000
-        reports.append(answer if len(parts) == 1 else answer[:4000])
-    if len(reports) > 1:
-        yield {'type': 'phase', 'phase': 'synthesizing'}
-        answer = checked_answer(model, instructions, 'Собери единый отчёт по выводам из всех частей договора.',
-                                service.audit.redact({'document': document, 'findings': reports}), stop)
-        if answer is None:
-            return
-    else:
-        answer = reports[0]
+    try:
+        for index, chunk in enumerate(parts, 1):
+            yield {'type': 'phase', 'phase': 'reviewing',
+                   'detail': f'Часть {index} из {len(parts)}' if len(parts) > 1 else ''}
+            task = 'Подготовь итоговый отчёт.' if len(parts) == 1 else 'Проверь эту часть договора. Ограничь выводы 2500 символами.'
+            answer = checked_answer(model, instructions, task,
+                                    service.audit.redact({'document': document, 'part': index,
+                                                          'parts': len(parts), 'fragments': chunk}), stop)
+            if answer is None:
+                return
+            summary_clipped |= len(parts) > 1 and len(answer) > 4000
+            reports.append(answer if len(parts) == 1 else answer[:4000])
+        if len(reports) > 1:
+            yield {'type': 'phase', 'phase': 'synthesizing'}
+            answer = checked_answer(model, instructions, 'Собери единый отчёт по выводам из всех частей договора.',
+                                    service.audit.redact({'document': document, 'findings': reports}), stop)
+            if answer is None:
+                return
+        else:
+            answer = reports[0]
+    except BudgetExceeded as exc:
+        if not reports:
+            raise
+        notice, answer = partial_findings(reports, len(reports), len(parts), exc)
+        notices.append(notice)
     if len(answer) > MODEL_REPORT_LIMIT:
         raise ValueError('Ответ модели слишком большой для отчёта. Уточните инструкции агента')
-    notices = []
     if document['partial']:
         notices.append('Проверены доступные фрагменты. Часть текста не извлечена или превышает объём автоматической проверки.')
     if summary_clipped:

@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, model_validator
 
+from superagent.core.budgets import BudgetExceeded
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.connection import cancel_model_requests
 from superagent.core.providers.factory import make_provider
@@ -66,6 +67,8 @@ def register_temporary(app, service, auth, lock, active, users):
                 raise HTTPException(409,'Запрос остановлен')
             status = 'ok'
             return JSONResponse({'text':content},headers={'Cache-Control':'no-store'})
+        except BudgetExceeded as exc:
+            raise HTTPException(409, str(exc)) from None
         except Exception:
             if cancelled.is_set():
                 raise HTTPException(409,'Запрос остановлен') from None

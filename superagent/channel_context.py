@@ -41,6 +41,7 @@ def user_service(owner, name, cfg, user_id):
             config._model_pool=owner.config._model_pool.copy()
             # No owner connections, including search credentials/indexes, are inherited.
             services[key] = Platform(root, config=config)
+            services[key].operations.budget_owner = owner.operations
         # Rotate only the selected model transport when owner settings change.
         provider_name = cfg.model.split(':', 1)[0]
         from .core.providers.pool import resolve_provider

@@ -13,6 +13,7 @@ class Platform:
         (self.root / "data/workspace").mkdir(parents=True, exist_ok=True)
         self.config = config if config is not None else load_config(self.root)
         self.operations = Operations(self.root)
+        self.config._budget_operations = self.operations
         self.config._record_usage = self.operations.record_usage
         if (self.root / '.tenant').exists():
             for entry in credential_entries(self.config):

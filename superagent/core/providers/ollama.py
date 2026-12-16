@@ -11,7 +11,7 @@ from .openai import OpenAIProvider
 
 
 class OllamaProvider(OpenAIProvider):
-    def _stream(self, messages, tools):
+    def _stream(self, messages, tools, max_output=None):
         messages = copy.deepcopy(messages)
         for message in messages:
             message["content"] = message.get("content") or ""
@@ -23,9 +23,12 @@ class OllamaProvider(OpenAIProvider):
                 if isinstance(call["function"]["arguments"], str):
                     call["function"]["arguments"] = json.loads(call["function"]["arguments"])
         content, calls, counts = "", [], None
+        truncated = False
         try:
             with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 body = {"model": self.model, "messages": messages, "stream": True}
+                if max_output:
+                    body["options"] = {"num_predict": max_output}
                 if self.reasoning is not None:
                     body["think"] = self.reasoning
                 if tools:
@@ -39,6 +42,7 @@ class OllamaProvider(OpenAIProvider):
                         if data.get("error"):
                             raise ProviderError("Ollama reported a streaming error")
                         if data.get("done"):
+                            truncated = data.get("done_reason") == "length"
                             counts = token_usage({"input_tokens": data.get("prompt_eval_count"),
                                                   "output_tokens": data.get("eval_count")})
                         message = data.get("message", {})
@@ -57,4 +61,7 @@ class OllamaProvider(OpenAIProvider):
         message = {"role": "assistant", "content": content or None}
         if calls:
             message["tool_calls"] = calls
-        yield {"type": "message", "message": message}
+        event = {"type": "message", "message": message}
+        if max_output and truncated:
+            event["truncated"] = True
+        yield event

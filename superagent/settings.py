@@ -39,6 +39,7 @@ def update(service, draft):
     candidate = Config.model_validate({**previous, **draft})
     candidate._model_pool=service.config._model_pool.copy()
     candidate._shared_privacy_models=service.config._shared_privacy_models
+    candidate._budget_operations = service.config._budget_operations
     candidate._record_usage=service.config._record_usage
     if (service.root / '.tenant').exists():
         # Templates may contain environment defaults; tenants always use their own keys.

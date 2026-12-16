@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from . import budgets
+
 _current_run = ContextVar('operation_run', default=None)
 logger = logging.getLogger(__name__)
 COUNTS = ('input_tokens', 'output_tokens', 'total_tokens', 'calls', 'unreported')
@@ -58,6 +60,7 @@ def readonly(path):
 
 class Operations:
     def __init__(self, root):
+        self.budget_owner = None
         self.path = root / 'data/operations.db'
         if self.path.is_symlink() or self.path.resolve() != self.path:
             raise ValueError('Недопустимый путь к статистике')
@@ -86,6 +89,7 @@ class Operations:
                 );
                 CREATE INDEX IF NOT EXISTS runs_started ON runs(started DESC);
             """)
+            budgets.initialize(db)
         self.path.chmod(0o600)
 
     def connect(self):
@@ -99,6 +103,7 @@ class Operations:
     def record_usage(self, model, usage):
         current = _current_run.get()
         run_id = current[1] if current and current[0] == self.path else ''
+        day = now().date().isoformat()
         with closing(self.connect()) as db, db:
             db.execute("""
                 INSERT INTO token_usage VALUES (?, ?, ?, ?, ?, ?, 1, ?)
@@ -108,7 +113,8 @@ class Operations:
                     total_tokens = total_tokens + excluded.total_tokens,
                     calls = calls + 1,
                     unreported = unreported + excluded.unreported
-            """, (now().date().isoformat(), model, run_id, *(usage or (0, 0, 0)), int(usage is None)))
+            """, (day, model, run_id, *(usage or (0, 0, 0)), int(usage is None)))
+            budgets.settle_current(self, db, day, usage)
 
     def write(self, query, values):
         try:
@@ -117,7 +123,7 @@ class Operations:
         except (sqlite3.Error, OSError):
             logger.exception('Could not persist run progress')
 
-    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None, versions=None):
+    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None, versions=None, project_id=""):
         run_id = run_id or uuid4().hex
         started = now().isoformat()
         empty = ('running', 'starting', '', '[]', '[]', None)
@@ -137,7 +143,10 @@ class Operations:
                               WHERE id=?""", (*snapshot, now().isoformat(), run_id))
                 last = snapshot
 
-        token = _current_run.set((self.path, run_id))
+        if project_id:
+            with closing(self.connect()) as db, db:
+                db.execute('INSERT INTO budget_projects VALUES(?,?)', (run_id, project_id))
+        token = _current_run.set((self.path, run_id, project_id))
         try:
             with closing(run):
                 for event in run:

@@ -540,6 +540,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.projects import register_projects, current_project, bind_project
     from superagent.web.prompts import register_prompts
     register_projects(app, service, streams_lock, active_chat_sessions)
+    from superagent.web.budgets import register_budgets
+    register_budgets(app, service, auth, require_admin)
     register_prompts(app, service, auth)
     from .team import register_team
     register_team(app, service, auth, registry_lock)

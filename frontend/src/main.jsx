@@ -4,6 +4,8 @@ import ResultPanel from './ResultPanel';
 import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import TemporaryChat from './TemporaryChat';
+import {useTokenBudget} from './TokenBudget';
+import {contextTokens} from './token-budget';
 import {GuideCards} from './TeamAccess';
 import Projects from './Projects';
 import PromptLibrary from './PromptLibrary';
@@ -145,6 +147,9 @@ function App({accountMenu}) {
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [temporary,setTemporary]=useState(false);
   const [privateMode, setPrivateMode] = useState(false);
+  const budget = useTokenBudget(api, privateMode ? null : project, busy, page === 'chat' && !temporary);
+  const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions),
+    [messages, privateMode, busy, project]);
   const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
   const [reconnecting,setReconnecting]=useState(false);
   const [canDetach,setCanDetach]=useState(false);
@@ -256,15 +261,16 @@ function App({accountMenu}) {
   },[hasDrafts]);
   const next=nextMessage(outbox);
   useEffect(()=>{
-    if(!next||busy||activeRun.current||privateMode||page!=='chat'||!agent||courtRequest||
+    if(!next||busy||activeRun.current||privateMode||page!=='chat'||!agent||courtRequest||budget.pending||
       webBusy||memoryBusy||contextBusy||knowledgeBusy||foldersBusy)return;
+    if(budget.blocked){pauseQueues();return;}
     if(legalAgent&&legalChatRequest(next.text)?.url){
       pauseQueues();
       reportError(Error('Для КАД нужен браузер. Отправьте ссылку отдельно из поля ввода.'));
       return;
     }
     void send(next.text,[],webEnabled,[],false,null,null,null,next.id);
-  },[next,busy,privateMode,page,agent,courtRequest,webBusy,memoryBusy,contextBusy,knowledgeBusy,foldersBusy]);
+  },[next,busy,privateMode,page,agent,courtRequest,webBusy,memoryBusy,contextBusy,knowledgeBusy,foldersBusy,budget.pending,budget.blocked]);
   function enqueue(text){
     const run=activeRun.current;
     if(!queueKey||!run?.id||run.private||run.stopRequested||run.note||run.detached)return;
@@ -390,7 +396,7 @@ function App({accountMenu}) {
     }
   }
   function historyMessages(history,shared,item) {
-    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
+    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, mcpSelection:m._mcp_selection, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
   }
   function detachRun(){
     const run=activeRun.current;
@@ -411,7 +417,7 @@ function App({accountMenu}) {
         skill_start:event.skill,skill_result:'analysis'})[event.type];
       if(phase)setSteps(prev=>prev.at(-1)===phase?prev:[...prev,phase]);
       if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
-      if(event.type==='done')run.completed=true;
+      if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
         confirmNote(run,event);
         setMessages(rows=>[...rows.filter(m=>!m.preview),
@@ -717,7 +723,7 @@ function App({accountMenu}) {
     if (run.id) void requestStop(run);
   }
   async function sendPrivate(task, files) {
-    if (!privacyModel || busy || activeRun.current) return false;
+    if (!privacyModel || busy || activeRun.current || budget.blocked) return false;
     const run = {private: true, controller: new AbortController()};
     activeRun.current = run;
     const id = crypto.randomUUID();
@@ -752,6 +758,10 @@ function App({accountMenu}) {
   async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null, queuedId = null) {
     if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
+    if (budget.blocked) {
+      reportError(Error('Лимит токенов исчерпан. Откройте бюджет под полем ввода, чтобы проверить остаток.'));
+      return false;
+    }
     if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
       if (request?.url) {
@@ -787,7 +797,7 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
-      if(event.type==='done')run.completed=true;
+      if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
         confirmNote(run,event);
         stage('analysis');
@@ -818,7 +828,7 @@ function App({accountMenu}) {
         if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
         if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
       if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
         const keepReply = event.type === 'confirmation' && event.skill === 'contract_team';
@@ -1005,6 +1015,12 @@ function App({accountMenu}) {
           </details>}
           {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks onPreview={openPreview} files={filesByAnswer.get(i)}/>}
+{m.mcpSelection?.available > 0 && <details className="mcp-receipt">
+  <summary>Инструменты MCP · подобрано {m.mcpSelection.selected.length} из {m.mcpSelection.available}</summary>
+  {m.mcpSelection.selected.length ? <><span>Модели переданы описания</span><ul>
+    {m.mcpSelection.selected.map((title,j)=><li key={j}>{title}</li>)}
+  </ul></> : <span>По запросу подходящих инструментов не найдено</span>}
+</details>}
 {m.memoryRules?.length > 0 && <AppliedRules message={m} memory={ruleControls} onEdit={editId=>setReuseDraft({kind:'manage',editId})}/>}
 {m.private && <PrivateAnswer onPreview={()=>openPreview({message:m})} result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
@@ -1016,7 +1032,7 @@ function App({accountMenu}) {
           <button type="button" onClick={()=>setReuseDraft({kind:'manage'})}>Пропустить в следующем запросе · {skippedRules.length}</button>
           <button type="button" onClick={()=>setSkippedRules([])}>Отменить</button>
         </div>}
-        <Composer showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
+        <Composer budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>

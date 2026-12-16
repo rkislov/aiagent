@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 
+from superagent.core.budgets import BudgetExceeded, estimate_tokens, model_call
 from superagent.core.operations import capture_usage, token_usage
 from .base import TRANSIENT_STATUSES, ProviderError, check_response, stream_with_usage
 from .connection import model_connection
@@ -15,31 +16,58 @@ from .connection import model_connection
 class OpenAIProvider:
     reasoning = None
 
-    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True):
+    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True, budget_operations=None):
+        self.budget_operations = budget_operations
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
         self.verify_tls = verify_tls
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         with closing(self.stream(messages, tools)) as events:
-            return next(event["message"] for event in events if event["type"] == "message")
+            result = next(event for event in events if event["type"] == "message")
+            if result.get("truncated"):
+                text = result["message"].get("content") or ""
+                if not text:
+                    raise BudgetExceeded("Достигнут лимит длины ответа модели.")
+                return {"role": "assistant", "content": "Ответ неполный. Достигнут лимит длины.\n\n" + text}
+            return result["message"]
 
     def stream(self, messages: list[dict], tools: list[dict]):
+        with model_call(self.budget_operations, (messages, tools)) as ticket:
+            yield from self._metered(messages, tools, ticket)
+
+    def _metered(self, messages, tools, ticket):
         recorded = False
+        counts = None
+        output_bytes = 0
         try:
-            with closing(self._stream(messages, tools)) as events:
+            with closing(self._stream(messages, tools, ticket.max_output if ticket else None)) as events:
                 for event in events:
                     if event["type"] == "usage":
+                        counts = event["counts"]
+                        continue
+                    if ticket and event["type"] == "delta":
+                        output_bytes += len(event["text"].encode())
+                        ticket.output = (output_bytes + 2) // 3
+                    if event["type"] == "message":
+                        if ticket and counts is None:
+                            ticket.output = estimate_tokens(event["message"])
                         recorded = True
-                        capture_usage(self.usage_sink, self.model_ref, event["counts"])
-                    else:
-                        yield event
+                        capture_usage(self.usage_sink, self.model_ref, counts)
+                    yield event
+        except ProviderError as exc:
+            if ticket and exc.status and not output_bytes:
+                ticket.rejected = True
+            raise
         finally:
             if not recorded:
-                capture_usage(self.usage_sink, self.model_ref, None)
+                capture_usage(self.usage_sink, self.model_ref, counts)
 
-    def _stream(self, messages: list[dict], tools: list[dict]):
+    def _stream(self, messages: list[dict], tools: list[dict], max_output=None):
         body = {"model": self.model, "messages": messages, "stream": True}
+        if max_output:
+            key = 'max_completion_tokens' if urlsplit(self.base_url).hostname == 'api.openai.com' else 'max_tokens'
+            body[key] = max_output
         if self.reasoning is not None:
             body["reasoning_effort"] = "medium" if self.reasoning else "none"
         hostname = urlsplit(self.base_url).hostname
@@ -54,6 +82,7 @@ class OpenAIProvider:
         use_json_on_500 = hostname == "api.openai.com" and self.model == "chat-latest"
         retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
         content, calls, counts = "", {}, None
+        truncated = False
         try:
             with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
                 try:
@@ -70,6 +99,7 @@ class OpenAIProvider:
                                 raise ProviderError("Provider reported a streaming error")
                             counts = token_usage(data.get("usage")) or counts
                             for choice in data.get("choices", [])[:1]:
+                                truncated |= choice.get("finish_reason") == "length"
                                 delta = choice.get("delta", {})
                                 if delta.get("content"):
                                     content += delta["content"]
@@ -87,6 +117,7 @@ class OpenAIProvider:
                     try:
                         data = response.json()
                         counts = token_usage(data.get("usage"))
+                        truncated = data["choices"][0].get("finish_reason") == "length"
                         result = data["choices"][0]["message"]
                         content = result.get("content") or ""
                         for index, call in enumerate(result.get("tool_calls") or []):
@@ -109,4 +140,7 @@ class OpenAIProvider:
             message["tool_calls"] = [calls[key] for key in sorted(calls)]
         if not content and not calls:
             raise ProviderError("Model returned an empty response")
-        yield {"type": "message", "message": message}
+        event = {"type": "message", "message": message}
+        if max_output and truncated:
+            event["truncated"] = True
+        yield event

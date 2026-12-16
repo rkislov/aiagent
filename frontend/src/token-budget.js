@@ -1,0 +1,29 @@
+// Only numeric estimates leave these functions. Never upload a draft to count it.
+const encoder = new TextEncoder();
+const tokens = value => Math.ceil(encoder.encode(JSON.stringify(value)).length / 3);
+export const answerAllowance = 512;
+
+export function contextTokens(messages, instructions = '') {
+  const history = messages.filter(m => !m.private && !m.loading && ['user','assistant','tool'].includes(m.role))
+    .map(m => ({role:m.role, content:m.role === 'tool' ? m.output : m.text}));
+  if (instructions) history.unshift({role:'system', content:instructions});
+  return history.length ? tokens(history) : 0;
+}
+
+export function estimateTokens({draft, context = 0, files = [], photos = 0, contract, serverMask}) {
+  if (!draft.trim() && !files.length && !photos) return 0;
+  const question = tokens({role:'user', content:draft.trim()});
+  // File sizes only approximate the amount of text extracted from office files.
+  const size = file => Math.min(20_000, Math.ceil((file.local?.size ?? file.size ?? 0) / 3));
+  const attachments = files.reduce((total,file) => total + size(file), 0) + photos * 1024;
+  const firstCall = question + context + attachments + answerAllowance;
+  // Each specialist sees the task. Both read the contract, one also reads the annexes.
+  if (contract) return firstCall + size(contract) + 2 * (question + answerAllowance);
+  return serverMask ? 2 * firstCall : firstCall;
+}
+
+export function availableTokens(data) {
+  const limits = [data?.user, data?.project, data?.run].map(item => item?.remaining)
+    .filter(value => value != null);
+  return limits.length ? Math.min(...limits) : null;
+}

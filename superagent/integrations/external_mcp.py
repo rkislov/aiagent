@@ -128,13 +128,21 @@ def granted_tools(root, agent):
             for tool in connection.tools if tool.alias in aliases}
 
 
-def _check_grant(registry, agent, grant):
+def current_grants(registry, agent, snapshot):
+    """Keep revocations and changed connections out of subsequent model requests."""
     path = registry.path('agents', agent.name)
     if path.is_symlink() or not path.is_file():
-        raise PermissionError('Доступ агента к инструменту MCP отозван')
+        return {}
     current_agent = read_agent(path)
-    current = granted_tools(registry.root, current_agent).get(grant.tool.alias)
-    if not current or current_agent.name != agent.name or current.connection.revision != grant.connection.revision:
+    if current_agent.name != agent.name:
+        return {}
+    current = granted_tools(registry.root, current_agent)
+    return {alias: grant for alias, grant in snapshot.items()
+            if alias in current and current[alias].connection.revision == grant.connection.revision}
+
+
+def _check_grant(registry, agent, grant):
+    if not current_grants(registry, agent, {grant.tool.alias: grant}):
         raise PermissionError('Подключение или доступ агента изменились. Запустите запрос заново.')
 
 

@@ -60,6 +60,13 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120,stopp
     if cfg is None or cfg.type!='openai':raise ValueError('Выберите OpenAI-совместимый провайдер в настройках')
     if cfg is config._model_pool.get(provider) and payload.get('model') not in cfg.models:raise ValueError('Модель не разрешена в общем каталоге администратора')
     if not cfg.key() and urlsplit(cfg.base_url).hostname in ('api.openai.com','api.deepseek.com'):raise ValueError('Сохраните API-ключ выбранного провайдера в настройках моделей')
+    from superagent.core.budgets import model_call
+    with model_call(config._budget_operations if payload.get('model') else None, payload,
+                    response=False, image=path == '/images/generations') as ticket:
+        return _post(config, provider, path, payload, limit, timeout, stopped, cfg, ticket)
+
+
+def _post(config, provider, path, payload, limit, timeout, stopped, cfg, ticket):
     counts = None
     url = cfg.base_url.rstrip('/') + path
     headers = {'Authorization': 'Bearer ' + cfg.key()}
@@ -78,6 +85,10 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120,stopp
         counts = token_usage(data.get('usage')) if isinstance(data, dict) else None
         return data
     except (httpx.HTTPError,json.JSONDecodeError):raise ValueError('Не удалось получить ответ API модели: сеть, таймаут или формат ответа') from None
+    except ValueError as exc:
+        if ticket and str(exc).startswith('HTTP '):
+            ticket.rejected = True
+        raise
     finally:
         if payload.get('model'):
             capture_usage(config._record_usage, f'{provider}:{payload["model"]}', counts)

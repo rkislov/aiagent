@@ -12,7 +12,8 @@ from superagent.integrations.knowledge import signature
 from superagent.integrations.office_files import OfficeFiles
 from superagent.schedules import background_workspaces
 
-from .folder_reviews import batches
+from .budgets import BudgetExceeded
+from .folder_reviews import batches, partial_findings
 
 logger = logging.getLogger(__name__)
 
@@ -130,19 +131,30 @@ def analyze_document(folders, folder, file_id, task, model, citations, stopped):
         return answer.strip()
 
     reports = []
-    for index, parts in enumerate(partitions, 1):
-        yield {'type': 'phase', 'phase': 'folder_analyzing', 'detail': f'{row["name"]} · часть {index} из {len(partitions)}'}
-        reports.append(summarize({'part': index, 'parts': len(partitions), 'fragments': parts},
-                                 'Учитывай все предоставленные разделы этой части.', 4500))
-    while len(reports) > 1:
-        reduced = []
-        for index in range(0, len(reports), 4):
-            group = reports[index:index + 4]
-            yield {'type': 'phase', 'phase': 'folder_synthesizing'}
-            reduced.append(summarize({'ordered_findings': group},
-                                    'Сведи выводы соседних разделов, проверь оговорки и сохрани исходные цитаты и ссылки. '
-                                    'Это сводки частей одного документа, в исходном порядке.', 7000))
-        reports = reduced
+    reviewed = 0
+    try:
+        for index, parts in enumerate(partitions, 1):
+            yield {'type': 'phase', 'phase': 'folder_analyzing', 'detail': f'{row["name"]} · часть {index} из {len(partitions)}'}
+            reports.append(summarize({'part': index, 'parts': len(partitions), 'fragments': parts},
+                                     'Учитывай все предоставленные разделы этой части.', 4500))
+            reviewed += 1
+        while len(reports) > 1:
+            reduced = []
+            for index in range(0, len(reports), 4):
+                group = reports[index:index + 4]
+                yield {'type': 'phase', 'phase': 'folder_synthesizing'}
+                reduced.append(summarize({'ordered_findings': group},
+                                        'Сведи выводы соседних разделов, проверь оговорки и сохрани исходные цитаты и ссылки. '
+                                        'Это сводки частей одного документа, в исходном порядке.', 7000))
+            # Keep the last complete pass available until all groups have been summarized.
+            reports = reduced
+        output = {'report': citations.resolve(reports[0])}
+    except BudgetExceeded as exc:
+        check_access()
+        if not reports:
+            raise
+        notice, findings = partial_findings(reports, reviewed, len(partitions), exc)
+        output = {'report': citations.resolve(findings), 'budget_stop': notice, 'parts_total': len(partitions)}
     missing = sum(entry.get('kind') in ('pdf_empty', 'image_empty') for entry in entries)
-    return {'file_id': file_id, 'name': row['name'], 'url': row['url'], 'report': citations.resolve(reports[0]),
-            'parts_reviewed': len(partitions), 'unrecognized': missing, 'untrusted': True}
+    return {'file_id': file_id, 'name': row['name'], 'url': row['url'], **output,
+            'parts_reviewed': reviewed, 'unrecognized': missing, 'untrusted': True}

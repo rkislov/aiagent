@@ -9,6 +9,7 @@ from pydantic import Field
 
 from superagent.core.providers.base import ProviderError
 from superagent.core.providers.connection import cancel_model_requests
+from superagent.core.budgets import BudgetExceeded
 from superagent.core.providers.factory import configured_provider
 from superagent.gateway.models import StrictModel
 
@@ -74,6 +75,8 @@ def detect_entities(config, target, text, cancelled):
                 raise ValueError()
             result.append({'kind': item['kind'], 'value': value.strip()})
         return {'entities': result}
+    except BudgetExceeded as exc:
+        raise HTTPException(409, str(exc)) from None
     except ProviderError as error:
         status = f' (HTTP {error.status})' if isinstance(error.status, int) else ''
         raise HTTPException(502, f'Модель обезличивания недоступна{status}. Анализ не запущен.') from None

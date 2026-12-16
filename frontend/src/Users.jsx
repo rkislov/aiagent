@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUpRight, Plus, Search, ShieldCheck, ShieldMinus, UserRound, X} from 'lucide-react';
 import Progress from './Progress';
 import UserGroups from './UserGroups';
+import {AdminBudget} from './TokenBudget';
 
 const labels = {
   block: 'Заблокировать', unblock: 'Разблокировать', promote: 'Назначить администратором',
@@ -171,6 +172,7 @@ export default function Users({api, currentUser, notify, reportError}) {
         {busy && <Progress label="Создаётся пользователь"/>}
       </>}
       {chosen && <>
+        <AdminBudget key={chosen.id} api={api} userId={chosen.id} busy={busy} setBusy={setBusy} notify={notify}/>
         <form onSubmit={execute}>
           <label>Действие<select value={action} disabled={busy} onChange={event => {setAction(event.target.value); setProof(blankProof); setFormError('');}}>
             <option value="">Выберите действие</option>

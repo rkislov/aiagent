@@ -1,4 +1,6 @@
 import {quoteResult} from './chat-artifacts';
+import TokenBudget from './TokenBudget';
+import {estimateTokens} from './token-budget';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
 import {Files, ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
@@ -45,7 +47,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -95,6 +97,9 @@ export default function Composer({showFiles,enqueue,clarify,clarifying,quoteRef,
  }}));
  const contract=files.find(file=>file.id===contractId)||files[0];
  const teamBlocked=team&&(!contract||!!images.length||agent?.model?.startsWith('demo:'));
+ const serverMask=privateMode&&!!privacyConnection?.connection;
+ const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,files:enqueue?[]:files,
+  photos:enqueue?0:images.length,contract:!enqueue&&team&&contract});
  useEffect(()=>{
   const controller=new AbortController();
   lifetime.current=controller;
@@ -240,7 +245,7 @@ export default function Composer({showFiles,enqueue,clarify,clarifying,quoteRef,
   if(busy){sendWhileBusy(enqueue);return;}
   const query=slashQuery(input);
   if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
-  if(privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
+  if(budget.blocked||privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   if(input.trim().length>100000){
    reportError(Error('В сообщении больше 100 000 символов. Скачайте расшифровку в TXT и прикрепите как документ или отправьте текст по частям.'));
@@ -346,12 +351,17 @@ export default function Composer({showFiles,enqueue,clarify,clarifying,quoteRef,
     aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}</>}
   </div><button type="button" className="composer-model" title={agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
     aria-haspopup="dialog" disabled={busy} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
-   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={budget.blocked||privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
   </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
     onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">Подготовка вложений…</div>}
- </form><div className="composer-note">{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span></div></div>
+ </form><div className="composer-note">
+  <TokenBudget budget={budget} estimate={estimate} calls={team&&contract&&!enqueue?3:serverMask?2:1}
+    hasFiles={!enqueue&&!!(files.length||images.length)}/>
+  <div>{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>
+  <span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span>
+ </div></div>
 }
