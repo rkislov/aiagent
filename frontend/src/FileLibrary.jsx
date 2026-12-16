@@ -1,7 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArchiveRestore, ArrowUpRight, Check, ChevronDown, Download, FileImage, Files, FileSpreadsheet,
+import {ArchiveRestore, ArrowUpRight, Check, ChevronDown, Download, FileDiff, FileImage, Files, FileSpreadsheet,
   FileText, FolderOpen, Info, MessageSquarePlus, Presentation, Search, Trash2, Upload, X} from 'lucide-react';
 import ResultPanel from './ResultPanel';
+import {CompareFiles} from './FileVersions';
 import {WORKSPACE_FILE_ACCEPT, imagePreviewUrl, isImageFile, uploadOfficeFile} from './officeUpload';
 
 const groups = [
@@ -31,10 +32,14 @@ function Modal({title,close,children,variant=''}) {
     onCancel={e=>{e.preventDefault();close();}}>{children}</dialog>;
 }
 
+function author(file,display) {
+  return file.result && !file.manual ? display(file.author) : file.author;
+}
+
 function Details({file,original,onOpen,display}) {
   return <div className="vault-details">
     <strong>{file.name}</strong>
-    <p>{file.result?'Создал':'Добавил'} · {file.result?display(file.author):file.author} · {date.format(file.created*1000)}</p>
+    <p>{file.result?'Создал':'Добавил'} · {author(file,display)} · {date.format(file.created*1000)}</p>
     {!!file.projects.length&&<p>Проекты · {file.projects.map(p=>p.title).join(', ')}</p>}
     {!!file.folders.length&&<p>Умные папки · {file.folders.join(', ')}</p>}
     {original&&<p>Исходник · {!file.trashed&&!original.trashed?<a href={url(original)} download={original.name}>{original.name}</a>:original.name}</p>}
@@ -51,6 +56,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
   const [tab,setTab]=useState('all'), [query,setQuery]=useState(''), [kind,setKind]=useState(''), [project,setProject]=useState(initialProject?.id||'');
   const [expanded,setExpanded]=useState(''), [preview,setPreview]=useState(null), [move,setMove]=useState(null);
   const [chosen,setChosen]=useState([]), [limit,setLimit]=useState(30);
+  const [comparison,setComparison]=useState(null);
   const uploadRef=useRef(null);
   async function reload() {
     setRows(await api('/file-library',{cache:'no-store'}));
@@ -68,7 +74,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
   const visible=list.filter(f=>{
     if(!!f.trashed!==trash||(tab==='input'&&f.result)||(tab==='result'&&!f.result))return false;
     if(kind&&kind!==group(f)[0]||project&&!f.projects.some(p=>p.id===project))return false;
-    const search=[f.name,f.author,f.result?display(f.author):'',...f.folders,...f.projects.map(p=>p.title),
+    const search=[f.name,f.author,author(f,display)||'',...f.folders,...f.projects.map(p=>p.title),
       ...f.dialogs.map(d=>d.title),...f.runs.map(r=>r.title)].join(' ').toLowerCase();
     return terms.every(t=>search.includes(t));
   });
@@ -102,14 +108,27 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
     }catch(e){setMove(null);setError(e.message);}
     finally{setPending('');}
   }
+  function attachPreview(file) {
+    return <footer className="version-attach">
+      {isImageFile(file)&&<a className="vault-action" href={url(file)} download={file.name}><Download size={16}/>Скачать</a>}
+      <button type="button" className="button primary" onClick={()=>{
+        if(!picker) return attach([file]);
+        if(!chosen.some(f=>f.id===file.id)) setChosen([...chosen,list.find(f=>f.id===file.id)||file]);
+        setPreview(null);
+      }}><MessageSquarePlus size={16}/>{picker?'Выбрать файл':'В новый диалог'}</button>
+    </footer>;
+  }
   return <section className={'studio vault'+(picker?' vault-picker':'')}>
     <div className="studio-row studio-heading">
       <div className="studio-id"><span><Files size={24}/></span><div><h1>{picker?'Из библиотеки':'Мои файлы'}</h1>
         <small>{picker?'Выберите документы и фотографии для запроса':'Загрузки и результаты работы агентов'}</small></div></div>
       {picker?<button className="vault-action" type="button" onClick={onClose} aria-label="Закрыть библиотеку"><X size={20}/></button>:
-        <><input type="file" ref={uploadRef} hidden accept={WORKSPACE_FILE_ACCEPT} multiple onChange={upload}/>
+        <div className="vault-controls">
+          <button type="button" className="button secondary vault-compare" aria-label="Сравнить документы" title="Сравнить документы"
+            onClick={()=>setComparison([null,null])} disabled={!!pending||!rows}><FileDiff size={17}/><span>Сравнить</span></button>
+          <input type="file" ref={uploadRef} hidden accept={WORKSPACE_FILE_ACCEPT} multiple onChange={upload}/>
           <button type="button" className="button primary vault-upload" disabled={!!pending||!rows} onClick={()=>uploadRef.current.click()}>
-            <Upload size={16}/>Загрузить</button></>}
+            <Upload size={16}/>Загрузить</button></div>}
     </div>
     <div className="vault-tabs" role="group" aria-label="Разделы библиотеки">{tabs.map(([key,label,count])=>
       <button key={key} type="button" aria-pressed={tab===key} aria-label={label} onClick={()=>{setTab(key);setExpanded('');setLimit(30);}}>
@@ -143,7 +162,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
               <span><strong title={title}>{title}</strong><small>{file.extension.toUpperCase()} · {size(file.size)}
                 {file.projects.length?' · '+file.projects[0].title:file.folders.length?' · '+file.folders[0]:''}</small></span>
             </button>
-            <div className="vault-meta"><span>{file.result?display(file.author):file.author}</span>
+            <div className="vault-meta"><span>{author(file,display)}</span>
               <small>{date.format((file.trashed||file.created)*1000)}</small></div>
             <div className="vault-actions">
               {picker?<button type="button" className="vault-action" aria-label={'Просмотр '+title} title="Просмотр" onClick={()=>setPreview(file)}><Search size={16}/></button>:
@@ -164,16 +183,23 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
     </div>
     {picker&&<footer><small>Выбрано · {chosen.length}</small>
       <button type="button" className="button primary" disabled={!chosen.length} onClick={()=>attach(chosen)}>Прикрепить</button></footer>}
+    {comparison&&<Modal title="Сравнить документы" variant="vault-preview" close={()=>setComparison(null)}>
+      <section className="result-panel">
+        <header><FileDiff size={18}/><strong>Сравнить документы</strong>
+          <button aria-label="Закрыть сравнение" onClick={()=>setComparison(null)}><X size={18}/></button>
+        </header>
+        <CompareFiles api={api} pair={comparison} onChange={setComparison}/>
+      </section>
+    </Modal>}
     {preview&&<Modal title={preview.name} variant="vault-preview" close={()=>setPreview(null)}>
-      {isImageFile(preview)?<div className="vault-photo">
+      {isImageFile(preview)?<><div className="vault-photo">
         <header><strong>{preview.name}</strong><button type="button" className="vault-action" aria-label="Закрыть просмотр" onClick={()=>setPreview(null)}><X size={19}/></button></header>
-        <img src={imagePreviewUrl(preview)} alt={preview.name}/></div>:
-        <ResultPanel api={api} result={{file:preview}} onClose={()=>setPreview(null)}/>}
-      <footer><a className="vault-action" href={url(preview)} download={preview.name}><Download size={16}/>Скачать</a>
-        <button type="button" className="button primary" onClick={()=>{
-          if(picker){if(!chosen.includes(preview))setChosen([...chosen,preview]);setPreview(null);}
-          else attach([preview]);
-        }}><MessageSquarePlus size={16}/>{picker?'Выбрать файл':'В новый диалог'}</button></footer>
+        <img src={imagePreviewUrl(preview)} alt={preview.name}/></div>{attachPreview(preview)}</>:
+        <ResultPanel api={api} result={{file:preview}} onClose={()=>setPreview(null)} readOnly={picker}
+          attachAction={attachPreview} onSaved={file=>{
+            setPreview(file);
+            reload().catch(e=>setError(e.message));
+          }}/>}
     </Modal>}
     {move&&<Modal title={trash?'Восстановление':'Перенос в корзину'} variant="vault-confirm" close={()=>{if(!pending)setMove(null);}}>
       <h2>{trash?'Восстановить файл?':'Переместить в корзину?'}</h2>

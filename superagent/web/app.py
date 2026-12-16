@@ -533,6 +533,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     from superagent.web.file_library import register_file_library
     register_file_library(app, service)
+    from superagent.web.file_versions import register_file_versions
+    register_file_versions(app, service, SelectionEdit)
+    from superagent.web.file_comparison import register_file_comparison
+    register_file_comparison(app, service)
     from superagent.web.smart_folders import register_smart_folders
     register_smart_folders(app, service)
     from superagent.web.agent_catalog import register_agent_catalog

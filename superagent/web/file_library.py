@@ -13,6 +13,7 @@ from superagent.core.operations import readonly
 from superagent.gateway.models import StrictModel
 from superagent.integrations import folder_index, folder_review_queue
 from superagent.integrations.smart_folders import SmartFolders
+from .file_versions import version_source
 from .projects import ID, database, shared_projects
 
 
@@ -120,10 +121,10 @@ def _catalog(service, username):
         source = row.pop('source') or ''
         date, previous = deleted.get(key, (None, []))
         sample = source.startswith('template_sample:')
-        parent = source if re.fullmatch('[a-f0-9]{32}', source) else None
+        parent, manual = version_source(source)
         result = bool(parent or source.startswith('folder_review:') or source in ('image_generate','legal_practice_report'))
-        items[key] = dict(row, trashed=date, author='Шаблон' if sample else 'Агент' if result else username,
-                          result=result, original=parent, folders=set(previous), dialogs={}, projects={}, runs=[])
+        items[key] = dict(row, trashed=date, author='Шаблон' if sample else 'Агент' if result and not manual else username,
+                          result=result, manual=manual, original=parent, folders=set(previous), dialogs={}, projects={}, runs=[])
     for folder, key in members:
         if key in items:
             items[key]['folders'].add(folder)
@@ -164,7 +165,7 @@ def _catalog(service, username):
                     item.update(result=True, result_author=agent)
     for item in items.values():
         agent = item.pop('result_author', None)
-        if agent:
+        if agent and not item['manual']:
             item['author'] = 'Модель' if agent == 'plain_chat' else agent
         for key, project in projects.items():
             if item['folders'].intersection(project.get('folders', [])):
