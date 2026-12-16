@@ -66,7 +66,7 @@ class AgentRunner:
                                        conversation=conversation, source=source, redact=self.audit.redact,
                                        cancelled=cancelled, title=title, versions=versions)
 
-    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, source='chat', garant_browser=False):
+    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, source='chat', garant_browser=False, take_clarification=None):
         agent, guide_snapshot, versions = self.registry.snapshot(name)
         session_id = session_id or uuid4().hex
         key = (name, session_id)
@@ -76,7 +76,7 @@ class AgentRunner:
             self._active.add(key)
         try:
             with self.audit.track(agent.name) as progress, cancel_model_requests(cancelled):
-                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser, source=source)
+                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser, source=source, take_clarification=take_clarification)
                 yield from self._observe(run, agent, session_id, text, conversation=False, source=source, cancelled=cancelled, versions=versions)
         finally:
             with self._guard:
@@ -120,7 +120,7 @@ class AgentRunner:
             yield from self._observe(analyze(), agent, '', 'Обезличенный документ',
                                      conversation=False, source='api', cancelled=cancelled)
 
-    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None):
+    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None):
         from superagent.gateway.models import Agent
         guide_snapshot, versions = None, None
         if attached_agent and not code_agent:
@@ -158,7 +158,7 @@ class AgentRunner:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
-                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source)
+                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification)
                 if contract_team is not None:
                     run = self._team_events(run, contract_team)
                 yield from self._observe(run, selected, session_id, text, conversation=True, source=source, cancelled=cancelled, versions=versions)
@@ -180,7 +180,7 @@ class AgentRunner:
                         yield snapshot
                 yield event
 
-    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat'):
+    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None):
         name = agent.name
         if images and agent.model.startswith("demo:"):
             raise ValueError("Демо-модель не распознаёт фотографии. Выберите модель с поддержкой изображений.")
@@ -430,10 +430,20 @@ class AgentRunner:
         word_read = word_saved = word_declined = word_retried = False
         has_report_file = False
         inbox_skill = None
+        def clarification_event(note):
+            content = 'Уточнение к текущему заданию: ' + note
+            message_id = append({'role': 'user', 'content': content})
+            return {'type': 'clarification', 'text': note, 'message_id': message_id}
+
         for step in range(agent.max_steps):
             if stopped():
                 yield {"type": "error", "error": "Run cancelled"}
                 return
+            # Only insert user turns between complete tool-call / tool-result groups.
+            if take_clarification:
+                note = take_clarification(last=step + 1 == agent.max_steps)
+                if note:
+                    yield clarification_event(note)
             progress('model')
             yield {'type': 'phase', 'phase': 'analysis' if step else 'thinking'}
             started = time.monotonic()
@@ -482,6 +492,13 @@ class AgentRunner:
                 return
             self.audit.record(agent=name, kind="model", input=messages, output=message, duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
             calls = message.get("tool_calls", [])
+            if not calls and take_clarification:
+                note = take_clarification(finishing=True)
+                if note:
+                    # Rework an in-flight draft. Only the revised answer goes into history.
+                    messages.append(message)
+                    yield clarification_event(note)
+                    continue
             if not calls and citations is not None and isinstance(message.get('content'), str):
                 message = {**message, 'content': citations.resolve(message['content'])}
             report = word_report and not word_file and not has_report_file and not calls and bool(message.get('content'))

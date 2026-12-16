@@ -255,6 +255,7 @@ def test_poll_and_conversation_history_are_isolated(platform):
         run=alice.post('/api/chat',json={'conversation':True,'model':'demo:office','message':'private-conversation','transport':'poll'}).json()['run_id']
         assert bob.get('/api/chat/runs/'+run).status_code==404
         assert bob.post('/api/chat/runs/'+run+'/cancel',json={}).status_code==404
+        assert bob.post('/api/chat/runs/'+run+'/clarify',json={'text':'not mine'}).status_code==404
         deadline=time.monotonic()+3
         while time.monotonic()<deadline:
             data=alice.get('/api/chat/runs/'+run).json()
@@ -311,3 +312,82 @@ def test_plain_chat_requires_confirmation_before_mail_read(platform,monkeypatch)
     assert read==[]
     list(platform.runner.run_conversation('read','demo:office',provider=MailProvider(),confirm=lambda _:True))
     assert read[0][0]=='imap_read'
+
+
+def test_clarify_running_chat_revises_draft_once(platform, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    class Model:
+        def chat(self, messages, tools):
+            calls.append(copy.deepcopy(messages))
+            if len(calls) == 1:
+                entered.set()
+                assert release.wait(5)
+                return {'role': 'assistant', 'content': 'draft'}
+            return {'role': 'assistant', 'content': 'revised'}
+
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *args: Model())
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        start = client.post('/api/chat', json={'conversation': True, 'message': 'review', 'transport': 'poll'}).json()
+        run = '/api/chat/runs/' + start['run_id']
+        try:
+            assert start['can_clarify'] and entered.wait(3)
+            assert client.post(run + '/clarify', json={'text': '  '}).status_code == 400
+            assert client.post(run + '/clarify', json={'text': 'buyer'}).status_code == 200
+            assert client.post(run + '/clarify', json={'text': 'again'}).status_code == 409
+        finally:
+            release.set()
+        for _ in range(100):
+            batch = client.get(run + '?after=0').json()
+            if batch['done']:
+                break
+            time.sleep(.02)
+        assert batch['done']
+        assert client.post(run + '/clarify', json={'text': 'late'}).status_code == 409
+        assert [e['type'] for e in batch['events']].count('clarification') == 1
+        assert batch['events'][-1]['content'] == 'revised'
+        assert len(calls) == 2 and calls[1][-1]['role'] == 'user'
+        assert calls[1][-1]['content'].endswith('buyer')
+        history = client.get('/api/conversations/' + start['session_id']).json()
+        assert [m['content'] for m in history] == ['review', calls[1][-1]['content'], 'revised']
+
+
+def test_clarification_closes_before_last_step():
+    from fastapi import HTTPException
+    from superagent.web.app import BrowserRunEvents
+    box = BrowserRunEvents(clarify=True)
+    box.clarify('last note')
+    assert box.take_clarification(last=True) == 'last note'
+    with pytest.raises(HTTPException):
+        box.clarify('too late')
+    with pytest.raises(HTTPException):
+        BrowserRunEvents().clarify('disabled')
+
+
+def test_clarify_at_confirmation_keeps_tool_group_and_decision(platform, monkeypatch):
+    from superagent.web.app import BrowserRunEvents
+    box = BrowserRunEvents(clarify=True)
+    platform.config.connections.imap.enabled = True
+    calls = []
+    monkeypatch.setattr(platform.runner.builtins, 'run', lambda *args: calls.append(args) or {'messages': []})
+
+    def confirm(_):
+        box.clarify('summarize the result')
+        return True
+
+    class Model:
+        def chat(self, messages, tools):
+            if any(m['role'] == 'tool' for m in messages):
+                assert [m['role'] for m in messages[-3:]] == ['assistant', 'tool', 'user']
+                assert messages[-1]['content'].endswith('summarize the result')
+                return {'role': 'assistant', 'content': 'summary'}
+            return {'role': 'assistant', 'content': None, 'tool_calls': [{
+                'id': 'mail', 'type': 'function', 'function': {
+                    'name': 'imap_read', 'arguments': '{"folder":"INBOX","query":"ALL","limit":1}'}}]}
+
+    events = list(platform.runner.run_conversation('read', 'demo:office', provider=Model(),
+                  confirm=confirm, take_clarification=box.take_clarification))
+    sequence = [e['type'] for e in events]
+    assert sequence.index('skill_result') < sequence.index('clarification') < sequence.index('done')
+    assert len(calls) == 1 and calls[0][0] == 'imap_read'

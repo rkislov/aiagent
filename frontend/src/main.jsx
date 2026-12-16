@@ -1,3 +1,5 @@
+import MessageQueue from './MessageQueue';
+import {emptyQueue, nextMessage, updateQueues} from './message-queue';
 import ResultPanel from './ResultPanel';
 import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
@@ -153,6 +155,7 @@ function App({accountMenu}) {
     if (!enabled && input.trim() && !window.confirm('Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
     setError('');
     setResultPanel(null);
+    pauseQueues();
     setPrivateMode(enabled);
     if (enabled) setTrialFiles([]);
     setPrivacyConnection(undefined);
@@ -217,6 +220,62 @@ function App({accountMenu}) {
   const thinkingModel=privateMode?plainModel:agent?.model;
   const switchable=(workspace.reasoning_models||[]).includes(thinkingModel)&&(chatMode||privateMode);
   const reasoning=switchable&&thinking?.model===thinkingModel?thinking.value:null;
+  const [queues,dispatchQueue]=React.useReducer(updateQueues,{});
+  const [clarifying,setClarifying]=useState(false);
+  const queueKey=session && JSON.stringify([chatMode?'conversation':agentName,session]);
+  const outbox=queues[queueKey] || emptyQueue;
+  const changeQueue=action=>dispatchQueue({...action,key:queueKey});
+  const pauseQueues=()=>dispatchQueue({type:'pause'});
+  const hasDrafts=Object.keys(queues).length>0;
+  useEffect(()=>{
+    if(!hasDrafts)return;
+    const warn=event=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[hasDrafts]);
+  const next=nextMessage(outbox);
+  useEffect(()=>{
+    if(!next||busy||activeRun.current||privateMode||page!=='chat'||!agent||courtRequest||
+      webBusy||memoryBusy||contextBusy||knowledgeBusy||foldersBusy)return;
+    if(legalAgent&&legalChatRequest(next.text)?.url){
+      pauseQueues();
+      reportError(Error('Для КАД нужен браузер. Отправьте ссылку отдельно из поля ввода.'));
+      return;
+    }
+    void send(next.text,[],webEnabled,[],false,null,null,null,next.id);
+  },[next,busy,privateMode,page,agent,courtRequest,webBusy,memoryBusy,contextBusy,knowledgeBusy,foldersBusy]);
+  function enqueue(text){
+    const run=activeRun.current;
+    if(!queueKey||!run?.id||run.private||run.stopRequested||run.note||run.detached)return;
+    changeQueue({type:'add',id:crypto.randomUUID(),text});
+    setInput('');
+    messageField.current?.focus();
+  }
+  async function clarify(text){
+    const run=activeRun.current;
+    if(!run?.canClarify||run.stopRequested||run.detached||run.note)return;
+    run.note=text;
+    setClarifying(true);
+    try{
+      await api('/chat/runs/'+run.id+'/clarify',post({text}));
+    }catch(error){
+      if(activeRun.current!==run||!run.note)return;
+      run.note=null;
+      setClarifying(false);
+      reportError(error);
+    }
+  }
+  function confirmNote(run,event){
+    if(run.note!==event.text)return;
+    run.note=null;
+    setClarifying(false);
+    setInput('');
+  }
+  function finishQueueTurn(run){
+    if(!run.completed||run.stopRequested||run.detached||run.note)pauseQueues();
+    if(run.note&&!run.detached)notify('Проверьте историю. Получение уточнения не подтверждено.');
+    setClarifying(false);
+  }
   function showPrompts(request={}){
     if(busy)return;
     if(page!=='chat')navigate('chat');
@@ -255,7 +314,7 @@ function App({accountMenu}) {
     if (busy && value !== 'operations' && value !== 'chat') return;
     setAutomationPreset(preset);
     setPage(value);
-    if (value !== 'chat') {setSettingsSection(null); finishCourtRequest();}
+    if (value !== 'chat') {pauseQueues();setSettingsSection(null); finishCourtRequest();}
     setMobileMenu('closed');
     if (!busy) setError('');
   }
@@ -263,6 +322,7 @@ function App({accountMenu}) {
     if (!busy) clearChat();
   }
   function clearChat() {
+    pauseQueues();
     setResultPanel(null);
     finishCourtRequest();
     setTrialFiles([]);
@@ -318,7 +378,7 @@ function App({accountMenu}) {
     notify('Задание выполняется в фоне');
   }
   async function followExisting(item,path,shared){
-    const run={id:item.run_id,controller:new AbortController()};
+    const run={id:item.run_id,canClarify:item.can_clarify,controller:new AbortController()};
     activeRun.current=run;
     setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);setSteps([item.phase]);
     setActivityOutcome('');
@@ -327,6 +387,12 @@ function App({accountMenu}) {
         skill_start:event.skill,skill_result:'analysis'})[event.type];
       if(phase)setSteps(prev=>prev.at(-1)===phase?prev:[...prev,phase]);
       if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
+      if(event.type==='done')run.completed=true;
+      if(event.type==='clarification'){
+        confirmNote(run,event);
+        setMessages(rows=>[...rows.filter(m=>!m.preview),
+          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id}]);
+      }
       if(event.type==='cancelled')setActivityOutcome('stopped');
       if(event.type==='error'){setActivityOutcome('error');reportError(Error(event.error));}
       const team=event.team||event.members;
@@ -347,8 +413,10 @@ function App({accountMenu}) {
       if(!run.detached)setMessages(historyMessages(history,shared,item));
       await markSeen(run.id);
     }catch(error){
+      run.completed=false;
       if(!run.detached)reportError(error);
     }finally{
+      finishQueueTurn(run);
       run.controller.abort();activeRun.current=null;
       setBusy(false);setStopping(false);setReconnecting(false);setCanDetach(false);
       setApprovalRevision(v=>v+1);
@@ -356,6 +424,7 @@ function App({accountMenu}) {
   }
   async function openSession(item) {
     if (busy||activeRun.current) return;
+    pauseQueues();
     finishCourtRequest();
     const revision=++dialogLoad.current;
     try {
@@ -606,6 +675,7 @@ function App({accountMenu}) {
     if (courtRequest) {finishCourtRequest(true); return;}
     const run = activeRun.current;
     if (!run || run.stopRequested) return;
+    pauseQueues();
     run.stopRequested = true;
     setStopping(true);
     if (run.private) run.controller.abort();
@@ -644,7 +714,7 @@ function App({accountMenu}) {
       setStopping(false);
     }
   }
-  async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null) {
+  async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null, queuedId = null) {
     if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (!legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
@@ -656,11 +726,11 @@ function App({accountMenu}) {
         return;
       }
       if (request) {
-        setInput('');
+        if(!queuedId)setInput('');
         legalPractice = request;
       }
     }
-    if (!legalPractice) {setInput(''); setTrialFiles([]);}
+    if (!legalPractice && !queuedId) {setInput(''); setTrialFiles([]);}
     setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const turnId = crypto.randomUUID();
@@ -668,7 +738,7 @@ function App({accountMenu}) {
     const stage = name => setSteps(current => current.at(-1) === name ? current : [...current, name]);
     setMessages(current => [...current, {role: 'user', id: turnId,
       text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
-    const run = {id: null, stopRequested: false, controller: new AbortController()};
+    const run = {id: null, queuedId, stopRequested: false, controller: new AbortController()};
     activeRun.current = run;
     let activeReply = replyId, accepted = false, savedTurn = false, terminalError = null;
     const markStopped = () => {
@@ -682,6 +752,14 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
+      if(event.type==='done')run.completed=true;
+      if(event.type==='clarification'){
+        confirmNote(run,event);
+        stage('analysis');
+        setMessages(rows=>[...rows.filter(m=>m.id!==currentReply),
+          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id},
+          {role:'assistant',id:currentReply,text:'',speaker,loading:true}]);
+      }
       if(event.type==='snapshot'){
         stage(event.phase);
         setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,text:event.text,loading:!event.text}:m));
@@ -731,7 +809,9 @@ function App({accountMenu}) {
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       accepted = true;
       if(response.headers.get('content-type')?.includes('application/json')){
-        const {run_id, session_id}=await response.json();
+        const {run_id, session_id, can_clarify}=await response.json();
+        run.canClarify=can_clarify;
+        if(queuedId)changeQueue({type:'remove',id:queuedId});
         if (session_id) setSession(session_id);
         run.id = run_id;
         if (run.stopRequested) void requestStop(run);
@@ -744,12 +824,17 @@ function App({accountMenu}) {
           if(!run.detached)setMessages(historyMessages(history,shared,{agent:agentName}));
         }
         await markSeen(run_id);
-      }else await readEvents(response, update);
+      }else {
+        if(queuedId)changeQueue({type:'remove',id:queuedId});
+        await readEvents(response, update);
+      }
       if(terminalError)throw terminalError;
-    } catch(e) {if(run.detached)return true;if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}
-    finally {setReconnecting(false);setCanDetach(false);run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
+    } catch(e) {run.completed=false;if(run.detached)return true;if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}
+    finally {
+      finishQueueTurn(run);
+      setReconnecting(false);setCanDetach(false);run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
     if (!accepted) {
-      setInput(current => current || text);
+      if(!queuedId)setInput(current => current || text);
       setMessages(current => current.filter(message => ![turnId, replyId].includes(message.id)));
     }
     return accepted;
@@ -851,7 +936,9 @@ function App({accountMenu}) {
         </ChatScroll>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>
-        <Composer quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
+        {!privateMode&&<MessageQueue queue={outbox} dispatch={changeQueue} sending={activeRun.current?.queuedId}/>}
+        <Composer enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
+          clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
         {freshChat && !privateMode && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}

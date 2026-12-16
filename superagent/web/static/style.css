@@ -964,3 +964,21 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .version-grid nav button{padding:8px;max-width:180px}
   .studio-versions>.studio-row .button{width:100%}
 }
+
+/* Unsent requests stay next to the conversation they belong to. */
+.message-queue{flex:none;width:min(100%,var(--chat-width));margin:6px auto 0;padding:5px 10px 6px;border:1px solid var(--border);border-radius:16px;background:var(--surface);font-size:13px}
+.message-queue header,.queue-row,.queue-actions,.message-queue button,.queue-actions button{display:flex;align-items:center;gap:6px}
+.message-queue header{padding-left:6px;color:var(--muted);font-size:12px}
+.message-queue header button{margin-left:auto}
+.message-queue>div{max-height:min(20dvh,166px);overflow:auto;scrollbar-width:thin}
+.message-queue button,.queue-actions button{min-height:30px;padding:4px 8px;border-radius:10px;color:var(--muted);font-size:12px;font-weight:500}
+.queue-row{padding-left:6px}
+.queue-row span:first-child{color:var(--muted);min-width:16px;font-variant-numeric:tabular-nums}
+.queue-row span:nth-child(2){min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.queue-row textarea{resize:vertical;min-width:0;max-height:14dvh;padding:5px 8px;color:var(--text);background:var(--input)}
+.message-queue small{display:block;color:var(--muted);margin:4px 6px}
+.queue-actions{padding:3px 0 6px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.queue-actions button{border:1px solid var(--border)}
+.queue-actions button:first-child{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.message-queue button:hover:enabled,.queue-actions button:hover:enabled{background:var(--surface-raised);color:var(--text)}
+@media(max-height:600px){.message-queue>div{max-height:14dvh}.queue-actions{padding:0}.chat-stage:has(.message-queue){overflow:auto}}

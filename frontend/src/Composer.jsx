@@ -1,7 +1,7 @@
 import {quoteResult} from './chat-artifacts';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
-import {Brain, Library, FileAudio, Download} from 'lucide-react';
+import {ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
@@ -45,7 +45,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -217,8 +217,14 @@ export default function Composer({quoteRef,showPrompts,reasoning,switchable,setR
    recognition.current.start();
   }catch(error){reportError(error);}
  }
+ function sendWhileBusy(action){
+  if(!action||!input.trim()||clarifying||stopping)return;
+  if(input.trim().length>100000){reportError(Error('Разделите сообщение на части до 100 000 символов.'));return;}
+  action(input.trim());
+ }
  async function submit(e){
   e?.preventDefault();
+  if(busy){sendWhileBusy(enqueue);return;}
   const query=slashQuery(input);
   if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
   if(privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
@@ -241,10 +247,10 @@ export default function Composer({quoteRef,showPrompts,reasoning,switchable,setR
       : onSetupPrivacy ? <>Выберите модель обезличивания <button type="button" onClick={onSetupPrivacy}>Подключения → Модели</button></>
       : 'Попросите администратора выбрать модель для приватных процессов.'}
   </div>}
-  {!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}>{file.local?<span>{file.name}</span>:<a href={file.url}>{file.name}</a>}<button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
+  {!enqueue&&!!files.length&&<div className="document-previews">{files.map(file=><span key={file.id}>{file.local?<span>{file.name}</span>:<a href={file.url}>{file.name}</a>}<button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>setFiles(current=>current.filter(f=>f.id!==file.id))}><X size={14}/></button></span>)}
    {!privateMode&&<label className="flex items-center gap-2 my-0 px-2"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
   </div>}
-  {team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
+  {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>
    <label>Основной договор<select value={contract?.id||''} onChange={event=>setContractId(event.target.value)}>
     {!files.length&&<option value="">Прикрепите договор</option>}
@@ -265,11 +271,11 @@ export default function Composer({quoteRef,showPrompts,reasoning,switchable,setR
    {images.length>0&&<p className="muted text-sm m-0">Уберите фотографии, чтобы запустить командную проверку.</p>}
    {agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
   </fieldset>}
-  {!!images.length&&<>
+  {!enqueue&&!!images.length&&<>
    <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
    <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
   </>}
-  {!!transcripts.length&&<div className="audio-results">
+  {!enqueue&&!!transcripts.length&&<div className="audio-results">
    {transcripts.map(item=><div key={item.id}>
     <FileAudio size={17}/><span title={item.name}>{item.name}</span>
     {item.partial&&<strong>Часть</strong>}
@@ -278,10 +284,17 @@ export default function Composer({quoteRef,showPrompts,reasoning,switchable,setR
      onClick={()=>setTranscripts(current=>current.filter(row=>row.id!==item.id))}><X size={14}/></button>
    </div>)}
   </div>}
-  {slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
+  {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
-   value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined} readOnly={dictating||(privateMode&&busy)} onChange={e=>setInput(e.target.value)}
-   placeholder={privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":"Напишите сообщение…"} rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
+   value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined} readOnly={clarifying||dictating||(privateMode&&busy)} onChange={e=>setInput(e.target.value)}
+   placeholder={enqueue?"Напишите следующий запрос…":privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":"Напишите сообщение…"} rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
+  {enqueue&&<div className="queue-actions">
+   {clarifying?<span role="status">Уточнение ожидает следующего шага…</span>:<>
+    <button type="submit" disabled={!input.trim()} title="Отправить после успешного ответа · Enter"><ListPlus size={16}/>В очередь</button>
+    {clarify&&<button type="button" disabled={!input.trim()} onClick={()=>sendWhileBusy(clarify)}
+      title="Дополнить текущую задачу на следующем шаге агента"><MessageSquarePlus size={15}/>Уточнить</button>}
+   </>}
+  </div>}
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={audioPicker} type="file" accept={AUDIO_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
@@ -325,5 +338,5 @@ export default function Composer({quoteRef,showPrompts,reasoning,switchable,setR
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
   </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
     onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">Подготовка вложений…</div>}
- </form><div className="composer-note">{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — отправить · Shift + Enter — новая строка</span></div></div>
+ </form><div className="composer-note">{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span></div></div>
 }

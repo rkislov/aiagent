@@ -122,6 +122,10 @@ class Decision(StrictModel):
     repair: bool = False
 
 
+class Clarification(StrictModel):
+    text: str = Field(min_length=1, max_length=100_000)
+
+
 class Feedback(StrictModel):
     rating: Literal['good', 'bad'] | None
 
@@ -142,7 +146,9 @@ class Pending:
 class BrowserRunEvents:
     """Bounded event replay for the web chat. Older clients can still drain the queue."""
 
-    def __init__(self):
+    def __init__(self, *, clarify=False):
+        self.can_clarify = clarify
+        self.pending_text = None
         self.events = deque(maxlen=512)
         self.lock = threading.Lock()
         self.position = 0
@@ -151,6 +157,22 @@ class BrowserRunEvents:
         self.partial = []
         self.length = 0
         self.terminal = None
+
+    def clarify(self, text):
+        with self.lock:
+            if not self.can_clarify or self.terminal:
+                raise HTTPException(409, 'Шаг уже завершён. Отправьте уточнение отдельным сообщением.')
+            if self.pending_text:
+                raise HTTPException(409, 'Предыдущее уточнение ещё ожидает обработки.')
+            self.pending_text = text
+
+    def take_clarification(self, *, last=False, finishing=False):
+        # Decide whether to finish and close admission under the same lock as POST.
+        with self.lock:
+            text, self.pending_text = self.pending_text, None
+            if last or (finishing and not text):
+                self.can_clarify = False
+            return text
 
     def put(self, event, timeout=None):
         with self.lock:
@@ -171,11 +193,12 @@ class BrowserRunEvents:
                 self.phase = 'waiting'
             elif kind == 'skill_start':
                 self.phase = event['skill']
-            elif kind in ('skill_result', 'confirmation_result'):
+            elif kind in ('skill_result', 'confirmation_result', 'clarification'):
                 self.phase = 'analysis'
                 self.partial.clear()
                 self.length = 0
             elif kind in ('done', 'cancelled', 'error'):
+                self.pending_text = None
                 self.terminal = event
                 self.partial.clear()
                 self.length = 0
@@ -1420,7 +1443,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         user = request.state.user if auth else {}
         with streams_lock:
             rows = [{**item['resume'], 'run_id': key, 'done': item['done'].is_set(),
-                     'phase': item['events'].phase,
+                     'phase': item['events'].phase, 'can_clarify': item['events'].can_clarify and not item['done'].is_set(),
                      'outcome': (item['events'].terminal or {}).get('type')}
                     for key, item in reversed(poll_runs.items())
                     if item.get('resume') and not item.get('seen') and item['owner'] == user.get('id')
@@ -1458,6 +1481,16 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             with streams_lock: poll_runs.pop(run_id, None)
             if item.get('expiry'): item['expiry'].cancel()
         return JSONResponse({'events': out, 'done': done}, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/chat/runs/{run_id}/clarify')
+    def clarify_chat(run_id: str, draft: Clarification, request: Request):
+        item = find_poll_run(run_id, request)
+        if not item.get('resume') or item['done'].is_set() or item['cancel'].is_set():
+            raise HTTPException(409, 'Уточнение для этого запуска недоступно.')
+        if not draft.text.strip():
+            raise HTTPException(400, 'Введите уточнение.')
+        item['events'].clarify(draft.text.strip())
+        return {'ok': True}
 
     @app.post('/api/chat/runs/{run_id}/cancel')
     def cancel_poll_chat(run_id: str, request: Request):
@@ -1575,7 +1608,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
         browser_poll = (source == 'chat' or masked_document) and draft.transport == 'poll'
-        events = BrowserRunEvents() if browser_poll else queue.Queue(maxsize=512)
+        clarify = browser_poll and not any((masked_document, word_device, client_token, word_file,
+                                             code_agent, draft.quick_action, contract_team, draft.legal_practice))
+        events = BrowserRunEvents(clarify=clarify) if browser_poll else queue.Queue(maxsize=512)
         ids = set()
         run_done = threading.Event()
         run_id = uuid4().hex
@@ -1641,12 +1676,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             return
                         preview = photo_preview(photo_store, photo_id)
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
+                take = events.take_clarification if clarify else None
                 if masked_document:
                     run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser, take_clarification=take)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser, take_clarification=take)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():
@@ -1683,7 +1719,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         worker_context = contextvars.copy_context()
         if draft.transport == 'poll':
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
-            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id}, headers={'Cache-Control': 'no-store'})
+            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id, **({'can_clarify': True} if clarify else {})}, headers={'Cache-Control': 'no-store'})
         async def stream():
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
             try:
