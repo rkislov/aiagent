@@ -75,20 +75,21 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
   stage('1/3 · Проверяю приватное подключение');
-  const settings = await api('/privacy/model', {signal, cache: 'no-store'});
+  const project = projectId ? {project_id:projectId} : {};
+  const settings = localOnly ? {} : await api('/privacy/model'+(projectId?'?project_id='+projectId:''), {signal, cache: 'no-store'});
   signal.throwIfAborted();
-  if (connection && (settings.connection !== connection.connection || settings.localModel !== connection.localModel || settings.localAddress !== connection.localAddress)) {
+  if (!localOnly && connection && (settings.connection !== connection.connection || settings.localModel !== connection.localModel || settings.localAddress !== connection.localAddress)) {
     onConnectionChange(settings);
     throw Error('Настройки обезличивания изменились. Проверьте подключение и повторите отправку.');
   }
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
-  if (!server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
+  if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
   const texts = context ? ['Предыдущие сообщения\n'+context] : [];
   const links = new Set();
   for (const [index,file] of files.entries()) {
@@ -100,9 +101,9 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();
-  const detect = server ? async text => {
+  const detect = localOnly ? async () => [] : server ? async text => {
     const data = await api('/privacy/redact', {
-      ...post({connection: settings.connection, text}), signal, cache: 'no-store', redirect: 'error',
+      ...post({...project, connection: settings.connection, text}), signal, cache: 'no-store', redirect: 'error',
     });
     return data.entities;
   } : undefined;
@@ -117,7 +118,7 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
     answer = await analyze(message);
   } else {
     // Wait for the ID even on Stop so that an already accepted job can be cancelled.
-    const started = await api('/privacy/runs', post({model, message, ...(routing ? {routing} : {}), ...(reasoning == null ? {} : {reasoning})}));
+    const started = await api('/privacy/runs', post({model, message, ...project, ...(localOnly?{local_only:true}:{}), ...(routing ? {routing} : {}), ...(reasoning == null ? {} : {reasoning})}));
     receipt = started.routing;
     run.id = started.run_id;
     if (signal.aborted) {

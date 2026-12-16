@@ -207,3 +207,197 @@ def test_media_and_guest_use_the_owners_ceiling(platform, monkeypatch, tmp_path)
     with pytest.raises(BudgetExceeded):
         make_provider(MODEL, guest.config).chat(TASK, [])
     guest.close()
+
+
+def priced_answer(incoming=100, outgoing=50):
+    return httpx.Response(200, text=sse([
+        {'choices': [{'delta': {'content': 'Ответ'}}]},
+        {'choices': [], 'usage': {'prompt_tokens': incoming, 'completion_tokens': outgoing}},
+    ]))
+
+
+def test_usd_limits_partial_updates_and_authority(platform, monkeypatch):
+    auth = Auth(platform.root)
+    for name in ('admin', 'alice'):
+        auth.create(name, name + '-long-password', bootstrap=name == 'admin')
+    with auth.connect() as db:
+        uid = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()[0]
+    path = f'/api/users/{uid}/budget'
+    with TestClient(create_app(platform), base_url='http://localhost') as client:
+        login(client, 'admin', 'admin-long-password')
+        assert client.put(path, json={'ceiling': 100000}).is_success
+        assert client.put(path, json={'ceiling_usd': .1}).json()['ceiling'] == 100000
+        assert client.put(path, json={'ceiling': 200000}).json()['ceiling_usd'] == .1
+        assert client.get('/api/budgets').json()['usd']['remaining'] is None
+        admin = client.cookies.get('session')
+        client.cookies.clear()
+        login(client, 'alice', 'alice-long-password')
+        alice = client.cookies.get('session')
+        assert client.put(path, json={'ceiling_usd': 0}).status_code == 403
+        for invalid in (True, '10', None, -1, .0000001, 1000001):
+            assert client.put('/api/budgets', json={'usd': invalid}).status_code == 422
+        assert client.put('/api/budgets', json={'ceiling_usd': 0}).status_code == 422
+        assert client.put('/api/budgets', json={'usd': 5}).json()['usd']['remaining'] == .1
+        assert client.put('/api/budgets', json={'user': 90000}).json()['usd']['limit'] == 5
+        assert client.put('/api/budgets', json={'usd': .01}).json()['usd']['remaining'] == .01
+        transport(monkeypatch, lambda request: priced_answer())
+        payload = {'model': MODEL, 'messages': ['Вопрос']}
+        assert client.post('/api/temporary-chat', json=payload).is_success
+        # 100 * 0.15 + 50 * 0.60 microdollars.
+        status = client.put('/api/budgets', json={'usd': 0}).json()
+        assert status['usd']['used'] == .000045 and status['usd']['remaining'] == .099955
+        assert status['user']['used'] == 150
+        client.cookies.clear()
+        client.cookies.set('session', admin)
+        assert client.get(path).json()['used_usd'] == .000045
+        assert client.put(path, json={'ceiling_usd': .000045}).is_success
+        client.cookies.set('session', alice)
+        assert client.post('/api/temporary-chat', json=payload).status_code == 409
+        assert client.get('/api/budgets').json()['user']['used'] == 150
+
+
+def test_usd_concurrent_calls_share_atomic_reservation_and_rates_are_frozen(platform, monkeypatch):
+    from superagent.gateway.config import ModelRoutingSettings
+    ops = platform.operations
+    rule = ModelRoutingSettings(input_usd=1000, output_usd=2000)
+    platform.config.providers['openai'].routing['gpt-4o-mini'] = rule
+    incoming = estimate_tokens((TASK, []))
+    limit = (incoming + 20) / 1000
+    snapshot(ops, changes={'usd': limit, 'user': incoming + 100})
+    started, release = Event(), Event()
+
+    def handle(request):
+        assert json.loads(request.content)['max_completion_tokens'] == 10
+        started.set()
+        assert release.wait(5)
+        return priced_answer(5, 2)
+
+    transport(monkeypatch, handle)
+    client = make_provider(MODEL, platform.config)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(client.chat, TASK, [])
+        try:
+            assert started.wait(3)
+            state = snapshot(ops)
+            assert state['usd']['remaining'] == 0 and state['usd']['reserved'] == limit
+            assert state['user']['reserved'] == incoming + 10
+            rule.input_usd = rule.output_usd = 1
+            with pytest.raises(BudgetExceeded, match='USD'):
+                make_provider(MODEL, platform.config).chat(TASK, [])
+        finally:
+            release.set()
+        assert future.result()['content'] == 'Ответ'
+    state = snapshot(ops)
+    assert state['usd']['used'] == .009 and state['usd']['estimated'] == state['usd']['reserved'] == 0
+    assert state['user']['used'] == 7
+    monkeypatch.setattr('superagent.core.operations.now', lambda: datetime(2099, 1, 1, tzinfo=timezone.utc))
+    assert snapshot(ops)['usd']['remaining'] == limit
+
+
+def test_usd_unknown_tariffs_fail_closed_including_guest_media_and_explicit_zero_is_valid(platform, monkeypatch, tmp_path):
+    from pydantic import SecretStr
+    from superagent.gateway.config import ModelRoutingSettings
+    from superagent.integrations.model_media import model_post
+    from superagent.service import Platform
+
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return priced_answer()
+
+    transport(monkeypatch, handle)
+    platform.config.providers['openai'].api_key = SecretStr('test-api-key')
+    platform.config.providers['openai'].models.append('custom')
+    custom = 'openai:custom'
+    make_provider(custom, platform.config).chat(TASK, [])
+    assert snapshot(platform.operations, changes={'ceiling_usd': 1})['usd']['unpriced'] == 1
+    with pytest.raises(BudgetExceeded, match='тариф'):
+        make_provider(custom, platform.config).chat(TASK, [])
+    with pytest.raises(BudgetExceeded, match='тариф'):
+        model_post(platform.config, 'openai', '/embeddings', {'model': 'embedding', 'input': ['текст']})
+    assert len(calls) == 1
+    platform.config.providers['openai'].routing['custom'] = ModelRoutingSettings(input_usd=0, output_usd=0)
+    make_provider(custom, platform.config).chat(TASK, [])
+    assert len(calls) == 2 and snapshot(platform.operations)['usd']['used'] == 0
+    with closing(Platform(tmp_path / 'guest')) as guest:
+        guest.operations.budget_owner = platform.operations
+        with pytest.raises(BudgetExceeded, match='тариф'):
+            make_provider(custom, guest.config).chat(TASK, [])
+        make_provider(MODEL, guest.config).chat(TASK, [])
+        assert snapshot(guest.operations)['usd']['used'] == 0
+        assert snapshot(platform.operations)['usd']['used'] == .000045
+
+
+def test_usd_estimates_unreported_usage_and_releases_rejected_requests(platform, monkeypatch):
+    from superagent.core.providers.base import ProviderError
+    replies = iter([httpx.Response(401), answer(total=100), answer(total=None)])
+    transport(monkeypatch, lambda request: next(replies))
+    provider = make_provider(MODEL, platform.config)
+    snapshot(platform.operations, changes={'usd': .001})
+    with pytest.raises(ProviderError, match='401'):
+        provider.chat(TASK, [])
+    assert snapshot(platform.operations)['usd']['remaining'] == .001
+    provider.chat(TASK, [])
+    state = snapshot(platform.operations)['usd']
+    assert state['estimated'] == state['used'] == .000060
+    with closing(provider.stream(TASK, [])) as stream:
+        assert next(stream)['type'] == 'delta'
+        amount = snapshot(platform.operations)['usd']['reserved']
+    state = snapshot(platform.operations)['usd']
+    assert state['estimated'] == state['used'] == pytest.approx(.000060 + amount)
+    assert state['reserved'] == 0
+    with pytest.raises(BudgetExceeded, match='USD'):
+        provider.chat(TASK, [])
+
+
+@pytest.mark.parametrize('rate,allowed', [(2, True), (100000, False)])
+def test_usd_failover_checks_the_new_model_tariff_before_its_first_request(platform, monkeypatch, rate, allowed):
+    from superagent.gateway.config import ProviderConfig
+    platform.config.providers = {'proxy': ProviderConfig(
+        base_url='https://proxy.invalid/v1', api_key_env=None, models=['first', 'second'],
+        routing={'first': dict(input_usd=1, output_usd=1), 'second': dict(input_usd=rate, output_usd=rate)})}
+    seen = []
+
+    def handle(request):
+        seen.append(json.loads(request.content)['model'])
+        return httpx.Response(503) if len(seen) == 1 else priced_answer()
+
+    transport(monkeypatch, handle)
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        assert client.put('/api/budgets', json={'usd': .01}).is_success
+        response = client.post('/api/temporary-chat', json={
+            'model': 'proxy:first', 'messages': ['Вопрос'], 'routing': {'priority': 'cost'}})
+        assert response.status_code == (200 if allowed else 409)
+        assert seen == (['first', 'second'] if allowed else ['first'])
+        state = client.get('/api/budgets').json()['usd']
+        assert state['reserved'] == 0 and state['used'] == (.0003 if allowed else 0)
+
+
+def test_usd_migration_preserves_existing_token_reservations_and_settles_expired_spend(tmp_path, monkeypatch):
+    import sqlite3
+    import time
+    from superagent.core.budgets import model_call
+    from superagent.core.operations import Operations
+
+    (tmp_path / 'data').mkdir()
+    with closing(sqlite3.connect(tmp_path / 'data/operations.db')) as db, db:
+        db.execute("""CREATE TABLE budget_reservations (
+            id TEXT PRIMARY KEY, run_id TEXT NOT NULL, project TEXT NOT NULL,
+            amount INTEGER NOT NULL, expires REAL NOT NULL)""")
+        db.execute("INSERT INTO budget_reservations VALUES('old','','',412,?)", (time.time() + 300,))
+    ops = Operations(tmp_path)
+    state = snapshot(ops, changes={'usd': .01})
+    assert state['user']['reserved'] == 412 and state['usd']['reserved'] == 0
+    # A worker disappeared after dispatch. Its estimate stays in the initial month.
+    past = datetime(datetime.now(timezone.utc).year - 1, 1, 10, tzinfo=timezone.utc)
+    with closing(ops.connect()) as db, db:
+        db.execute("INSERT INTO budget_reservations VALUES('lost','','',120,?,45000)", (past.timestamp(),))
+    before = snapshot(ops)['usd']
+    assert before['reserved'] == before['used'] == 0
+    with model_call(ops, TASK, rates=(0, 0)) as ticket:
+        ticket.rejected = True
+    assert snapshot(ops)['usd'] == before
+    monkeypatch.setattr('superagent.core.operations.now', lambda: past)
+    previous = snapshot(ops)['usd']
+    assert previous['used'] == previous['estimated'] == .000045

@@ -54,3 +54,4 @@
   .chat-workspace .composer-model.is-auto{flex:none}
   .composer-bottom:has(.is-auto) .thinking-toggle[aria-pressed=mixed] small{display:none}
 }
+.privacy-hint select.privacy-mode{font:inherit;font-weight:600;max-width:100%;width:auto;min-height:28px;padding:3px 25px 3px 8px;border-radius:8px;color:var(--accent);border:1px solid var(--border);background-color:var(--surface)}

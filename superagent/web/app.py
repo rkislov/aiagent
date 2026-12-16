@@ -137,6 +137,8 @@ class ChatRequest(StrictModel):
 
 
 class MaskedDocumentRequest(StrictModel):
+    local_only: bool = Field(default=False, strict=True)
+    project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     routing: model_routing.RoutingPolicy | None = None
     reasoning: bool | None = None
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$", max_length=256)
@@ -601,6 +603,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.projects import register_projects, current_project, bind_project
     from superagent.web.prompts import register_prompts
     register_projects(app, service, streams_lock, active_chat_sessions)
+    from superagent.core import model_policy
+    from superagent.web.model_center import register_center, workspace_policy
+    from superagent.web.privacy import verify_masked
+    register_center(app, service, auth, require_admin, tests_lock)
+
+    @app.exception_handler(model_policy.PolicyDenied)
+    async def policy_denied(request, exc):
+        return JSONResponse({'detail':str(exc)},status_code=403)
+
     from superagent.web.budgets import register_budgets
     register_budgets(app, service, auth, require_admin)
     register_prompts(app, service, auth)
@@ -1195,7 +1206,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             shared = service.registry.shared_store
-            return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
+            privacy = workspace_policy(service,auth,providers)
+            return {"model_policy":privacy, "current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
@@ -1211,7 +1223,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
                     "reasoning_models": [f"{name}:{m}" for name,p in providers.items() for m in p.models if supports_reasoning_toggle(p,m)],
-                    "models": [f"{name}:{m}" for name, p in providers.items() for m in p.models if supports_chat(p,m)],
+                    "models": [f"{name}:{m}" for name, p in providers.items() for m in p.models if supports_chat(p,m)
+                               and (privacy['models'] is None or f'{name}:{m}' in privacy['models'])],
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 
     @app.put("/api/agents/{name}")
@@ -1635,6 +1648,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        masked = getattr(request.state, 'masked_document', False)
+        mode = ('local' if getattr(request.state,'local_only',False) else 'masked') if masked else 'normal'
+        project_id = getattr(request.state,'policy_project',None) if masked else draft.project_id
+        with model_policy.model_scope(project_id, mode):
+            model_policy.request_policy(service.config)
+            return await start_chat(draft, request)
+
+    async def start_chat(draft: ChatRequest, request: Request):
         recovery = getattr(request.state, 'recovery', None)
         original_message = draft.message
         if draft.selected_guides:
@@ -1732,6 +1753,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         elif draft.conversation and not draft.agent:
             from superagent.core.providers.factory import make_provider
             make_provider(draft.model, service.config)
+        if not route:
+            ref = (selected_agent.model if selected_agent and not selected_agent.name.startswith('shared_')
+                   else draft.model)
+            from superagent.core.providers.pool import resolve_provider
+            endpoint = resolve_provider(service.config, ref.partition(':')[0])
+            if endpoint:
+                model_policy.guard_provider(service.config, ref, endpoint)
         trusted_only = bool(route and (masked_document or draft.routing.trusted_only))
         garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
@@ -1904,6 +1932,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             for file_id in draft.files:
                                 store.path(file_id)
                     job.begin()
+                access = model_policy.request_policy(service.config)
+                if masked_document and access.mode != 'normal':
+                    verify_masked(service.config, draft.message, cancellation)
                 provider = override
                 if route:
                     plan = model_routing.ModelPlan(
@@ -2023,13 +2054,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.get('/api/privacy/model')
-    def privacy_model():
+    def privacy_model(project_id: str | None = None):
+        model_policy.current(service.config, project_id).require('redaction')
         details, _ = privacy_target(service.config)
         return JSONResponse(details, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/privacy/redact')
     async def redact_block(draft: PrivacyBlock, request: Request):
         config = service.config
+        model_policy.current(config, draft.project_id).require('redaction')
         details, target = privacy_target(config)
         if not target or draft.connection != details['connection']:
             raise HTTPException(409, 'Подключение для обезличивания изменилось. Проверьте его и повторите запрос.')
@@ -2040,7 +2073,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             active_streams.add(cancelled)
             stream_users[cancelled] = request.state.user['id'] if auth else None
         try:
-            job = asyncio.create_task(asyncio.to_thread(detect_entities, config, target, draft.text, cancelled))
+            with model_policy.model_scope(draft.project_id, 'redaction'):
+                job = asyncio.create_task(asyncio.to_thread(detect_entities, config, target, draft.text, cancelled))
             while not job.done():
                 await asyncio.wait([job], timeout=0.25)
                 if await request.is_disconnected():
@@ -2058,6 +2092,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.post('/api/privacy/runs', status_code=202)
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):
         request.state.masked_document = True
+        request.state.policy_project = draft.project_id
+        request.state.local_only = draft.local_only
         response = await chat(ChatRequest(
             model=draft.model, message=draft.message, reasoning=draft.reasoning, routing=draft.routing, conversation=True, transport='poll',
             connections=[], web_enabled=False, knowledge_collections=[],

@@ -221,3 +221,16 @@ test('a final routing receipt alone can announce the switch in masked chat',asyn
   assert.deepEqual(result.routing,receipt);
   assert.equal(calls.length,1);
 });
+
+test('local-only mode keeps redaction in browser and binds the analysis to the project', async () => {
+  const {args, calls} = setup();
+  const projectId = 'a'.repeat(32);
+  args.request = () => assert.fail('Unexpected connection to the redactor');
+  const result = await privateChat({...args, localOnly:true, model:'office:qwen3:8b', projectId});
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, '/privacy/runs');
+  assert.equal(calls[0].project_id, projectId);
+  assert.equal(calls[0].local_only, true);
+  assert.doesNotMatch(calls[0].message, /ivan@/);
+  assert.match(result.text, /ivan@example.org/);
+});

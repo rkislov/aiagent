@@ -6,11 +6,13 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import Field, StringConstraints
 
+from superagent.core import model_policy
 from superagent.core.providers.factory import make_provider
 from superagent.core.remembered_rules import RememberedRules, Rule, RuleDraft
 from superagent.gateway.models import NAME, StrictModel
 from superagent.gateway.registry import atomic_write
 from superagent.integrations.smart_folders import SmartFolders
+from .projects import source_project_id
 
 
 class ReuseRequest(StrictModel):
@@ -94,11 +96,12 @@ def register_reuse(app, service, lock):
             'Используй только переносимые правила и шаги, без имён людей, паролей, ключей, ссылок, ID и деталей '
             'конкретных дел или документов. Не запрашивай разрешений на запуск и не выполняй действия. '
         )
-        model = make_provider(draft.model, service.config)
-        output = model.chat([
+        prompt = [
             {'role': 'system', 'content': instruction + (rules if draft.kind == 'rule' else action)},
             {'role': 'user', 'content': json.dumps(service.audit.redact(source), ensure_ascii=False)},
-        ], [])
+        ]
+        with model_policy.model_scope(source_project_id(service, draft.session_id, draft.agent)):
+            output = make_provider(draft.model, service.config).chat(prompt, [])
         raw = (output.get('content') or '').strip()
         wrapped = re.fullmatch(r'```(?:json)?\s*(.*?)\s*```', raw, re.DOTALL)
         try:

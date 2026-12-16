@@ -397,6 +397,9 @@ class Config(StrictModel):
     # Provider validators receive a dict that can include credentials restored at save time.
     model_config = ConfigDict(hide_input_in_errors=True)
     _model_pool: dict = PrivateAttr(default_factory=dict)
+    _health_root: Path | None = PrivateAttr(default=None)
+    _health_owner: str | None = PrivateAttr(default=None)
+    _policy_lookup: object = PrivateAttr(default=None)
     _shared_privacy_models: tuple[tuple[str, ProviderConfig], ...] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")

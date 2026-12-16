@@ -1,8 +1,10 @@
 import React, {useEffect, useId, useRef, useState} from 'react';
 import {Gauge, RefreshCw, TriangleAlert, X} from 'lucide-react';
-import {answerAllowance, availableTokens} from './token-budget';
+import {answerAllowance, budgetStatus} from './token-budget';
+import {parseDollars} from './model-center';
 
 const number = new Intl.NumberFormat('ru-RU');
+const dollars = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:9});
 const month = new Intl.DateTimeFormat('ru-RU', {month:'long',year:'numeric',timeZone:'UTC'});
 const plurals = new Intl.PluralRules('ru-RU');
 const count = n => number.format(n) + ' ' + ({one:'токен',few:'токена'}[plurals.select(n)] || 'токенов');
@@ -43,8 +45,7 @@ function useLimits(api, path, active, busy) {
 export function useTokenBudget(api, project, busy, active = true) {
   const path = '/budgets' + (project ? '?project_id=' + encodeURIComponent(project.id) : '');
   const limits = useLimits(api, path, active, busy);
-  const remaining = availableTokens(limits.data);
-  return {...limits, project, busy, remaining, blocked:remaining === 0};
+  return {...limits, project, busy, ...budgetStatus(limits.data)};
 }
 
 function LimitInput({label, value, onChange, disabled}) {
@@ -55,14 +56,33 @@ function LimitInput({label, value, onChange, disabled}) {
   </label>;
 }
 
-function Usage({item}) {
+function Usage({item, format = number}) {
   const {used, remaining, reserved, estimated} = item;
   return <div className="token-usage">
     {remaining != null && <progress aria-label="Расход с учётом резерва" value={used + reserved} max={used + reserved + remaining}/>}
-    <small>Потрачено {number.format(used)}{estimated > 0 && ' (из них по оценке ' + number.format(estimated) + ')'}
-      {reserved > 0 && ' · в резерве ' + number.format(reserved)}
-      {remaining != null && ' · осталось ' + number.format(remaining)}</small>
+    <small>Потрачено {format.format(used)}{estimated > 0 && ' (из них по оценке ' + format.format(estimated) + ')'}
+      {reserved > 0 && ' · в резерве ' + format.format(reserved)}
+      {remaining != null && ' · осталось ' + format.format(remaining)}</small>
   </div>;
+}
+
+function DollarLimit({usd, value, disabled, onChange}) {
+  const invalid = parseDollars(value) == null;
+  return <details open={usd.remaining === 0}>
+    <summary className="cursor-pointer">Бюджет в USD <small>· {usd.remaining == null
+      ? 'без лимита' : 'осталось ' + dollars.format(usd.remaining)}</small></summary>
+    <div className="grid gap-1 mt-2">
+      <label className="token-limit">Мой лимит на месяц, USD
+        <input inputMode="decimal" autoComplete="off" disabled={disabled} value={value}
+          aria-invalid={invalid} onChange={event => onChange(event.target.value)}/>
+      </label>
+      {invalid && <p role="alert">Введите число от 0 до 1 000 000, до шести знаков после запятой.</p>}
+      <Usage item={usd} format={dollars}/>
+      {usd.ceiling > 0 && <small>Лимит администратора — {dollars.format(usd.ceiling)} USD в месяц.</small>}
+      {usd.unpriced > 0 && <small>Вызовы без тарифа исключены из суммы · {number.format(usd.unpriced)}</small>}
+      <small>С лимитом в USD доступны только модели с известным тарифом.</small>
+    </div>
+  </details>;
 }
 
 function stopReason({user, project, ceiling}) {
@@ -79,11 +99,13 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
   const [draft,setDraft] = useState({});
   const [saving,setSaving] = useState(false);
   const [failure,setFailure] = useState('');
+  const invalidAmount = draft.usd != null && parseDollars(draft.usd) == null;
   useEffect(() => {dialog.current.showModal();}, []);
   async function apply(event) {
     event.preventDefault();
-    if (busy || saving || pending) return;
-    const changes = Object.fromEntries(Object.entries(draft).map(([scope,value]) => [scope,Number(value)]));
+    if (busy || saving || pending || invalidAmount) return;
+    const changes = Object.fromEntries(Object.entries(draft).map(([scope,value]) =>
+      [scope,scope === 'usd' ? parseDollars(value) : Number(value)]));
     if (project) changes.project_id = project.id;
     setSaving(true);setFailure('');
     try {
@@ -97,7 +119,7 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
   return <dialog className="dialog-settings token-budget" aria-label="Бюджет токенов" ref={dialog} onClose={onClose}
     onCancel={e => {e.stopPropagation(); if (saving) e.preventDefault();}}>
     <header className="dialog-settings-heading">
-      <h2>Бюджет токенов</h2>
+      <h2>Лимиты токенов и расходов</h2>
       <button type="button" className="chat-toolbar-button" aria-label="Закрыть бюджет" disabled={saving}
         onClick={() => dialog.current.close()}><X size={18}/></button>
     </header>
@@ -108,7 +130,10 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
           {' '}{calls > 1 ? 'В расчёте ' + calls + ' вызова модели, на каждый ответ заложено ' : 'На ответ заложено '}{count(answerAllowance)}.
           {' '}Фактический расход зависит от инструкций, инструментов и длины ответа.</small>
       </div>}
-      {remaining === 0 ? <p role="alert">{stopReason(data)}</p> :
+      {budget.usdBlocked ? <p role="alert">{data.usd.reserved
+        ? 'Свободных средств нет. Дождитесь завершения запросов и обновите остаток.'
+        : 'Месячный бюджет в USD исчерпан. Проверьте личный лимит и ограничение администратора.'}</p> :
+        remaining === 0 ? <p role="alert">{stopReason(data)}</p> :
         remaining != null && estimate > remaining && <p role="status">Оценка выше остатка. Ответ может быть неполным. Сократите запрос или увеличьте лимит.</p>}
       {busy && <small>После завершения запуска расход обновится и лимиты можно будет изменить.</small>}
       {pending && !busy && <small role="status">Проверяю лимиты…</small>}
@@ -121,6 +146,8 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
           {scope === 'project' && <small>Только ваш расход в проекте «{project.title}»</small>}
           {scope === 'run' ? <small>Агент и помощники делят этот лимит. При активном бюджете один ответ модели ограничен 4 096 токенами.</small> : <Usage item={data[scope]}/>}
           {scope === 'user' && data.ceiling > 0 && <small>Лимит администратора — {count(data.ceiling)} в месяц. Он действует и при нуле в поле выше.</small>}
+          {scope === 'user' && data.usd && <DollarLimit usd={data.usd} value={draft.usd ?? data.usd.limit}
+            disabled={busy || saving} onChange={usd => setDraft(previous => ({...previous, usd}))}/>}
         </section>)}
         {!project && <small>Чтобы задать лимит проекта, откройте обычный диалог в проекте.</small>}
       </>}
@@ -128,7 +155,7 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
       <footer>
         <button type="button" className="button secondary" disabled={pending || saving} onClick={budget.refresh}>
           <RefreshCw size={14}/>Обновить</button>
-        <button type="submit" className="button primary" disabled={!data || pending || saving || !Object.keys(draft).length}>Сохранить лимиты</button>
+        <button type="submit" className="button primary" disabled={!data || pending || saving || invalidAmount || !Object.keys(draft).length}>Сохранить лимиты</button>
       </footer>
     </form>
   </dialog>;
@@ -139,12 +166,12 @@ export default function TokenBudget({budget, estimate, hasFiles, calls = 1}) {
   const id = useId();
   const {blocked, remaining, error} = budget;
   const warning = error || (remaining != null && estimate > remaining);
-  const label = blocked ? 'Лимит токенов исчерпан' :
+  const label = budget.usdBlocked ? 'Лимит в USD исчерпан' : blocked ? 'Лимит токенов исчерпан' :
     estimate ? '≈ ' + count(estimate) + (remaining == null ? '' : ' · доступно ' + number.format(remaining)) :
     remaining != null ? 'Доступно ' + count(remaining) : 'Бюджет токенов';
   return <>
     <button type="button" className="token-meter" aria-label="Бюджет токенов" aria-haspopup="dialog" aria-describedby={id}
-      data-warning={!!warning || blocked} title="Оценка расхода и лимиты токенов" onClick={() => setOpen(true)}>
+      data-warning={!!warning || blocked} title="Лимиты токенов и расходов в USD" onClick={() => setOpen(true)}>
       {blocked || warning ? <TriangleAlert size={14}/> : <Gauge size={15}/>}
       <span id={id}>{label}{error && ' · проверьте лимиты'}</span>
     </button>

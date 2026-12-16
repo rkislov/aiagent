@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import time
 from contextlib import closing
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 
+from superagent.core import model_health
 from superagent.core.budgets import estimate_tokens, model_call
 from superagent.core.model_calls import completed_message
 from superagent.core.operations import capture_usage, token_usage
@@ -17,9 +19,13 @@ from .connection import model_connection
 class OpenAIProvider:
     reasoning = None
     output_limit = None
+    check_policy = None
 
-    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True, budget_operations=None):
+    def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *,
+                 usage_sink=None, model_ref=None, verify_tls=True, budget_operations=None,
+                 rates=None, health=None):
         self.budget_operations = budget_operations
+        self.rates, self.health = rates, health
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
         self.verify_tls = verify_tls
@@ -30,13 +36,17 @@ class OpenAIProvider:
             return completed_message(result)
 
     def stream(self, messages: list[dict], tools: list[dict]):
-        with model_call(self.budget_operations, (messages, tools), output_limit=self.output_limit) as ticket:
+        if self.check_policy:
+            self.check_policy()
+        with model_call(self.budget_operations, (messages, tools), output_limit=self.output_limit,
+                        rates=self.rates) as ticket:
             yield from self._metered(messages, tools, ticket)
 
     def _metered(self, messages, tools, ticket):
         recorded = False
         counts = None
         output_bytes = 0
+        started = time.monotonic()
         try:
             with closing(self._stream(messages, tools, ticket.max_output if ticket else None)) as events:
                 for event in events:
@@ -50,11 +60,17 @@ class OpenAIProvider:
                         if ticket and counts is None:
                             ticket.output = estimate_tokens(event["message"])
                         recorded = True
+                        model_health.record(self.health, (time.monotonic() - started) * 1000, counts, self.rates)
                         capture_usage(self.usage_sink, self.model_ref, counts)
+                    paused = time.monotonic()
                     yield event
-        except ProviderError as exc:
-            if ticket and exc.status and not output_bytes:
+                    # Ignore time spent delivering deltas to a slow client.
+                    started += time.monotonic() - paused
+        except Exception as exc:
+            if ticket and isinstance(exc, ProviderError) and exc.status and not output_bytes:
                 ticket.rejected = True
+            if not recorded:
+                model_health.record(self.health, (time.monotonic() - started) * 1000, counts, self.rates, exc)
             raise
         finally:
             if not recorded:

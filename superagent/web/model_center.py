@@ -1,0 +1,193 @@
+"""Administrative catalogue and privacy rules. No prompts, keys, or endpoints in the overview."""
+import json
+import sqlite3
+import time
+from contextlib import closing
+from typing import Annotated, Literal
+
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import Field
+
+from superagent.core import model_health, model_policy as policy
+from superagent.core.budgets import BudgetExceeded
+from superagent.core.model_routing import model_rates
+from superagent.core.providers import factory
+from superagent.core.providers.base import failover_reason
+from superagent.gateway.models import StrictModel
+from . import routing
+from .projects import database, shared_projects, unpack
+
+Ref = Annotated[str, Field(min_length=3, max_length=512)]
+
+
+class Target(StrictModel):
+    scope: Literal['all', 'user', 'group', 'project']
+    target: str = Field(pattern=r'^(all|[0-9a-f]{32})$')
+
+
+class Grant(Target):
+    mode: Literal['normal', 'masked', 'local']
+    models: list[Ref] | None = Field(min_length=1, max_length=1024)
+
+
+class Probe(StrictModel):
+    model: Ref
+
+
+def _projects(service):
+    with database(service) as db:
+        return [{'id': row['id'], 'name': unpack(row)['title']}
+                for row in db.execute('SELECT * FROM projects ORDER BY rowid DESC')]
+
+
+def _options(service):
+    return {row[0]: row for row in routing._options(service.config, True, management=True)
+            if not routing._stock_model(row[0], row[1]) or
+            routing.read_timings(service.root, service.config, [row[0]])}
+
+
+def _endpoint(service, ref):
+    row = _options(service).get(ref)
+    if not row:
+        raise HTTPException(404, 'Модель недоступна. Обновите список.')
+    return row[1]
+
+
+def _redactor(config):
+    choices = config.privacy_models()
+    if not choices:
+        return None
+    name, p = choices[0]
+    return {'model': f'{name}:{p.privacy_model}', 'local': policy.local_model(p, p.privacy_model),
+            'browser': p.browser_ollama(), 'conflict': len({policy.fingerprint(f'{n}:{ep.privacy_model}', ep)
+                                                            for n,ep in choices}) > 1}
+
+
+def register_center(app, service, auth, require_admin, tests_lock):
+    @app.get('/api/model-center')
+    def overview(request: Request):
+        require_admin(request)
+        uid = request.state.user['id']
+        config = service.config
+        options = _options(service)
+        metrics = model_health.snapshot(config, {ref: row[1] for ref, row in options.items()})
+        models = []
+        for ref, endpoint, rule, trusted, vision, reasoning in options.values():
+            name, _, model = ref.partition(':')
+            price_in, price_out = model_rates(endpoint, model) or (None, None)
+            models.append(dict(model=ref, provider=name, enabled=rule.enabled, trusted=trusted,
+                               vision=vision, reasoning=reasoning, local=policy.local_model(endpoint, model),
+                               input_usd=price_in, output_usd=price_out, **metrics[ref]))
+        users = [dict(id=user['id'], username=user['username']) for user in auth.list_users(uid)]
+        groups = auth.groups.list(uid)
+        projects = _projects(service)
+        with closing(auth.connect()) as db:
+            policies = [dict(scope=scope, target=target, mode=mode,
+                             models=list(json.loads(raw)) if raw is not None else None)
+                        for scope,target,mode,raw in db.execute(
+                            'SELECT scope,target,mode,bindings FROM model_policies ORDER BY scope,target')
+                        if scope != 'project' or any(p['id'] == target for p in projects)]
+        return JSONResponse(dict(models=models, users=users, groups=groups, projects=projects,
+                                 policies=policies, redactor=_redactor(config)),
+                            headers={'Cache-Control': 'no-store'})
+
+    def save(request, draft):
+        require_admin(request)
+        deleting = not isinstance(draft, Grant)
+        scope, target = draft.scope, draft.target
+        if scope == 'project' and not any(p['id'] == target for p in _projects(service)):
+            raise HTTPException(404, 'Проект недоступен.')
+        bindings = None
+        if not deleting and draft.models is not None:
+            options = _options(service)
+            if set(draft.models) - options.keys():
+                raise HTTPException(400, 'Список моделей изменился. Обновите страницу.')
+            bindings = json.dumps({ref: policy.fingerprint(ref, options[ref][1]) for ref in draft.models})
+        with closing(auth.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            auth.groups.require_admin(db, request.state.user['id'])
+            if ((scope == 'all' and target != 'all') or
+                    (scope == 'user' and not db.execute('SELECT 1 FROM users WHERE id=?',(target,)).fetchone()) or
+                    (scope == 'group' and not db.execute('SELECT 1 FROM user_groups WHERE id=?',(target,)).fetchone())):
+                raise HTTPException(404, 'Получатель правила не найден.')
+            if deleting:
+                db.execute('DELETE FROM model_policies WHERE scope=? AND target=?', (scope, target))
+            else:
+                db.execute('INSERT OR REPLACE INTO model_policies VALUES(?,?,?,?)',
+                           (scope, target, draft.mode, bindings))
+        service.audit.record(agent='model_center', kind='policy_delete' if deleting else 'policy_change',
+                             output=draft.model_dump())
+        return {'ok': True}
+
+    @app.put('/api/model-center/policy')
+    def put_policy(request: Request, draft: Grant):
+        return save(request, draft)
+
+    @app.delete('/api/model-center/policy')
+    def delete_policy(request: Request, draft: Target):
+        return save(request, draft)
+
+    @app.post('/api/model-center/reset')
+    def reset(request: Request, draft: Probe):
+        require_admin(request)
+        endpoint = _endpoint(service, draft.model)
+        try:
+            model_health.reset_pause(service.config, draft.model, endpoint)
+        except (sqlite3.Error, OSError):
+            raise HTTPException(503, 'Не удалось снять паузу. Попробуйте позже.') from None
+        service.audit.record(agent='model_center',kind='model_reset',output={'model':draft.model})
+        return {'ok':True}
+
+    @app.post('/api/model-center/test')
+    def test_model(request: Request, draft: Probe):
+        require_admin(request)
+        endpoint = _endpoint(service, draft.model)
+        if not tests_lock.acquire(blocking=False):
+            raise HTTPException(429, 'Идёт проверка других подключений. Повторите позже.')
+        started = time.monotonic()
+        result = {'ok':False}
+        try:
+            name, _, model = draft.model.partition(':')
+            with policy.model_scope(mode=policy.current(service.config).mode):
+                client = factory.configured_provider(name, endpoint, model, service.config)
+                client.timeout = min(30, service.config.model_timeout)
+                client.output_limit = 64
+                answer = client.chat([{'role':'user','content':'Reply OK'}], [])
+            if not answer.get('content'):
+                raise ValueError('empty')
+            result['ok'] = True
+        except (BudgetExceeded, policy.PolicyDenied) as exc:
+            result['error'] = str(exc)
+        except Exception as exc:
+            result['error'] = failover_reason(exc) or 'Проверьте доступ и настройки подключения.'
+        finally:
+            tests_lock.release()
+        result['ms'] = round((time.monotonic() - started)*1000)
+        service.audit.record(agent='model_center', kind='model_test', output={'model':draft.model},
+                             duration_ms=result['ms'],status='ok' if result['ok'] else 'error')
+        return result
+
+
+def workspace_policy(service, auth, providers):
+    """Expose just this account's effective rules, not memberships or other people's policies."""
+    def describe(rule):
+        refs = None
+        if rule.bindings is not None or rule.mode != 'normal':
+            refs = [f'{name}:{m}' for name, endpoint in providers.items() for m in endpoint.models
+                    if rule.permits(service.config, f'{name}:{m}', endpoint)]
+        return {'mode':rule.mode, 'models':refs}
+    data = describe(policy.current(service.config))
+    data['projects'] = {}
+    if auth:
+        with closing(auth.connect()) as db:
+            targets = {row[0] for row in db.execute("SELECT target FROM model_policies WHERE scope='project'")}
+            if targets:
+                targets.update(row[0] for row in db.execute(
+                    "SELECT id FROM model_project_sources WHERE source IN "
+                    "(SELECT target FROM model_policies WHERE scope='project')"))
+        if targets:
+            visible = {project['id'] for project in _projects(service)} | set(shared_projects(service))
+            for key in visible & targets:
+                data['projects'][key] = describe(policy.current(service.config, key))
+    return data

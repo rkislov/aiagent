@@ -45,6 +45,9 @@ def update(service, draft):
                 raise ValueError("Сохраните новое подключение и затем заново разрешите ему конфиденциальные запросы.")
     candidate._model_pool=service.config._model_pool.copy()
     candidate._shared_privacy_models=service.config._shared_privacy_models
+    candidate._health_root = service.config._health_root
+    candidate._health_owner = service.config._health_owner
+    candidate._policy_lookup = service.config._policy_lookup
     candidate._budget_operations = service.config._budget_operations
     candidate._record_usage=service.config._record_usage
     if (service.root / '.tenant').exists():

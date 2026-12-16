@@ -28,3 +28,9 @@ export function availableTokens(data) {
     .filter(value => value != null);
   return limits.length ? Math.min(...limits) : null;
 }
+
+export function budgetStatus(data) {
+  const remaining = availableTokens(data);
+  const usdBlocked = data?.usd?.remaining === 0;
+  return {remaining, usdBlocked, blocked:remaining === 0 || usdBlocked};
+}

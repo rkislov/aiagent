@@ -76,6 +76,16 @@ def current_project(service, session_id):
                 return {**project,'current_agent':row['agent']}
 
 
+def source_project_id(service, session_id, agent):
+    """Resolve the policy from the stored source, even if a shared project is no longer visible."""
+    if agent:
+        # Agent histories live in separate databases and can reuse a conversation ID.
+        return None
+    with database(service) as db:
+        row = db.execute('SELECT project_id FROM project_chats WHERE session_id=?', (session_id,)).fetchone()
+        return row[0] if row else None
+
+
 def bind_project(service, draft):
     """Called under the chat admission lock. Never reassign an existing conversation implicitly."""
     with database(service) as db:
@@ -87,6 +97,9 @@ def bind_project(service, draft):
             if db.execute('SELECT 1 FROM dialog_branches WHERE child=?', (draft.session_id,)).fetchone():
                 draft.connections = []
         if link and not draft.project_id and not available_project(service,db,link[0]):
+            from superagent.core.model_policy import current
+            if current(service.config, link[0]) != current(service.config):
+                raise HTTPException(403, 'Проект недоступен. Его правила по-прежнему защищают переписку.')
             # Only the recipient's own transcript remains after revocation.
             db.execute('DELETE FROM project_chats WHERE session_id=?', (draft.session_id,))
             link = None

@@ -50,8 +50,10 @@ class Auth:
             if 'disabled' not in {row[1] for row in db.execute('PRAGMA table_info(users)')}:
                 db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
             UserGroups.create_tables(db)
-            from .team_resources import create_tables
-            create_tables(db)
+            from .team_resources import create_tables as create_team_tables
+            from .core.model_policy import create_tables as create_policy_tables
+            create_team_tables(db)
+            create_policy_tables(db)
             db.execute('''CREATE TABLE IF NOT EXISTS shared_prompts(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 version INTEGER NOT NULL, revision TEXT NOT NULL, snapshot TEXT NOT NULL)''')
@@ -269,6 +271,9 @@ class Auth:
                 self.services[uid] = Platform(root, shared_store=shared, username=account[0] if account else None)
                 from .team_resources import TeamResources
                 self.services[uid].registry.team = TeamResources(self.connect, uid)
+                from .core.model_policy import lookup
+                self.services[uid].config._policy_lookup = lambda project_id: lookup(self.connect, uid, project_id)
+                self.services[uid].config._health_root = self.root
             from .gateway.config import load_config
             with self.connect() as db:admins=db.execute('SELECT id FROM users WHERE admin=1 AND disabled=0 ORDER BY username').fetchall()
             paths=[self.root/'data/users'/uid/'config.yaml' for (uid,) in admins]
@@ -285,6 +290,7 @@ class Auth:
                 self._pool_cache=pool
                 self._pool_signature=stamp
             service=self.services[user['id']]
+            service.config._health_owner = None if (user['id'],) in admins else user['id']
             service.config._model_pool=self._pool_cache.copy()
             service.config._shared_privacy_models=self._privacy_models
             for cfg in self._pool_cache.values():

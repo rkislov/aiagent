@@ -15,6 +15,7 @@ from superagent.gateway.models import StrictModel
 
 
 class PrivacyBlock(StrictModel):
+    project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     connection: str = Field(pattern=r'^[a-f0-9]{64}$')
     text: str = Field(min_length=1, max_length=5200)
 
@@ -83,3 +84,25 @@ def detect_entities(config, target, text, cancelled):
     except Exception:
         # Even parsing errors may contain source text or provider details.
         raise HTTPException(502, 'Модель вернула неполную разметку. Анализ не запущен.') from None
+
+
+def verify_masked(config, text, cancelled):
+    """Mandatory policy never trusts a 'masked' flag alone. Do not retain the text."""
+    from superagent.core import model_policy as policy
+    clean = re.sub(r'\[\[AIA-[A-F0-9]{12}-[A-Z]+-\d+\]\]', ' ', text)
+    denial = 'В запросе остались возможные персональные данные. Проверьте обезличивание.'
+    if re.search(r'[\w.+-]+@[\w.-]+\.[\w-]+|\b(?:ИНН|ОГРН|КПП|БИК)\s*[:№]?\s*\d{8,15}\b',clean,re.I):
+        raise policy.PolicyDenied(denial)
+    if policy.active_mode() == 'local' or not clean.strip():
+        return
+    _, target = privacy_target(config)
+    if not target:
+        raise policy.PolicyDenied('Для обязательного обезличивания нужна модель разметки на стороне сервера.')
+    # The configured redactor alone can see candidate payloads, just as in /privacy/redact.
+    # Recheck the final payload, including direct API submissions and temporary chat.
+    with policy.model_scope(policy.active_project(), 'redaction'):
+        for index in range(0,len(clean),4920):
+            if cancelled.is_set():
+                raise HTTPException(409, 'Запрос остановлен.')
+            if detect_entities(config, target, clean[index:index+5200], cancelled)['entities']:
+                raise policy.PolicyDenied(denial)

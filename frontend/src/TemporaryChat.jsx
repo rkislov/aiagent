@@ -8,7 +8,7 @@ import {contextTokens, estimateTokens} from './token-budget';
 
 const lifetime=60*60*1000;
 
-export default function TemporaryChat({api,models,initialModel,initialPrivate,initialRouting,onClose}){
+export default function TemporaryChat({api,models,initialModel,initialPrivate,initialRouting,projectId,localOnly,requiredPrivacy,onClose}){
   const dialog=useRef(null), list=useRef(null), picker=useRef(null), active=useRef(null);
   const [expires]=useState(()=>Date.now()+lifetime);
   const [remaining,setRemaining]=useState(60);
@@ -30,7 +30,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   ])),[history]);
   const serverMask=privacy&&!!connection?.connection;
   const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask});
-  const target=connection?.localModel || connection?.model;
+  const target=localOnly ? (models.length?'Локально':null) : connection?.localModel || connection?.model;
   const close=useRef(onClose);
   close.current=onClose;
   function end(){
@@ -56,12 +56,12 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     };
   },[]);
   useEffect(()=>{
-    if(!privacy)return;
+    if(!privacy||localOnly)return;
     const controller=new AbortController();
-    api('/privacy/model',{cache:'no-store',signal:controller.signal}).then(setConnection)
+    api('/privacy/model'+(projectId?'?project_id='+projectId:''),{cache:'no-store',signal:controller.signal}).then(setConnection)
       .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return ()=>controller.abort();
-  },[privacy]);
+  },[privacy,localOnly,projectId]);
   useEffect(()=>{
     const el=list.current;
     if(el)el.scrollTop=el.scrollHeight;
@@ -86,7 +86,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       signal.throwIfAborted();
       if(Date.now()>=expires){end();return;}
       if(messages.join('').length>200000)throw Error('Слишком много текста. Откройте новый временный чат.');
-      const body=JSON.stringify({model,messages,...(routing?{routing,masked:privacy}:{})});
+      const body=JSON.stringify({model,messages,project_id:projectId,masked:privacy,local_only:!!localOnly,...(routing?{routing}:{})});
       const result=await api('/temporary-chat',{method:'POST',cache:'no-store',signal,body});
       receipt=result.routing;
       return result.text;
@@ -107,7 +107,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
       let answer;
       if(privacy){
-        const result=await privateChat({api,run,task:text,files,parts,model,routing,connection,onConnectionChange:setConnection,
+        const result=await privateChat({api,run,task:text,files,parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
@@ -122,7 +122,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
   }
-  const disabled=budget.blocked||busy||!text.trim()||!model||(privacy&&!target);
+  const disabled=budget.blocked||busy||!text.trim()||!model||!models.length||(privacy&&!target)||(requiredPrivacy&&!localOnly&&!!connection?.localModel);
   return <dialog ref={dialog} className="temp-chat" aria-label="Временный чат" onCancel={e=>{e.preventDefault();end();}}
     onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();add(e.dataTransfer.files);}}>
     <header>
@@ -148,7 +148,8 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       <small>В журнале останутся учётная запись, время, модель, статус и длительность. Расход токенов учитывается. У провайдера свои сроки хранения.</small>
       {error&&<p role="alert" className="quick-action-error">{error}</p>}
       {busy&&<p role="status">{stage}</p>}
-      {privacy&&<small>{connection?target?'Обезличивание · '+target+' · '+(connection.origin||connection.localAddress)+
+      {!models.length ? <small>Нет разрешённых моделей. Обратитесь к администратору.</small>
+        : privacy&&<small>{localOnly?(target?'Анализ на локальном сервере aiagent':'Нет доверенной локальной модели.'):requiredPrivacy&&connection?.localModel?'Для обязательного обезличивания нужна серверная модель.':connection?target?'Обезличивание · '+target+' · '+(connection.origin||connection.localAddress)+
         (connection.verifyTLS===false?' · Проверка сертификата отключена':''):'Для обезличивания выберите доверенную модель в подключениях.':'Проверяю подключение для обезличивания…'}</small>}
       <div className="temp-input">
         {!!files.length&&<div className="temp-files">{files.map((f,i)=><button type="button" disabled={busy} key={i}
@@ -159,9 +160,9 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         <div className="temp-tools">
           <input type="file" ref={picker} accept=".txt,.docx" multiple hidden onChange={e=>{add(e.target.files);e.target.value='';}}/>
           <button type="button" aria-label="Прикрепить TXT или DOCX" className="quick-icon-button" disabled={busy} onClick={()=>picker.current.click()}><Paperclip size={18}/></button>
-          <button type="button" className="temp-mask" aria-pressed={privacy} disabled={busy||!!history.length}
+          <button type="button" className="temp-mask" aria-pressed={privacy} disabled={requiredPrivacy||localOnly||busy||!!history.length}
             title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
-            <LockKeyhole size={15}/>{privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
+            <LockKeyhole size={15}/>{localOnly?'Локально':privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
           <select aria-label="Модель временного чата" value={selection} disabled={busy||!!history.length}
             onChange={e=>{setSelection(e.target.value);setError('');}}>
             <optgroup label="Автоматический выбор">

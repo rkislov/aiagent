@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {availableTokens, contextTokens, estimateTokens} from './token-budget.js';
+import {availableTokens, budgetStatus, contextTokens, estimateTokens} from './token-budget.js';
+
+test('a dollar limit can stop a request but never reduces the available token count', () => {
+  const user = {remaining:120};
+  assert.deepEqual(budgetStatus({user,usd:{remaining:0.000001}}),{remaining:120,usdBlocked:false,blocked:false});
+  assert.deepEqual(budgetStatus({user,usd:{remaining:0}}),{remaining:120,usdBlocked:true,blocked:true});
+  assert.deepEqual(budgetStatus({usd:{remaining:0}}),{remaining:null,usdBlocked:true,blocked:true});
+  assert.equal(budgetStatus({user:{remaining:0},usd:{remaining:5}}).blocked,true);
+  assert.equal(budgetStatus({user}).blocked,false);
+  assert.equal(budgetStatus(null).blocked,false);
+});
 
 test('the tightest remaining budget applies, including exhausted and unlimited scopes', () => {
   const limits = {user:{limit:0,remaining:80},project:{remaining:40},run:{remaining:100}};

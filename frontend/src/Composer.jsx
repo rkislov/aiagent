@@ -76,7 +76,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -107,7 +107,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  },[privateMode]);
  const [audioProgress,setAudioProgress]=useState(null), [transcripts,setTranscripts]=useState([]);
  const dragDepth=useRef(0),uploading=useRef(false);
- const privateBlocked=privateMode&&!privacyModel;
+ const privateBlocked=policyEmpty||(privateMode&&!privacyModel);
  function togglePrivacy(){
   if(loading||busy||dictating)return;
   if(images.length||files.length){
@@ -155,7 +155,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  }}));
  const contract=files.find(file=>file.id===contractId)||files[0];
  const teamBlocked=team&&(!contract||!!images.length||routing?.trusted_only||(!routing&&agent?.model?.startsWith('demo:')));
- const serverMask=privateMode&&!!privacyConnection?.connection;
+ const serverMask=privateMode&&!localOnly&&!!privacyConnection?.connection;
  const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,files:enqueue?[]:files,
   guides:enqueue||privateMode?[]:selectedGuides,
   photos:enqueue?0:images.length,contract:!enqueue&&team&&contract});
@@ -319,8 +319,16 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   setTranscripts([]);setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
-  {privateMode&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
-    {privacyConnection?.connection
+  {(privateMode||policyEmpty)&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
+    {privateMode&&(requiredPrivacy ? <b>{localOnly?'Только локально':'Обезличивание'} · по политике</b> :
+      <select className="privacy-mode" aria-label="Обработка запроса" disabled={locked} value={localOnly?'local':'masked'}
+        onChange={e=>setLocal(e.target.value==='local')}>
+        <option value="masked">Обезличивание</option><option value="local">Только локально</option>
+      </select>)}
+    {policyEmpty ? <span>{localOnly?'Нет доверенной модели на сервере aiagent. Внешние вызовы отключены.':'Нет разрешённых моделей. Обратитесь к администратору.'}</span>
+      : localOnly ? <span>Маскировка в браузере · анализ на сервере aiagent</span>
+      : requiredPrivacy && privacyConnection?.localModel ? <span>Для обязательного обезличивания нужна серверная модель. Обратитесь к администратору.</span>
+      : privacyConnection?.connection
       ? <span>Исходный текст получит {privacyModel} через aiagent · {privacyConnection.origin}
         {privacyConnection.origin.startsWith('http:') ? ' · HTTP без шифрования' : !privacyConnection.verifyTLS ? ' · проверка сертификата отключена' : ''}</span>
       : privacyModel ? <span>Обезличивание · {privacyModel} на этом компьютере</span>
@@ -432,8 +440,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
      activeAgent={activeAgent?.display_name} openAgents={assistant.browse} openGuides={assistant.browseGuides}
      openPrompts={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}/>
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
-     title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
-     disabled={locked} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
+     title={requiredPrivacy?'Режим закреплён политикой':privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
+     disabled={locked||requiredPrivacy} onClick={togglePrivacy}><LockKeyhole size={17}/><span>{localOnly?'Локально':'Приватно'}</span></button>
    {switchable && <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
      aria-label="Рассуждение" aria-pressed={reasoning===null?'mixed':reasoning}
      title={reasoning?'Выключить рассуждение':'Включить рассуждение. Ответ может занять больше времени'}

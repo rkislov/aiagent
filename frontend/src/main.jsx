@@ -1,3 +1,5 @@
+import ModelCenter from './ModelCenter';
+import {Cpu as ModelIcon} from 'lucide-react';
 import MessageQueue from './MessageQueue';
 import {emptyQueue, nextMessage, updateQueues} from './message-queue';
 import ResultPanel from './ResultPanel';
@@ -163,7 +165,17 @@ function App({accountMenu}) {
   const [temporary,setTemporary]=useState(false);
   const [autoEnabled,setAutoEnabled] = useState(false);
   const [autoPolicy,setAutoPolicy] = useState({priority:'balanced',trusted_only:false,failover:true});
-  const [privateMode, setPrivateMode] = useState(false);
+  const [privateChoice, setPrivateMode] = useState(false);
+  const [localChoice, setLocalChoice] = useState(false);
+  const policy = workspace.model_policy?.projects?.[project?.id] || workspace.model_policy;
+  const requiredMode = policy?.mode || 'normal';
+  const requiredPrivacy = requiredMode !== 'normal';
+  const privateMode = requiredPrivacy || privateChoice;
+  const localOnly = requiredMode === 'local' || (!requiredPrivacy && privateMode && localChoice);
+  const chatCandidates = (workspace.auto_models || []).filter(row =>
+    (!policy?.models || policy.models.includes(row.model)) && (!localOnly || (row.local && row.trusted)));
+  const hasLocal = chatCandidates.some(row=>row.local && row.trusted);
+  const projectQuery = project?.id ? '?project_id='+project.id : '';
   const budget = useTokenBudget(api, privateMode ? null : project, busy, page === 'chat' && !temporary);
   const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions) +
     (clientDraft?.context ? contextTokens([{role:'user',text:draftMessage('',clientDraft)}]) : 0),
@@ -176,17 +188,20 @@ function App({accountMenu}) {
   const showActivity=busy&&(activity.steps.length>0||canDetach);
   const currentTool=showActivity?messages.findLast(m=>m.role==='tool'&&m.status==='running'):null;
   const [privacyConnection, setPrivacyConnection] = useState();
-  const privacyModel = privacyConnection === undefined ? undefined : privacyConnection?.model || privacyConnection?.localModel || null;
+  const privacyModel = localOnly ? (hasLocal ? 'Локальная модель' : null) :
+    requiredPrivacy && (!chatCandidates.length || privacyConnection?.localModel) ? null : privacyConnection === undefined ? undefined : privacyConnection?.model || privacyConnection?.localModel || null;
   useEffect(() => {
     if (!privateMode || page !== 'chat') return;
     const controller = new AbortController();
     setPrivacyConnection(undefined);
-    api('/privacy/model', {signal: controller.signal, cache: 'no-store'})
+    if(localOnly) return;
+    api('/privacy/model'+projectQuery, {signal: controller.signal, cache: 'no-store'})
       .then(data => {if (!controller.signal.aborted) setPrivacyConnection(data);})
       .catch(error => {if (!controller.signal.aborted) {setPrivacyConnection(null); reportError(error);}});
     return () => controller.abort();
-  }, [page, privateMode]);
+  }, [page, privateMode, localOnly, projectQuery]);
   function togglePrivacy(enabled) {
+    if (requiredPrivacy) return;
     if (busy || courtRequest) return;
     if (enabled && clientDraft?.context) {
       reportError(Error('Уберите письмо или код из задания перед включением приватного режима.'));
@@ -198,6 +213,7 @@ function App({accountMenu}) {
     setResultPanel(null);
     pauseQueues();
     setPrivateMode(enabled);
+    if (!enabled) setLocalChoice(false);
     if (enabled) {setTrialFiles([]); setClientDraft(null);}
     setPrivacyConnection(undefined);
     resetActivity();
@@ -258,7 +274,10 @@ function App({accountMenu}) {
   const activeRun = useRef(null), form = useRef(null);
   const [stopping, setStopping] = useState(false);
   const usableModels=workspace.models.filter(m=>workspace.providers?.some(p=>p.name===m.split(':')[0]&&p.configured));
-  const plainModel=chatModel||usableModels.find(m=>!m.startsWith('demo:'))||usableModels[0]||'demo:office';
+  const chatModels = usableModels.filter(ref => (!policy?.models || policy.models.includes(ref)) &&
+    (!localOnly || chatCandidates.some(item=>item.model===ref)));
+  const plainModel = (chatModels.includes(chatModel) ? chatModel : null) ||
+    chatModels.find(m=>!m.startsWith('demo:')) || chatModels[0] || 'demo:office';
   const usingDeveloper = !!developer && chatMode && connected === developer.name;
   const resolvedAgent = chatMode ? ((usingDeveloper && developer) || workspace.agents.find(a=>a.name===connected)||{name:'plain_chat',model:plainModel,skills:[]}) : workspace.agents.find(a => a.name === agentName);
 
@@ -277,7 +296,7 @@ function App({accountMenu}) {
   };
   const autoAvailable=privateMode||(chatMode&&!usingDeveloper);
   const routing=autoAvailable&&autoEnabled ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
-  const candidates=workspace.auto_models||[];
+  const candidates=chatCandidates.filter(item=>!item.paused);
   const thinkingModel=routing?'auto':privateMode?plainModel:agent?.model;
   const switchable=routing ? candidates.some(m=>m.reasoning&&(!routing.trusted_only||m.trusted)) :
     (workspace.reasoning_models||[]).includes(thinkingModel)&&(chatMode||privateMode);
@@ -822,7 +841,7 @@ function App({accountMenu}) {
       text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
     try {
       const result = await privateChat({
-        api, run, task, reasoning, routing, files: files.map(file => file.local), model: plainModel,
+        api, run, task, reasoning, routing, localOnly, projectId:project?.id, files: files.map(file => file.local), model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         onRoute: receipt => {
           run.routing=receipt;
@@ -850,7 +869,7 @@ function App({accountMenu}) {
     if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (budget.blocked) {
-      reportError(Error('Лимит токенов исчерпан. Откройте бюджет под полем ввода, чтобы проверить остаток.'));
+      reportError(Error('Бюджет исчерпан. Под полем ввода можно проверить остаток токенов и долларов.'));
       return false;
     }
     const turnRoute=queuedId ? outbox.items.find(item=>item.id===queuedId)?.routing : routing;
@@ -1016,7 +1035,7 @@ function App({accountMenu}) {
     {id: 'connections', icon: Settings2, text: 'Подключения', group: 'management'},
     {id: 'notifications', icon: Mail, text: 'Уведомления', group: 'management'},
     {id: 'skills', icon: Code2, text: 'Навыки', group: 'management'},
-    ...(workspace.current_user?.admin ? [{id: 'users', icon: UsersRound, text: 'Пользователи', group: 'management'}] : []),
+    ...(workspace.current_user?.admin ? [{id:'model-center',icon:ModelIcon,text:'Центр моделей',group:'management'}, {id: 'users', icon: UsersRound, text: 'Пользователи', group: 'management'}] : []),
     {id: 'audit', icon: Activity, text: 'Аудит', group: 'management'},
   ];
   function selectPage(id) {
@@ -1090,7 +1109,8 @@ function App({accountMenu}) {
       onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
     {temporary&&<TemporaryChat api={api} initialRouting={routing} initialModel={plainModel} initialPrivate={privateMode}
-      models={usableModels.includes(plainModel)?usableModels:[plainModel,...usableModels]} onClose={()=>setTemporary(false)}/>}
+      models={chatModels} localOnly={localOnly} requiredPrivacy={requiredPrivacy} projectId={project?.id}
+      onClose={()=>setTemporary(false)}/>}
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>
       {page !== 'chat' && <header className="topbar workspace-topbar floating-tile">
         <div className="breadcrumb"><NavigationToggle open={menuOpen} onToggle={toggleMenu}/><strong>{page === 'releases' ? 'Проверка подготовки релиза' : nav.find(item => item.id === page)?.text}</strong></div>
@@ -1124,12 +1144,13 @@ function App({accountMenu}) {
         preset={automationPreset?.kind === 'folder' ? automationPreset : null}/>}
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
       {page === 'releases' && workspace.current_user?.admin && <Releases api={api} onConnections={() => navigate('connections')}/>}
+      {page === 'model-center' && workspace.current_user?.admin && <ModelCenter api={api} onChange={refresh} onConnections={()=>navigate('connections')}/>}
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
         <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
           onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
-          models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
+          models={chatModels} model={plainModel} setModel={setChatModel}
           agents={availableAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
           memoryEnabled={memoryEnabled} memoryBusy={memoryBusy} onMemoryChange={changeMemory} onManageMemory={() => setReuseDraft({kind: 'manage'})}
@@ -1197,7 +1218,9 @@ function App({accountMenu}) {
         <Composer routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
           allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
-          setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
+          setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision+'-'+requiredMode} privateMode={privateMode} onPrivacy={togglePrivacy}
+          requiredPrivacy={requiredPrivacy} localOnly={localOnly} setLocal={setLocalChoice}
+          policyEmpty={policy?.models?.length===0 || (localOnly&&!hasLocal)} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
           onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
           web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy}

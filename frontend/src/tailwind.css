@@ -17,4 +17,5 @@
 @import "./artifact-panel.css";
 @import "./auto-model-settings.css";
 @import "./auto-routing.css";
+@import "./model-center.css";
 @source "./**/*.{jsx,js}";

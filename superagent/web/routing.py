@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from superagent.core import model_health, model_policy
 from superagent.core.budgets import estimate_tokens
 from superagent.core.cancellation import RunCancelled
 from superagent.core.model_routing import choose_model, model_rates
@@ -27,7 +28,8 @@ _VISION = re.compile(r'(?:^|[/:_-])(?:gpt-4o|gpt-4\.1|gpt-5|chat-latest|claude-(
                      r'llava|pixtral|gemini|vision|vl)(?:$|[.:-])', re.I)
 
 
-def _options(config, admin):
+def _options(config, admin, *, management=False, preview=False):
+    access = None if management else (model_policy.current(config) if preview else model_policy.request_policy(config))
     for name, endpoint in effective_providers(config).items():
         if endpoint.type == 'demo' or not endpoint.base_url or not re.fullmatch(r'[a-z][a-z0-9_-]*', name):
             continue
@@ -37,12 +39,14 @@ def _options(config, admin):
             if not (configured or endpoint.keyless_routing(model)) or not supports_autoroute(endpoint, model):
                 continue
             rule = endpoint.routing.get(model) or ModelRoutingSettings()
-            if not rule.enabled:
+            if not rule.enabled and not management:
                 continue
             # A personal API key can shadow a shared name; never inherit trust by name.
             trusted = rule.trusted and (admin or shared)
             vision = rule.vision if rule.vision is not None else bool(_VISION.search(model))
             ref = f'{name}:{model}'
+            if access and not access.permits(config, ref, endpoint):
+                continue
             yield ref, endpoint, rule, trusted, vision, supports_reasoning_toggle(endpoint, model)
 
 
@@ -54,9 +58,12 @@ def _stock_model(ref, endpoint):
 
 
 def catalog(config, admin, root=None):
-    return [dict(model=ref, trusted=trusted, vision=vision, reasoning=reasoning)
-            for ref, endpoint, _, trusted, vision, reasoning in _options(config, admin)
-            if not _stock_model(ref, endpoint) or (root and read_timings(root, config, [ref]))]
+    candidates = [row for row in _options(config, admin, preview=True)
+                  if not _stock_model(row[0], row[1]) or (root and read_timings(root, config, [row[0]]))]
+    paused = model_health.paused_models(config, {r[0]:r[1] for r in candidates})
+    return [dict(model=ref, trusted=trusted, vision=vision, reasoning=reasoning,
+                 local=model_policy.local_model(endpoint, ref.partition(':')[2]), paused=ref in paused)
+            for ref, endpoint, _, trusted, vision, reasoning in candidates]
 
 
 def _binding(ref, endpoint, trusted, vision, reasoning):
@@ -102,7 +109,14 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
     for ref, (endpoint, *_) in list(options.items()):
         if _stock_model(ref, endpoint) and ref not in timings:
             del options[ref]
+    paused = model_health.paused_models(config, {ref:v[0] for ref,v in options.items()})
+    if paused:
+        options = {ref:value for ref,value in options.items() if ref not in paused}
+        if not options:
+            raise ValueError('Все подходящие модели временно на паузе из-за сбоев. Повторите через несколько минут.')
     if not options:
+        if model_policy.active_mode() == 'local':
+            raise ValueError('Нет доступной доверенной модели на локальном сервере. Внешние модели отключены.')
         needs = ['доверенную' if trusted_only else 'доступную', 'модель']
         if needs_vision:
             needs.append('с поддержкой изображений')
@@ -215,6 +229,10 @@ class ModelPlan:
         for i, entry in enumerate(backups):
             try:
                 provider = self._resolve(entry)
+                ref = entry['receipt']['model']
+                endpoint = effective_providers(self.service.config).get(ref.partition(':')[0])
+                if not endpoint or model_health.paused_models(self.service.config, {ref:endpoint}):
+                    continue
             except RouteChanged:
                 continue
             self.check_active()
