@@ -13,7 +13,7 @@ export default function ChatSettings({reasoningModels=[], privateMode, initialSe
   const close = () => dialog.current.close();
   const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
   const items = [
-    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент'},
+    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение'},
     {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
     {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
     ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
@@ -49,7 +49,9 @@ export default function ChatSettings({reasoningModels=[], privateMode, initialSe
                 {agents.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name}</option>)}
               </select></label>}
             </div>
-            {active?.id==='assistant'&&<small className="muted">У моделей с отметкой «рассуждение» можно менять режим рядом с полем ввода. Включение может увеличить расход токенов и время ответа.</small>}
+            <small className="muted">{models.some(item=>reasoningModels.includes(item))
+              ? 'Переключатель у поля ввода появляется для моделей с отметкой «рассуждение». Включение может увеличить расход токенов и время ответа.'
+              : 'Для доступных моделей ручное переключение рассуждения пока недоступно.'}</small>
             {privateMode && <p className="muted">Модель получит только обработанный текст текущего запроса. Агент, источники и история отключены.</p>}
             {!privateMode && connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
           </>}

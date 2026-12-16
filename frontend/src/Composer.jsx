@@ -277,10 +277,12 @@ export default function Composer({showPrompts,reasoning,switchable,setReasoning,
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
      disabled={busy||loading||dictating} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
-   <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
-     aria-label="Рассуждение" aria-pressed={reasoning===true} title={switchable?'Рассуждение · '+(reasoning===null?'как у модели':reasoning?'включено':'выключено'):'Режим задаёт модель. Выбрать другую модель'}
-     onClick={()=>{if(!switchable){onChooseModel();return;}setReasoning(reasoning!==true);}}>
-     <Brain size={17}/><span>{!switchable?'Рассуждение · модель':reasoning===null?'Рассуждение · авто':reasoning?'Рассуждение':'Без рассуждения'}</span></button>
+   {switchable && <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
+     aria-label="Рассуждение" aria-pressed={reasoning===null?'mixed':reasoning}
+     title={reasoning?'Выключить рассуждение':'Включить рассуждение. Ответ может занять больше времени'}
+     onClick={()=>setReasoning(reasoning!==true)}>
+     <Brain size={17}/><span>Рассуждение</span><small>{reasoning===null?'Авто':reasoning?'Вкл':'Выкл'}</small>
+   </button>}
    <details ref={attachments} className="composer-attachments" onKeyDown={event=>{
      if(event.key==='Escape'&&attachments.current.open){attachments.current.open=false;attachments.current.querySelector('summary').focus();}
    }}>

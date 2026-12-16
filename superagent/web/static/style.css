@@ -788,7 +788,9 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .prompt-entry button:first-child{display:grid;gap:6px;flex:1;text-align:left;overflow-wrap:anywhere;min-width:0;padding:10px}
 .prompt-library output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:29vh;overflow:auto;background:var(--surface-raised);padding:16px;border-radius:12px;font-size:14px;line-height:1.55;color:var(--text);font-weight:400}
 .composer .thinking-toggle{width:auto;gap:5px;font-size:12px}
-.composer .thinking-toggle.active{background:var(--surface-raised);color:var(--accent)}
+.composer .thinking-toggle small{font-size:11px;line-height:18px;min-width:36px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
+.composer .thinking-toggle.active{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);border-color:transparent}
+.composer .thinking-toggle.active small{background:var(--accent);color:var(--bg)}
 .composer .prompt-hint{margin:8px 14px}
 @media(max-width:850px){.thinking-toggle span{display:none}.prompt-pair{grid-template-columns:minmax(0,1fr)}}
 .project-page.studio{width:100%;max-width:1120px}
@@ -865,9 +867,9 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-workspace .message{margin:16px 0 22px}
 .chat-workspace .message:last-child{margin-bottom:10px}
 
-@container chat (max-width:345px){
+@container chat (max-width:365px){
   .chat-header .navigation-toggle span{display:none}
-  .chat-workspace .composer-tools{grid-column:1/-1;justify-content:space-between}
+  .chat-workspace .composer-tools{grid-column:1/-1;justify-content:space-between;gap:0}
   .chat-workspace .send-button{grid-row:2}
 }
 .composer-attachment-menu small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
