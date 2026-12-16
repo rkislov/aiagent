@@ -1,5 +1,5 @@
 import React from 'react';
-import {Archive, ChevronRight, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, ShieldCheck} from 'lucide-react';
+import {Archive, ChevronRight, CircleHelp, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, ShieldCheck} from 'lucide-react';
 
 export default function WorkspaceSidebar({
   mode, mobile, groups, onToggleGroup, navigation, page, busy, onNavigate, onResize, onClose,
@@ -61,6 +61,8 @@ export default function WorkspaceSidebar({
         </details> : <nav aria-label="Управление" className="workspace-nav rail-management">
           <button type="button" title="Управление" aria-label="Развернуть управление" onClick={() => {onToggleGroup('management', true); onResize();}}><Settings2 size={18}/></button>
         </nav>}
+        <a className="sidebar-help" href="/static/guide.html" target="_blank" rel="noopener noreferrer"
+          aria-label="Справка" title="Справка"><CircleHelp size={18} aria-hidden="true"/>{expanded && <span>Справка</span>}</a>
       </div>
       {expanded ? <div className="workspace-sidebar-footer"><ShieldCheck size={15}/>Личное пространство</div> :
         <button type="button" className="sidebar-resize rail-expand" aria-label="Развернуть панель" title="Развернуть панель" onClick={onResize}><PanelLeftOpen size={19}/></button>}

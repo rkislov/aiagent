@@ -192,6 +192,38 @@ class BrowserRunEvents:
         self.length = 0
         self.terminal = None
         self.routing = None
+        # Never contend with the disk write in clarify() on the asyncio loop.
+        self._wait_lock = threading.Lock()
+        self._waiters = set()
+
+    async def wait_for_event(self, after, finished, timeout):
+        signal = asyncio.Event()
+        waiter = (asyncio.get_running_loop(), signal)
+        with self._wait_lock:
+            # Recheck the cursor while subscribing so a concurrent put cannot
+            # leave a tab asleep when its next event is already available.
+            if self.position != after or finished.is_set():
+                return
+            self._waiters.add(waiter)
+        try:
+            await asyncio.wait_for(signal.wait(), timeout)
+        except TimeoutError:
+            pass
+        finally:
+            with self._wait_lock:
+                self._waiters.discard(waiter)
+
+    def wake_readers(self):
+        with self._wait_lock:
+            if not self._waiters:
+                return
+            readers, self._waiters = self._waiters, set()
+        for loop, signal in readers:
+            try:
+                loop.call_soon_threadsafe(signal.set)
+            except RuntimeError:
+                # The requesting client loop shut down before the worker.
+                pass
 
     def clarify(self, text):
         with self.lock:
@@ -241,6 +273,7 @@ class BrowserRunEvents:
                 self.terminal = event
                 self.partial.clear()
                 self.length = 0
+        self.wake_readers()
 
     def read(self, after, finished):
         with self.lock:
@@ -1572,7 +1605,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             item['events'].compact()
         return {'ok': True}
 
-    @app.get('/api/chat/runs/{run_id}')
+    # Also called synchronously by the client API and registered by VS Code.
     def poll_chat(run_id: str, request: Request, after: int | None = None):
         if after is not None:
             try:
@@ -1592,6 +1625,20 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             # cursor coincides numerically. A new generation starts at 2**40.
             return JSONResponse(item['events'].read(after, item['done']), headers={'Cache-Control':'no-store'})
         return poll_response(run_id, request)
+
+    @app.get('/api/chat/runs/{run_id}')
+    async def browser_poll_chat(run_id: str, request: Request, after: int | None = None,
+                                wait_ms: Annotated[int, Query(ge=0, le=4000)] = 0):
+        if wait_ms and after is not None and after >= 0:
+            try:
+                item = await run_in_threadpool(find_poll_run, run_id, request)
+            except HTTPException:
+                # poll_chat handles expired runs and the user's saved receipts.
+                item = None
+            if item and item.get('resume'):
+                await item['events'].wait_for_event(after, item['done'], wait_ms / 1000)
+        # Recheck ownership and replay state, including expiry during the wait.
+        return await run_in_threadpool(poll_chat, run_id, request, after)
 
     def poll_response(run_id, request, *, word=False):
         item = find_poll_run(run_id, request, word=word)
@@ -2018,6 +2065,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             job.finish(terminal.get('type', 'error'), terminal.get('message_id'))
                     finally:
                         run_done.set()
+                        # The last event may already have been read while the
+                        # durable receipt was still being committed.
+                        events.wake_readers()
                     if not shutting_down.is_set():
                         expiry.start()
                 else:

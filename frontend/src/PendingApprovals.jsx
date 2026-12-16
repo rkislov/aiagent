@@ -3,31 +3,14 @@ import {Check, ShieldCheck} from 'lucide-react';
 import ApprovalDetails, {approvalTitle} from './ApprovalDetails';
 import WordReview from './WordReview';
 import GarantChrome from './GarantChrome';
+import {approvals, useBackgroundRows} from './background-poll';
 import {wordApprovalLabel} from '../../superagent/web/static/word-preflight.mjs';
 
 export default function PendingApprovals({api, revision, onDecision, reportError}) {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows, refresh] = useBackgroundRows(api, approvals);
   const [submitting, setSubmitting] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer;
-    async function load() {
-      try {
-        const approvals = await api('/confirmations', {signal: controller.signal, cache: 'no-store'});
-        if (!controller.signal.aborted) setRows(approvals);
-      } catch {
-        // An interrupted background request can be retried on the next refresh.
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(load, 2000);
-      }
-    }
-    load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [api, revision]);
+  useEffect(refresh, [refresh, revision]);
 
   async function decide(id, approved, repair = false) {
     setSubmitting(id);

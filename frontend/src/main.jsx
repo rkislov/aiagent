@@ -29,6 +29,7 @@ import WordReviewResult from './WordReviewResult';
 import Schedules from './Schedules';
 import Releases from './Releases';
 import {readEvents, readPollingEvents} from './stream';
+import {api, startChat} from './api-response.js';
 import Composer from './Composer';
 import KadChrome from './KadChrome';
 import {legalChatRequest} from './kad-request.js';
@@ -73,13 +74,6 @@ let agentTitles = {};
 const display = name => agentTitles[name] || ({plain_chat:'Модель',office_assistant:'Офисный помощник',lawyer_rf:'Юрист РФ',accountant_1c:'Бухгалтер 1С',work_manager:'Диспетчер задач',security_auditor:'Аудитор безопасности',software_developer:'Разработчик'})[name] || (name||'Модель').replaceAll('_',' ');
 const pretty = value => JSON.stringify(value, null, 2);
 function metadataObject(text) {const match = text.match(/^---\s*\n([\s\S]*?)\n---/); return parseYaml(match ? match[1] : text) || {};}
-async function api(path, options = {}) {
-  const r = await fetch('/api' + path, {...options, headers: {'Content-Type': 'application/json', ...options.headers}});
-  if (r.status === 204) return null;
-  const data = await r.json();
-  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : pretty(data.detail || data));
-  return data;
-}
 const put = body => ({method: 'PUT', body: JSON.stringify(body)});
 const post = body => ({method: 'POST', body: JSON.stringify(body)});
 
@@ -714,11 +708,16 @@ function App({accountMenu}) {
   async function testSkill() {
     setSaving(true); setError(''); setTestOutput(null);
     try {
-      let payload = {...skillDraft, input: JSON.parse(testInput), confirmed: false};
-      const execute = () => fetch('/api/skills/test', {...post(payload), headers: {'Content-Type': 'application/json'}});
-      let response = await execute();
-      if (response.status === 409) {const detail = await response.json(); if (!window.confirm('Разрешить тесту доступ?\n' + pretty(detail.detail.permissions))) {setTestOutput({status: 'denied'}); return;} payload.confirmed = true; response = await execute();}
-      const result = await response.json(); if (!response.ok) throw new Error(pretty(result.detail)); setTestOutput(result);
+      const payload = {...skillDraft, input: JSON.parse(testInput), confirmed: false};
+      try {setTestOutput(await api('/skills/test', post(payload)));}
+      catch (error) {
+        if (!error.permissions) throw error;
+        if (!window.confirm('Разрешить тесту доступ?\n' + pretty(error.permissions))) {
+          setTestOutput({status: 'denied'});
+          return;
+        }
+        setTestOutput(await api('/skills/test', post({...payload, confirmed:true})));
+      }
     } catch(e) {reportError(e);} finally {setSaving(false);}
   }
   function answerPath(messageId) {
@@ -802,10 +801,10 @@ function App({accountMenu}) {
   }
   async function requestStop(run) {
     try {
-      const response = await fetch('/api/chat/runs/'+run.id+'/cancel', {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-      if (!response.ok && response.status !== 404) throw Error('Не удалось передать отмену. Нажмите «Остановить» ещё раз.');
+      await api('/chat/runs/'+run.id+'/cancel', post({}));
     } catch (error) {
-      if (activeRun.current !== run) return;
+      if (activeRun.current !== run || error.status === 404) return;
+      error.message += ' Отмена не подтверждена. Проверьте статус задания.';
       run.stopRequested = false;
       setStopping(false);
       reportError(error);
@@ -972,24 +971,26 @@ function App({accountMenu}) {
       }
     };
     try {
-      const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
+      const {job, stream} = await startChat({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
         project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
         ...(turnRoute&&!legalPractice ? {routing:turnRoute} : {}),
         developer_template:usingDeveloper && !quickAction,
         selected_guides:selectedGuides.map(g=>g.name),
         selected_guide_hashes:Object.fromEntries(selectedGuides.map(g=>[g.name,g.instruction_hash])),
-        connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], editor_rewrite:editor, artifact_kind:artifactKind, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
-      if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
-      accepted = true;
-      if (skippedRules.length) setSkippedRules([]);
-      if(response.headers.get('content-type')?.includes('application/json')){
-        const {run_id, session_id, can_clarify, routing:chosen}=await response.json();
+        connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], editor_rewrite:editor, artifact_kind:artifactKind, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}, run.controller.signal);
+      const acceptTurn = () => {
+        accepted = true;
+        if (skippedRules.length) setSkippedRules([]);
+        if (queuedId) changeQueue({type:'remove',id:queuedId});
+      };
+      if (job) {
+        acceptTurn();
+        const {run_id, session_id, can_clarify, routing:chosen} = job;
         if(chosen){
           run.routing=chosen;
           setMessages(rows=>rows.map(m=>m.id===replyId ? {...m,routing:chosen} : m));
         }
         run.canClarify=can_clarify;
-        if(queuedId)changeQueue({type:'remove',id:queuedId});
         if (session_id) setSession(session_id);
         run.id = run_id;
         if (run.stopRequested) void requestStop(run);
@@ -1003,8 +1004,11 @@ function App({accountMenu}) {
         }
         await markSeen(run_id);
       }else {
-        if(queuedId)changeQueue({type:'remove',id:queuedId});
-        await readEvents(response, update);
+        let first = true;
+        await readEvents(stream, event => {
+          if (first) {first = false; acceptTurn();}
+          update(event);
+        });
       }
       if(terminalError)throw terminalError;
     } catch(e) {run.completed=false;if(run.detached)return true;if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}

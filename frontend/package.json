@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "tailwindcss -i src/tailwind.css -o ../superagent/web/static/tailwind.css --minify && esbuild src/main.jsx --bundle --minify --target=es2020 --outfile=../superagent/web/static/app.js"
+    "build": "tailwindcss -i src/tailwind.css -o ../superagent/web/static/tailwind.css --minify && esbuild src/main.jsx --bundle --minify --target=es2020 --outfile=../superagent/web/static/app.js && node build-guide.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",

@@ -2,48 +2,26 @@ import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowUpRight, CheckCircle2, ChevronDown, CircleAlert, CircleStop, Clock3, Download, Loader2, ShieldCheck, X} from 'lucide-react';
 import {backgroundRows, runDuration, runFiles, runStatus} from './background-runs';
+import {continuations, useBackgroundRows} from './background-poll';
 import {useComposerPopup} from './useComposerPopup';
 
 export function useContinuations(api, enabled, busy) {
-  const [rows,setRows]=useState([]);
-  const [revision,setRevision]=useState(0);
-  useEffect(()=>{
-    if(!enabled){setRows([]);return;}
-    const controller=new AbortController();
-    let timer,loading=false;
-    async function refresh(){
-      if(loading||controller.signal.aborted)return;
-      loading=true;
-      clearTimeout(timer);
-      let next=15000;
-      try{
-        const data=await api('/chat/continuations',{signal:controller.signal,cache:'no-store'});
-        if(!controller.signal.aborted)setRows(data);
-        if(data.some(r=>!r.done))next=3000;
-      }catch{next=8000;}
-      finally{
-        loading=false;
-        if(!controller.signal.aborted)timer=setTimeout(refresh,next);
-      }
-    }
-    refresh();
-    window.addEventListener('focus',refresh);
-    window.addEventListener('online',refresh);
-    return ()=>{clearTimeout(timer);controller.abort();window.removeEventListener('focus',refresh);window.removeEventListener('online',refresh);};
-  },[api,enabled,busy,revision]);
+  const [rows,setRows,refresh]=useBackgroundRows(api,continuations,enabled);
+  // The foreground stream already reports progress. Refresh on finish or detach.
+  useEffect(()=>{if(!busy)refresh();},[busy,refresh]);
 
   async function seen(id){
     if(!id)return;
     try{
       await api('/chat/runs/'+id+'/seen',{method:'POST',body:'{}'});
       setRows(current=>current.filter(row=>row.run_id!==id));
+      refresh();
       return true;
     } catch {return false;}
-    finally {setRevision(v=>v+1);}
   }
   async function stop(id) {
-    try {await api('/chat/runs/'+id+'/cancel',{method:'POST',body:'{}'});}
-    finally {setRevision(v=>v+1);}
+    await api('/chat/runs/'+id+'/cancel',{method:'POST',body:'{}'});
+    refresh();
   }
   return [rows,seen,stop];
 }
