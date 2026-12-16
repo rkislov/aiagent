@@ -1,9 +1,9 @@
 import React, {useState} from 'react';
-import {Copy, FileDown} from 'lucide-react';
+import {PanelRightOpen, Copy, FileDown} from 'lucide-react';
 import {zipSync} from 'fflate';
 import {exportWord} from '../../extensions/desktop-client/src/word-export.mjs';
 
-export default function PrivateAnswer({result, unusedValues, notify, reportError}) {
+export default function PrivateAnswer({onPreview, result, unusedValues, notify, reportError}) {
   const [includeUnused, setIncludeUnused] = useState(false);
   function downloadWord() {
     try {
@@ -25,6 +25,7 @@ export default function PrivateAnswer({result, unusedValues, notify, reportError
   }
 
   return <div className="private-answer">
+    {onPreview&&<button type="button" className="chat-toolbar-button" aria-label="Открыть ответ рядом" title="Открыть ответ рядом" onClick={onPreview}><PanelRightOpen size={16}/></button>}
     <button type="button" className="chat-toolbar-button" title="Скопировать ответ" aria-label="Скопировать ответ"
       onClick={async () => {
         try {await navigator.clipboard.writeText(result); notify('Ответ скопирован');}

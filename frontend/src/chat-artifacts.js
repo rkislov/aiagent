@@ -50,3 +50,12 @@ export function resolveSandboxLink(url, files) {
   const matches = files.filter(file => file.name.normalize('NFC') === filename);
   return matches.length === 1 ? artifactUrl(matches[0]) : '';
 }
+
+// Build a draft only. The caller adds the existing file to the visible attachments.
+export function quoteResult(draft, text, file, page) {
+  const source = file?.extension === 'pdf' ? ' на странице ' + page : '';
+  const format = file?.extension === 'docx' ? ' Верни копию DOCX с исправлениями Word.' : '';
+  const quote = text.split(/\r\n?|\n/).map(line => '> ' + line).join('\n');
+  const prompt = 'Измени только выделенный фрагмент' + source + '.' + format + '\n\n' + quote + '\n\nЧто изменить: ';
+  return draft ? draft + '\n\n' + prompt : prompt;
+}

@@ -1,8 +1,8 @@
 import React from 'react';
-import {Download, FileText, FileSpreadsheet, Presentation, Image} from 'lucide-react';
+import {PanelRightOpen, Download, FileText, FileSpreadsheet, Presentation, Image} from 'lucide-react';
 import {artifactUrl} from './chat-artifacts';
 
-export default function ArtifactLinks({output, files}) {
+export default function ArtifactLinks({output, files, onPreview}) {
   const artifacts = (files || [output?.file]).filter(artifactUrl);
   if (!artifacts.length) return null;
   return <div className="artifact-result" aria-label={files ? 'Подготовленные файлы' : undefined}>
@@ -14,6 +14,9 @@ export default function ArtifactLinks({output, files}) {
       return <React.Fragment key={file.id}>
         {file.extension === 'png' && <img src={url} alt="Сгенерированное изображение"/>}
         <div className="artifact-card">
+          {onPreview&&['docx','pdf'].includes(file.extension)&&
+            <button type="button" className="result-open" title="Открыть рядом с чатом" aria-label={'Посмотреть '+file.name}
+              onClick={()=>onPreview({file})}><PanelRightOpen size={16}/><span>Просмотр</span></button>}
           <a className="artifact-file" href={url} download={file.name} aria-label={'Скачать ' + file.name} title={file.name}>
             <Icon size={20} aria-hidden="true"/>
             <span>{file.name}<small>Скачать файл</small></span>

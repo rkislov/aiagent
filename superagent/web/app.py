@@ -49,6 +49,12 @@ LEGACY_OFFICE_BODY_ERROR = 'JSON-загрузка файла превышает 
 CHAT_PHOTO_LIMIT = 12
 
 
+class SelectionEdit(StrictModel):
+    path: str = Field(pattern=r'^(paragraph/[1-9][0-9]*|table/[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*)$', max_length=80)
+    old: str = Field(min_length=1, max_length=5000)
+    new: str = Field(max_length=5000)
+
+
 class SkillDraft(StrictModel):
     name: str
     metadata: str = Field(max_length=100_000)
@@ -621,6 +627,22 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def preview_photo(file_id: str):
         preview = photo_preview(OfficeFiles(service.root), file_id)
         return Response(preview, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+
+    @app.get('/api/files/{file_id}/result')
+    def preview_result(file_id: str, page: int = Query(1, ge=1)):
+        from superagent.integrations.result_preview import preview
+
+        return JSONResponse(preview(OfficeFiles(service.root), file_id, page),
+                            headers={'Cache-Control': 'private, no-store'})
+
+    @app.post('/api/files/{file_id}/revision')
+    def download_revision(file_id: str, edit: SelectionEdit):
+        from superagent.integrations.result_preview import revise_copy
+
+        data = revise_copy(OfficeFiles(service.root), file_id, edit.path, edit.old, edit.new)
+        return Response(data, media_type=MIME['docx'], headers={
+            'Content-Disposition': 'attachment; filename="revision.docx"', 'Cache-Control': 'private, no-store',
+        })
 
     @app.get('/api/files/{file_id}/fragments/{index}')
     def file_fragment(file_id: str, index: int):

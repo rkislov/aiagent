@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
-import {BookmarkPlus, Copy, FileDown, FileText, ListPlus, ThumbsDown, ThumbsUp} from 'lucide-react';
+import {PanelRightOpen, BookmarkPlus, Copy, FileDown, FileText, ListPlus, ThumbsDown, ThumbsUp} from 'lucide-react';
 
-export default function AnswerActions({text, rating, onRate, onReuse, notify, reportError, wordUrl, pdfUrl, wordReport}) {
+export default function AnswerActions({onPreview, text, rating, onRate, onReuse, notify, reportError, wordUrl, pdfUrl, wordReport}) {
   const [saving, setSaving] = useState(false);
   async function rate(next) {
     setSaving(true);
@@ -26,6 +26,7 @@ export default function AnswerActions({text, rating, onRate, onReuse, notify, re
       <FileDown size={17}/>Скачать отчёт Word
     </a></div>}
     <div className="answer-actions mt-2 flex items-center gap-1" role="group" aria-label="Действия с ответом">
+    {onPreview&&<button type="button" className="chat-toolbar-button" aria-label="Открыть ответ рядом" title="Открыть ответ рядом" onClick={onPreview}><PanelRightOpen size={16}/></button>}
     <button type="button" aria-label="Хорошо" title="Хорошо" aria-pressed={rating === 'good'} disabled={saving} onClick={() => rate('good')}><ThumbsUp size={16}/></button>
     <button type="button" aria-label="Плохо" title="Плохо" aria-pressed={rating === 'bad'} disabled={saving} onClick={() => rate('bad')}><ThumbsDown size={16}/></button>
     <button type="button" aria-label="Копировать ответ" title="Копировать ответ" onClick={copy}><Copy size={16}/></button>

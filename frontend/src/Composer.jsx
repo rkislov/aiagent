@@ -1,3 +1,4 @@
+import {quoteResult} from './chat-artifacts';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
 import {Brain, Library, FileAudio, Download} from 'lucide-react';
@@ -44,7 +45,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -67,6 +68,18 @@ export default function Composer({showPrompts,reasoning,switchable,setReasoning,
  }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
+ React.useImperativeHandle(quoteRef,()=>({insert(text,file,page){
+   if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
+   if(file&&privateMode){reportError(Error('В приватный запрос можно добавить только локальный документ.'));return false;}
+   if(file&&!files.some(item=>item.id===file.id)){
+     if(files.length>=4){reportError(Error('Уберите один документ, чтобы добавить выбранный файл.'));return false;}
+     setFiles(current=>[...current,file]);
+     setWordReport(false);
+   }
+   setInput(current=>quoteResult(current,text,file,page));
+   requestAnimationFrame(()=>{messageField.current?.focus();});
+   return true;
+ }}));
  const contract=files.find(file=>file.id===contractId)||files[0];
  const teamBlocked=team&&(!contract||!!images.length||agent?.model?.startsWith('demo:'));
  useEffect(()=>{

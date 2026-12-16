@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {answerArtifacts, artifactUrl, resolveSandboxLink} from './chat-artifacts.js';
+import {quoteResult, answerArtifacts, artifactUrl, resolveSandboxLink} from './chat-artifacts.js';
 
 const document = {id: 'a'.repeat(32), name: 'Файл.docx', extension: 'docx', url: 'https://unrelated.example'};
 const second = {...document, id: 'b'.repeat(32), name: 'Таблица.xlsx', extension: 'xlsx'};
@@ -30,4 +30,12 @@ test('keeps unsaved and interrupted downloads in place, even if a later request 
   const {filesByAnswer, movedToAnswer} = answerArtifacts(turn);
   assert.deepEqual([...movedToAnswer], [3]);
   assert.deepEqual([...filesByAnswer], [[4, [document]]]);
+});
+
+test('quotes only the selection, keeps the draft and names the PDF page', () => {
+  const pdf = {...document, extension:'pdf'};
+  assert.equal(quoteResult('Черновик', 'Цена\r\n100', pdf, 3),
+    'Черновик\n\nИзмени только выделенный фрагмент на странице 3.\n\n> Цена\n> 100\n\nЧто изменить: ');
+  assert.match(quoteResult('', 'Срок', document, 1), /DOCX с исправлениями Word/);
+  assert.doesNotMatch(quoteResult('', 'Анализ', null, 1), /DOCX|странице/);
 });
