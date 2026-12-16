@@ -870,3 +870,16 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .chat-workspace .composer-tools{grid-column:1/-1;justify-content:space-between}
   .chat-workspace .send-button{grid-row:2}
 }
+.composer-attachment-menu small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.audio-results{display:flex;flex-wrap:wrap;gap:6px;max-height:105px;overflow:auto;margin-bottom:8px}
+.audio-results>div,.audio-results button,.audio-progress button{display:flex;align-items:center;gap:6px;font-size:12px}
+.audio-results>div{max-width:100%;padding:0 6px 0 10px;background:var(--surface-raised);border:1px solid var(--border);border-radius:11px}
+.audio-results svg{flex:none}
+.audio-results>div>span,.audio-progress div>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.audio-results>div>span{max-width:30ch}
+.audio-results button,.audio-progress button,.audio-progress.voice-live .voice-wave{color:var(--accent);flex:none}
+.audio-progress div{min-width:0;flex:1}
+.audio-progress div>span{margin-top:3px}
+@container chat (max-width:460px){
+  .composer-attachment-menu{left:-84px}
+}

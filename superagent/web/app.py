@@ -327,14 +327,20 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if path == WORD_PANEL:
+        if path.startswith('/static/speech-v1/') and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        if path == '/static/transcribe.worker.mjs':
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
+        elif path == WORD_PANEL:
             response.headers["Content-Security-Policy"] = WORD_CSP
         elif path == OUTLOOK_PANEL:
             response.headers["Content-Security-Policy"] = OUTLOOK_CSP
         else:
             response.headers["X-Frame-Options"] = "DENY"
             connect = "'self' http://127.0.0.1:* http://[::1]:*" if path == '/' else "'self'"
-            response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {connect}; img-src 'self' data:; frame-ancestors 'none'"
+            media = "; media-src 'self' blob:" if path == '/' else ""
+            response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {connect}; img-src 'self' data:{media}; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ValueError)

@@ -75,6 +75,8 @@ if [[ "$mode" != check ]]; then
     echo 'Устанавливаю зависимости aiagent в .venv…'
     "$python" -m pip install --disable-pip-version-check -q -e . ||
         fail 'Не удалось установить зависимости. Проверьте версию Python, сеть и вывод pip.'
+    "$python" -m deploy.prepare_audio ||
+        echo 'Распознавание аудиофайлов недоступно. Для повторной загрузки запустите .venv/bin/python -m deploy.prepare_audio' >&2
 fi
 [[ -x "$python" ]] || fail 'Сначала запустите bash install.sh.'
 "$python" -m pip check
