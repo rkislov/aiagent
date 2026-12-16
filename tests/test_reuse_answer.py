@@ -93,3 +93,37 @@ def test_rules_reach_only_their_selected_scope_and_can_be_disabled(platform):
         rule_id = row.pop('id')
         assert client.put(rules + '/' + rule_id, json={**row, 'enabled': False}).is_success
         assert run('new-scoped', 'office_assistant')[1] == [personal]
+
+
+def test_project_rule_provenance_and_single_request_exclusion(platform, monkeypatch):
+    from test_conversations_poll import Recorder
+    recorder = Recorder()
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: recorder)
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        project = client.post('/api/projects', json={'title': 'Договоры'}).json()
+        rules = '/api/memory/rules'
+        draft = dict(text='Покажи сроки в таблице', scope='project', target=project['id'])
+        assert client.post(rules, json={**draft, 'target': 'a' * 32}).status_code == 404
+        rule = client.post(rules, json=draft).json()
+        personal = client.post(rules, json={'text': 'Пиши кратко'}).json()
+        ordinary = dict(message='Тест', conversation=True, session_id='ordinary')
+        chat = dict(ordinary, session_id='projectchat', project_id=project['id'], project_revision=project['revision'])
+
+        def send(body):
+            response = client.post('/api/chat', json=body)
+            assert response.is_success, response.text
+            return recorder.calls[-1][0]
+
+        assert rule['text'] not in send(ordinary)[0]['content']
+        assert rule['text'] in send(chat)[0]['content']
+        history = client.get('/api/conversations/projectchat').json()
+        assert history[-1]['_memory_rules'] == [rule['text'], personal['text']]
+        assert history[-1]['_memory_rule_sources'][0] == dict(
+            id=rule['id'], scope='project', target=project['id'], label=project['title'])
+        messages = send(dict(chat, excluded_rules=[rule['id']]))
+        assert rule['text'] not in str(messages) and rule['id'] not in str(messages)
+        assert personal['text'] in messages[0]['content']
+        assert rule['text'] in send(chat)[0]['content']
+        assert rule['text'] not in send(dict(chat, memory_enabled=False))[0]['content']
+        assert client.post('/api/chat', json=dict(chat, excluded_rules=['bad'])).status_code == 422
+        assert client.get(rules).json() == [personal, rule]

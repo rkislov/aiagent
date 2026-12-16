@@ -66,7 +66,7 @@ class AgentRunner:
                                        conversation=conversation, source=source, redact=self.audit.redact,
                                        cancelled=cancelled, title=title, versions=versions)
 
-    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, source='chat', garant_browser=False, take_clarification=None):
+    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, excluded_rules=(), source='chat', garant_browser=False, take_clarification=None):
         agent, guide_snapshot, versions = self.registry.snapshot(name)
         session_id = session_id or uuid4().hex
         key = (name, session_id)
@@ -76,7 +76,7 @@ class AgentRunner:
             self._active.add(key)
         try:
             with self.audit.track(agent.name) as progress, cancel_model_requests(cancelled):
-                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, garant_browser=garant_browser, source=source, take_clarification=take_clarification)
+                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, excluded_rules=excluded_rules, garant_browser=garant_browser, source=source, take_clarification=take_clarification)
                 yield from self._observe(run, agent, session_id, text, conversation=False, source=source, cancelled=cancelled, versions=versions)
         finally:
             with self._guard:
@@ -120,7 +120,7 @@ class AgentRunner:
             yield from self._observe(analyze(), agent, '', 'Обезличенный документ',
                                      conversation=False, source='api', cancelled=cancelled)
 
-    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None, delegation=None):
+    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None, delegation=None):
         from superagent.gateway.models import Agent
         guide_snapshot, versions = None, None
         if attached_agent and not code_agent:
@@ -162,7 +162,7 @@ class AgentRunner:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
-                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification, delegation=delegation)
+                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, excluded_rules=excluded_rules, project=project, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification, delegation=delegation)
                 if team is not None:
                     run = self._team_events(run, team)
                 yield from self._observe(run, selected, session_id, text, conversation=True, source=source, cancelled=cancelled, versions=versions)
@@ -184,7 +184,7 @@ class AgentRunner:
                         yield snapshot
                 yield event
 
-    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None, delegation=None):
+    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), project=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None, delegation=None):
         name = agent.name
         if images and agent.model.startswith("demo:"):
             raise ValueError("Демо-модель не распознаёт фотографии. Выберите модель с поддержкой изображений.")
@@ -314,7 +314,15 @@ class AgentRunner:
         rules = []
         if use_memory and not code_mode:
             from .remembered_rules import RememberedRules
-            rules = RememberedRules.read(self.registry.root).applicable(name, [row['id'] for row in selected_folders])
+            matched = RememberedRules.read(self.registry.root).matching(
+                name, selected_folder_ids, project_id=project['id'] if project else None, excluded=excluded_rules)
+            rules = [item.text for item in matched]
+            # Snapshot labels for history, keeping provenance out of the model prompt.
+            labels = {('folder', row['id']): row['name'] for row in selected_folders}
+            if project:
+                labels['project', project['id']] = project['title']
+            sources = [dict(id=item.id, scope=item.scope, target=item.target,
+                            label=labels.get((item.scope, item.target), item.target)) for item in matched]
         if rules:
             instructions += (
                 '\nСохранённые пользователем правила (JSON): ' + json.dumps(rules, ensure_ascii=False)
@@ -398,7 +406,7 @@ class AgentRunner:
             saved = ({**message, '_speaker': name, '_model': agent.model} if message['role'] != 'user' else {**message, '_connections': chat_connections}) if shared else message
             if message['role'] == 'user': saved = {**saved, '_web_enabled': web_enabled,'_knowledge_collections':knowledge, '_memory_enabled': use_memory}
             if rules and message['role'] == 'assistant' and not message.get('tool_calls'):
-                saved = {**saved, '_memory_rules': rules}
+                saved = {**saved, '_memory_rules': rules, '_memory_rule_sources': sources}
             if report: saved = {**saved, '_word_report': True}
             if tool_title: saved = {**saved, '_tool_title': tool_title}
             return memory.append(session_id, saved)
@@ -522,7 +530,8 @@ class AgentRunner:
                     yield {'type': 'word_retry'}
                     continue
                 result = {"type": "done", "content": message.get("content") or "", "session_id": session_id, "message_id": message_id}
-                if rules: result['memory_rules'] = rules
+                if rules:
+                    result.update(memory_rules=rules, memory_rule_sources=sources)
                 if report: result['word_report'] = True
                 yield result
                 return

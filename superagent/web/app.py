@@ -12,7 +12,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryFile
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote, unquote
 from uuid import uuid4
 
@@ -75,6 +75,7 @@ class WebSetting(StrictModel):
 
 
 class ChatRequest(StrictModel):
+    excluded_rules: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]] = Field(default_factory=list, max_length=100)
     reasoning: bool | None = None
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     project_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
@@ -1708,9 +1709,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 if masked_document:
                     run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser, take_clarification=take)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, source=source, garant_browser=garant_browser, take_clarification=take)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():
