@@ -17,10 +17,10 @@ export function appendTranscript(draft, text) {
   return draft.trim() ? draft + '\n\n' + text : text;
 }
 
-export function saveTranscript({name, text}) {
+export function saveTranscript({name, text, partial}) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([text], {type:'text/plain;charset=utf-8'}));
-  link.download = name.replace(/\.[^.]+$/, '') + '.txt';
+  link.download = name.replace(/\.[^.]+$/, '') + (partial ? '_часть.txt' : '.txt');
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
@@ -47,7 +47,36 @@ async function checkDuration(file, signal) {
   }
 }
 
-export async function transcribeAudio(file, signal, progress) {
+export async function transcribeQueue(files, signal, progress, save, recognize = transcribeAudio) {
+  const errors = [];
+  for (const [index, file] of files.entries()) {
+    if (signal.aborted) break;
+    let preview = '';
+    let status, percent;
+    const update = () => progress({name: file.name, index, total: files.length, status, percent, preview});
+    try {
+      const text = await recognize(file, signal, (label, value) => {
+        status = label;
+        percent = value;
+        update();
+      }, text => {
+        preview = text;
+        update();
+      });
+      if (!signal.aborted) save({name: file.name, text, partial: false});
+    } catch (error) {
+      // Only an explicit stop-and-keep action may insert a draft on cancellation.
+      if (preview && (!signal.aborted || signal.reason === 'keep')) {
+        save({name: file.name, text: preview, partial: true});
+      }
+      if (signal.aborted) break;
+      errors.push(file.name + ' — ' + error.message);
+    }
+  }
+  return errors;
+}
+
+async function transcribeAudio(file, signal, progress, preview) {
   validateAudio(file);
   signal.throwIfAborted();
   progress('Читаю запись…');
@@ -65,12 +94,14 @@ export async function transcribeAudio(file, signal, progress) {
     for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / decoded.numberOfChannels;
   }
   progress('Загружаю Whisper · первый запуск около 100 МБ');
-  const worker = new Worker('/static/transcribe.worker.mjs?v=1', {type:'module'});
+  const worker = new Worker('/static/transcribe.worker.mjs?v=2', {type:'module'});
   try {
     return await new Promise((resolve, reject) => {
       signal.onabort = () => reject(signal.reason);
       worker.onerror = () => reject(Error('Распознавание недоступно. Проверьте установку Whisper и обновите браузер.'));
       worker.onmessage = ({data}) => {
+        if (signal.aborted) return;
+        if (data.phase === 'preview') preview(data.text);
         if (data.phase === 'model') progress('Загружаю Whisper…', data.percent);
         if (data.phase === 'speech') progress('Распознаю речь…', data.percent);
         if (data.phase === 'error') reject(Error(data.message));

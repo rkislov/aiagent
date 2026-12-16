@@ -1,5 +1,5 @@
 import {slashQuery} from './PromptLibrary';
-import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeAudio} from './audio';
+import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
 import {Brain, Library, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
@@ -15,6 +15,35 @@ const dictationStatus = {
 };
 
 const noFiles = [];
+function AudioProgress({progress, onStop}) {
+ const {name,index,total,status,percent,preview}=progress;
+ const box=useRef(null),follow=useRef(true);
+ useLayoutEffect(()=>{
+  if(box.current&&follow.current)box.current.scrollTop=box.current.scrollHeight;
+ },[preview]);
+ return <section className="voice-live audio-progress" data-state="listening" aria-label="Транскрибация">
+  <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
+  <div role="status">
+   <strong>{status}{percent!=null&&' '+percent+'%'}</strong>
+   <span title={name}>{total>1&&`${index+1} из ${total} · `}{name} · на этом устройстве</span>
+  </div>
+  <button type="button" onClick={()=>onStop()} aria-label="Отменить транскрибацию"
+    title="Остановить очередь и убрать предварительный текст"><X size={15}/>Отменить</button>
+  {preview&&<>
+   <pre ref={box} tabIndex={0} aria-label="Предварительная расшифровка" onScroll={event=>{
+    const el=event.currentTarget;
+    follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;
+   }}>{preview}</pre>
+   <footer>
+    <button type="button" onClick={()=>saveTranscript({name,text:preview,partial:true})}
+      aria-label="Скачать текущий текст" title="Скачать текущий текст и продолжить"><Download size={15}/>TXT</button>
+    <button type="button" onClick={()=>onStop('keep')}
+      title="Остановить очередь и добавить готовую часть в черновик"><Square size={12}/>Остановить и сохранить</button>
+   </footer>
+  </>}
+ </section>;
+}
+
 export default function Composer({showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
@@ -105,20 +134,11 @@ export default function Composer({showPrompts,reasoning,switchable,setReasoning,
    if(!recordings.length||signal.aborted)return;
    const controller=new AbortController();
    audioRun.current=controller;
-   const errors=[];
-   for(const file of recordings){
-    try{
-     const text=await transcribeAudio(file,controller.signal,(status,percent)=>{
-      setAudioProgress({name:file.name,status,percent});
-     });
-     if(controller.signal.aborted)break;
-     setInput(current=>appendTranscript(current,text));
-     setTranscripts(current=>[...current,{id:crypto.randomUUID(),name:file.name,text}]);
-    }catch(error){
-     if(controller.signal.aborted)break;
-     errors.push(file.name+' — '+error.message);
-    }
-   }
+   const errors=await transcribeQueue(recordings,controller.signal,setAudioProgress,item=>{
+    if(signal.aborted)return;
+    setInput(current=>appendTranscript(current,item.text));
+    setTranscripts(current=>[...current,{id:crypto.randomUUID(),...item}]);
+   });
    if(!signal.aborted&&errors.length)reportError(Error(errors.join('\n')));
   }finally{
    uploading.current=false;
@@ -239,6 +259,7 @@ export default function Composer({showPrompts,reasoning,switchable,setReasoning,
   {!!transcripts.length&&<div className="audio-results">
    {transcripts.map(item=><div key={item.id}>
     <FileAudio size={17}/><span title={item.name}>{item.name}</span>
+    {item.partial&&<strong>Часть</strong>}
     <button type="button" onClick={()=>saveTranscript(item)} aria-label={'Скачать расшифровку '+item.name}><Download size={15}/>TXT</button>
     <button type="button" title="Скрыть карточку, оставить текст" aria-label={'Скрыть карточку '+item.name}
      onClick={()=>setTranscripts(current=>current.filter(row=>row.id!==item.id))}><X size={14}/></button>
@@ -287,11 +308,7 @@ export default function Composer({showPrompts,reasoning,switchable,setReasoning,
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
-  </div>}{audioProgress?<div className="voice-live audio-progress" data-state="listening">
-   <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
-   <div role="status"><strong>{audioProgress.status}{audioProgress.percent!=null&&' '+audioProgress.percent+'%'}</strong>
-    <span>{audioProgress.name} · на этом устройстве</span></div>
-   <button type="button" onClick={()=>audioRun.current?.abort()} aria-label="Отменить транскрибацию"><Square size={13}/>Отменить</button>
-  </div>:loading&&<div role="status">Подготовка вложений…</div>}
+  </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
+    onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">Подготовка вложений…</div>}
  </form><div className="composer-note">{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}<span>Enter — отправить · Shift + Enter — новая строка</span></div></div>
 }

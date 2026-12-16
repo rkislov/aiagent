@@ -1,3 +1,4 @@
+import {transcriptStream} from './transcript-stream.mjs';
 import {env, pipeline} from './speech-v1/transformers.min.js';
 
 env.allowLocalModels = true;
@@ -50,15 +51,14 @@ self.onmessage = async ({data: samples}) => {
         let position = start;
         const {text} = await recognizer(audio, {
           language: 'ru', task: 'transcribe', chunk_length_s: 30, stride_length_s: 4,
-          streamer: {
-            put() {},
-            end() {
-              position += 22 * rate;
-              if (position + 8 * rate < end) {
-                self.postMessage({phase: 'speech', percent: Math.floor(position * 100 / samples.length)});
-              }
+          streamer: transcriptStream(recognizer.tokenizer, preview => {
+            self.postMessage({phase: 'preview', text: [...parts, preview].join('\n')});
+          }, () => {
+            position += 22 * rate;
+            if (position + 8 * rate < end) {
+              self.postMessage({phase: 'speech', percent: Math.floor(position * 100 / samples.length)});
             }
-          }
+          }),
         });
         if (text.trim()) parts.push(text.trim());
       }
