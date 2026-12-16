@@ -1,5 +1,5 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {ChevronLeft, ChevronRight, Download, FileDiff, FileText, History, MessageSquareQuote, X} from 'lucide-react';
+import {ChevronLeft, ChevronRight, Download, FileDiff, FileText, History, Layers, MessageSquareQuote, X} from 'lucide-react';
 import {artifactUrl} from './chat-artifacts';
 import Markdown from './Markdown';
 import {CompareFiles, VersionHistory} from './FileVersions';
@@ -8,7 +8,7 @@ import PrivateAnswer from './PrivateAnswer';
 
 const tabs=[['preview','Просмотр',FileText],['versions','Версии',History],['compare','Сравнить',FileDiff]];
 
-export default function ResultPanel({result, api, onClose, onQuote, privateMode, busy, reportError, notify,
+export default function ResultPanel({result, api, onArtifact, onClose, onQuote, privateMode, busy, reportError, notify,
                                      onSaved, attachAction, readOnly=false, editorGuard, onRewrite}) {
   const {message,files,url}=result;
   const [file,setFile]=useState(result.file);
@@ -64,6 +64,8 @@ export default function ResultPanel({result, api, onClose, onQuote, privateMode,
     }}>
     <header>
       <FileText size={18}/><strong title={file?.name}>{file?.name || (message.private?'Приватный ответ':'Ответ')}</strong>
+      {onArtifact&&<button type="button" className="art-convert" onClick={onArtifact} aria-label="Создать артефакт из ответа" title="Создать артефакт из ответа">
+        <Layers size={15}/><span>Артефакт</span></button>}
       {file?active==='preview'&&!locked&&<a href={artifactUrl(file)} download={file.name} aria-label={'Скачать '+file.name}>
         <Download size={15}/>{file.extension.toUpperCase()}</a>:
         url&&<><a href={url+'/word'} download>Word</a><a href={url+'/pdf'} download>PDF</a></>}

@@ -12,4 +12,7 @@
 @import "./studio-compare.css";
 @import "./continuations.css";
 @import "./word-editor.css";
+@import "./branch-tree.css";
+@import "./artifact-viewer.css";
+@import "./artifact-panel.css";
 @source "./**/*.{jsx,js}";

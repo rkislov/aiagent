@@ -1,3 +1,5 @@
+import {ARTIFACT_NAMES} from './artifact-content';
+import {artifactIcons} from './ArtifactIcons';
 import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
 import ComposerTools from './ComposerTools';
@@ -72,7 +74,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -86,6 +88,10 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
  const [files,setFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
  const [loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
+ const [format,setFormat]=useState(null);
+ const artifactKind=allowArtifacts&&!privateMode?format:null;
+ const FormatIcon=artifactIcons[artifactKind];
+ useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
  const [wordReport,setWordReport]=useState(true);
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
@@ -132,7 +138,7 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
     setImages(current=>[...current,...photos]);
     setFiles(current=>[...current,...documents]);
   },
-  hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length||selectedGuides.length),
+  hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length||artifactKind||selectedGuides.length),
   insert(text,file,page){
    if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
    if(file&&privateMode){reportError(Error('В приватный запрос можно добавить только локальный документ.'));return false;}
@@ -305,9 +311,9 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
    return;
   }
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
-  if(await send(task,{images,currentWeb:web,files,wordReport:files.length>0&&wordReport,
+  if(await send(task,{images,currentWeb:web,files,artifactKind,wordReport:!artifactKind&&files.length>0&&wordReport,
     team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
-  setSelectedGuides([]);
+  setFormat(null);setSelectedGuides([]);
   setTranscripts([]);setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
@@ -329,7 +335,7 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
       if(initialFiles.some(f=>f.id===file.id))onRemoveInitial?.(file.id);
     }}><X size={14}/></button>
    </span>)}
-   {!privateMode&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
+   {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
    {!privateMode&&!team&&<small className="muted text-xs">После отправки модель сможет прочитать вложения.</small>}
   </div>}
   {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
@@ -367,7 +373,9 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
    </div>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
-  {!privateMode&&!enqueue&&(activeAgent||web||team||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
+  {!privateMode&&!enqueue&&(artifactKind||activeAgent||web||team||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
+   {artifactKind&&<button type="button" disabled={locked} onClick={()=>setFormat(null)} title="Убрать формат ответа"
+     aria-label={'Убрать артефакт · '+ARTIFACT_NAMES[artifactKind]}><FormatIcon size={14}/>{ARTIFACT_NAMES[artifactKind]}<X size={13}/></button>}
    {assistant.pending?<span role="status">Подключаю агента…</span>:activeAgent&&<span className="composer-agent">
     <button type="button" disabled={locked||webBusy} title={activeAgent.display_name+' · Выбрать другого агента'}
       aria-label={'Сменить агента · '+activeAgent.display_name} onClick={assistant.browse}>
@@ -415,7 +423,8 @@ export default function Composer({api,guides,availableAgents,onAgent,plainModel,
        <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
      </button>
    </ComposerAttachments>
-   <ComposerTools disabled={locked} privateMode={privateMode} allowTeam={allowTeam}
+   <ComposerTools disabled={locked} privateMode={privateMode} allowTeam={allowTeam&&!artifactKind}
+     chooseFormat={allowArtifacts&&!privateMode&&!team?kind=>{setFormat(kind);messageField.current?.focus();}:null}
      web={web} webBusy={webBusy} setWeb={setWeb} team={team} setTeam={setTeam}
      activeAgent={activeAgent?.display_name} openAgents={assistant.browse} openGuides={assistant.browseGuides}
      openPrompts={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}/>

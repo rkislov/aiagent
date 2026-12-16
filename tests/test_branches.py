@@ -9,7 +9,10 @@ from test_conversations_poll import Recorder
 
 
 FORK = '/api/dialog-history/fork'
+TREE = '/api/dialog-history/tree'
+COMPARE = '/api/dialog-history/compare'
 CHILD = 'a' * 32
+SIBLING, GRANDCHILD = 'b' * 32, 'c' * 32
 PATH = '/api/conversations/' + CHILD
 
 
@@ -114,6 +117,10 @@ def test_workspace_isolation(platform, monkeypatch):
         assert a.post(FORK,json=fork(mid)).is_success
         assert b.post(FORK,json=fork(mid)).status_code == 404
         assert b.get(PATH+'/compare').status_code == 404
+        assert b.post(TREE, json={'session_id':CHILD}).status_code == 404
+        assert b.post('/api/chat',json=dict(conversation=True,session_id='original',message='Вопрос')).is_success
+        assert [x['id'] for x in b.post(TREE, json={'session_id':'original'}).json()] == ['original']
+        assert b.post(COMPARE, json={'current':{'session_id':'original'},'other':{'session_id':CHILD}}).status_code == 404
 
 
 def test_busy_source(platform, monkeypatch):
@@ -133,3 +140,95 @@ def test_busy_source(platform, monkeypatch):
             assert client.post(FORK,json=fork(1)).status_code == 409
         finally:
             release.set()
+
+
+def test_single_message_isolation_legacy_schema_and_retry(platform, monkeypatch):
+    recorder = Recorder()
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: recorder)
+    mem = platform.runner.conversation_memory()
+    mem.ensure('original', '__conversation__', 'Договор')
+    with mem.connect() as db:
+        db.execute('''CREATE TABLE dialog_branches(
+            child TEXT PRIMARY KEY, parent TEXT NOT NULL, owner TEXT NOT NULL,
+            anchor INTEGER NOT NULL, boundary INTEGER NOT NULL, parent_title TEXT NOT NULL)''')
+    mem.append('original', dict(role='user', content='Лишние данные', _connections=['exchange']))
+    mid = mem.append('original', dict(role='assistant', content='Выбранный текст', _files=['result.docx']))
+    mem.append('original', dict(role='user', content='Позже'))
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        assert client.post(FORK, json=fork(mid, mode='invalid')).status_code == 422
+        result = client.post(FORK, json=fork(mid, mode='message'))
+        assert result.status_code == 201
+        assert client.post(FORK, json=fork(mid, mode='message')).json() == result.json()
+        assert client.post(FORK, json=fork(mid)).status_code == 409
+        assert mem.load(CHILD) == [dict(role='assistant', content='Выбранный текст')]
+        assert client.get(PATH+'/settings').json()['branches']['parent']['mode'] == 'message'
+        assert client.post(FORK, json=fork(mid, new_session_id=SIBLING)).is_success
+        assert len(mem.load(SIBLING)) == 2
+        assert not recorder.calls
+        response = client.post('/api/chat', json=dict(conversation=True, session_id=CHILD, message='Сократи'))
+        assert response.is_success and len(recorder.calls) == 1
+        sent = str(recorder.calls[0][0])
+        assert 'Выбранный текст' in sent and 'Лишние данные' not in sent and 'Позже' not in sent
+        assert mem.load(CHILD)[1]['_connections'] == []
+
+
+def test_family_nested_and_peer_comparison(platform):
+    mem = platform.runner.conversation_memory()
+    mem.ensure('original', '__conversation__', 'Договор')
+    mem.ensure('separate', '__conversation__', 'Чужой контекст')
+    mem.append('original', dict(role='assistant', content='Контекст'))
+    root_answer = mem.append('original', dict(role='assistant', content='Условия'))
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        for key in (CHILD, SIBLING):
+            assert client.post(FORK, json=fork(root_answer, new_session_id=key, title=key[:6])).is_success
+        m1 = mem.append(CHILD, dict(role='assistant', content='Первый ответ'))
+        m2 = mem.append(SIBLING, dict(role='assistant', content='Альтернатива'))
+        assert client.post(FORK, json=fork(m1, session_id=CHILD, mode='message',
+                                         new_session_id=GRANDCHILD)).is_success
+        m3 = mem.append(GRANDCHILD, dict(role='assistant', content='Новый вариант'))
+        mem.set_archived(SIBLING, '__conversation__', True)
+        for key in ('original', CHILD, SIBLING, GRANDCHILD):
+            rows = client.post(TREE, json={'session_id':key}).json()
+            nodes = {item['id']:item for item in rows}
+            assert set(nodes) == {'original', CHILD, SIBLING, GRANDCHILD}
+            assert nodes[SIBLING]['archived_at']
+            assert nodes[GRANDCHILD]['parent'] == CHILD and nodes[GRANDCHILD]['mode'] == 'message'
+            assert nodes[CHILD]['parent'] == nodes[SIBLING]['parent'] == 'original'
+            assert 'parent' not in nodes['original']
+            assert 'Альтернатива' not in str(rows)
+
+        def compare(other):
+            return client.post(COMPARE, json={'current':{'session_id':GRANDCHILD},'other':{'session_id':other}})
+        for key, mid, content in ((SIBLING,m2,'Альтернатива'), ('original',root_answer,'Условия'), (CHILD,m1,'Первый ответ')):
+            assert compare(key).json() == {'original':[dict(id=mid,text=content)],'branch':[dict(id=m3,text='Новый вариант')]}
+        assert compare('separate').status_code == compare(GRANDCHILD).status_code == 404
+        assert client.post(TREE, json={'session_id':'absent'}).status_code == 404
+        with mem.connect() as db:
+            db.execute('DELETE FROM sessions WHERE id=?', (CHILD,))
+        assert [x['id'] for x in client.post(TREE, json={'session_id':GRANDCHILD}).json()] == [GRANDCHILD]
+        assert compare(SIBLING).status_code == 404
+        assert client.get(PATH+'/compare').status_code == 404
+
+
+def test_agent_parent_same_id_and_removal(platform):
+    agent = 'office_assistant'
+    mem = platform.runner.memory(platform.registry.build(agent))
+    mem.ensure('original', agent, 'Чат с агентом')
+    mid = mem.append('original', dict(role='assistant', content='Агент'))
+    chat = platform.runner.conversation_memory()
+    chat.ensure('original', '__conversation__', 'Другой диалог')
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        assert client.post(FORK, json=fork(mid, agent=agent)).is_success
+        query = {'session_id':CHILD}
+        other = {'session_id':'original', 'agent':agent}
+        rows = client.post(TREE, json=query).json()
+        assert rows == client.post(TREE, json=other).json()
+        assert [row['scope'] for row in rows] == ['agent','conversation']
+        assert rows[1]['parent_agent'] == agent
+        assert len(client.post(TREE, json={'session_id':'original'}).json()) == 1
+        assert client.post(COMPARE, json=dict(current=query, other=other)).json()['original'][0]['text'] == 'Агент'
+        (platform.root / 'agents' / (agent + '.yaml')).unlink()
+        assert client.post(TREE, json=other).status_code == 404
+        rows = client.post(TREE, json=query).json()
+        assert len(rows) == 1 and 'parent' not in rows[0]
+        assert client.post(COMPARE, json=dict(current=query, other=other)).status_code == 404

@@ -11,6 +11,7 @@ from superagent.audit.logger import Audit
 from superagent.gateway.registry import Registry
 from superagent.integrations.document_sources import DocumentCitations
 from superagent.sandbox.executor import Executor
+from .artifact_formats import artifact_instruction
 from .budgets import BudgetExceeded, exhausted_reason
 from .cancellation import RunCancelled
 from .memory import Memory
@@ -232,7 +233,8 @@ class AgentRunner:
             saved_history = saved_history[:-len(restored)]
         word_plan = WordPlan()
         editor = job and job.editor
-        if source == 'chat' and not (word_file or code_mode or quick_action or contract_team or editor):
+        artifact_kind = job and job.artifact_kind
+        if source == 'chat' and not (word_file or code_mode or quick_action or contract_team or editor or artifact_kind):
             word_plan = choose_word_plan(text, selected_guides, saved_history, attachments, word_report)
         word_info = word_plan.metadata()
         history = [{k: v for k, v in message.items() if not k.startswith('_')} for message in saved_history]
@@ -273,6 +275,8 @@ class AgentRunner:
         extra, guides = prepare_guides(self.registry, agent, tools, snapshot=guide_snapshot, selected=selected_guides,
                                        allow_load=not (code_mode or word_file or 'load_guide' in skills))
         instructions = agent.instructions + extra + word_plan.instructions()
+        if artifact_kind and not editor:
+            instructions += artifact_instruction(artifact_kind, rewrite=False)
         if delegation:
             instructions += delegation.prepare(agent, tools)
         if mcp and mcp.grants:
@@ -416,6 +420,8 @@ class AgentRunner:
             if mcp and mcp.summary and message['role'] == 'assistant' and not message.get('tool_calls'):
                 saved = {**saved, '_mcp_selection': mcp.summary}
             if report: saved = {**saved, '_word_report': True}
+            if artifact_kind and message['role'] == 'assistant' and not message.get('tool_calls'):
+                saved = {**saved, '_artifact_kind': artifact_kind}
             if word_info and message['role'] == 'assistant' and not message.get('tool_calls'):
                 saved = {**saved, **{'_' + key: value for key, value in word_info.items()}}
             if tool_title: saved = {**saved, '_tool_title': tool_title}
@@ -536,7 +542,7 @@ class AgentRunner:
                 model_messages = mcp.messages(messages) if mcp else messages
                 if editor:
                     tools = []
-                    instruction = (
+                    instruction = artifact_instruction(artifact_kind, rewrite=True) if artifact_kind else (
                         'Предложи замену в редакторе. Верни только новый текст фрагмента одним абзацем '
                         'без комментариев, разметки и внешних кавычек. Сохрани значимые пробелы, факты '
                         'и номера, если не сказано иначе. Не используй инструменты и не создавай файлы. '
@@ -629,6 +635,8 @@ class AgentRunner:
                     result['mcp_selection'] = mcp.summary
                 if report: result['word_report'] = True
                 result.update(word_info)
+                if artifact_kind:
+                    result['artifact_kind'] = artifact_kind
                 yield result
                 return
             for call in calls:

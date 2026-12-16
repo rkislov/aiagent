@@ -100,6 +100,7 @@ class ChatJob:
         self.step = 0
         self.versions = {}
         self.recoverable = self.editor = False
+        self.artifact_kind = None
 
     def enqueue(self, resume, draft, session_hash, *, queued=False):
         with connection(self.path) as db:

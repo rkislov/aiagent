@@ -26,6 +26,7 @@ from starlette.requests import ClientDisconnect
 
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
+from superagent.core.artifact_formats import ArtifactKind
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.core import chat_jobs
 from superagent.web import background
@@ -83,6 +84,7 @@ InstructionHash = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
 
 class ChatRequest(StrictModel):
     editor_rewrite: bool = False
+    artifact_kind: ArtifactKind | None = None
     developer_template: bool = False
     selected_guides: list[ChatGuideName] = Field(default_factory=list, max_length=3)
     selected_guide_hashes: dict[ChatGuideName, InstructionHash] = Field(default_factory=dict, max_length=3)
@@ -607,6 +609,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_dialog_history(app, service)
     from superagent.web.branches import register_branches, relationships
     register_branches(app, service, streams_lock, active_chat_sessions)
+    from superagent.web.chat_artifacts import register_chat_artifacts
+    register_chat_artifacts(app, service)
     from superagent.web.mcp_connections import register_mcp_connections
     register_mcp_connections(app, service, registry_lock)
     from superagent.web.google_cloud import register_google_cloud
@@ -1741,11 +1745,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         run_id = recovery.id if recovery else uuid4().hex
         job = (recovery or chat_jobs.ChatJob(service.operations.path, run_id)) if durable else None
         resume = None
+        if draft.artifact_kind and (not job or not draft.conversation or draft.legal_practice
+                                    or draft.quick_action or contract_team or draft.word_report):
+            raise ValueError('Выберите один формат ответа в обычном чате.')
         if draft.editor_rewrite and (not job or draft.legal_practice or draft.quick_action or contract_team
                                      or draft.word_report or draft.files or has_photos):
             raise ValueError('Предложить замену можно только для текста в обычном чате.')
         if job:
             job.editor = draft.editor_rewrite
+            job.artifact_kind = draft.artifact_kind
             resume = {'id': draft.session_id, 'scope': 'conversation' if draft.conversation else 'agent',
                       'agent': draft.agent or 'plain_chat',
                       'started': recovery.recovery['started'] if recovery else chat_jobs.now_ms()}

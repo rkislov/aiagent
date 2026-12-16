@@ -1,11 +1,14 @@
 import React, {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Bot, Globe, Library, NotebookText, SlidersHorizontal, UsersRound} from 'lucide-react';
+import {Bot, ChevronLeft, ChevronRight, Globe, Layers, Library, NotebookText, SlidersHorizontal, UsersRound} from 'lucide-react';
+import {ARTIFACT_NAMES} from './artifact-content';
+import {artifactIcons} from './ArtifactIcons';
 import {useComposerPopup} from './useComposerPopup';
 
 export default function ComposerTools({disabled, privateMode, allowTeam, web, webBusy, setWeb, team,
-  setTeam, openPrompts, openAgents, openGuides, activeAgent}) {
+  setTeam, openPrompts, openAgents, openGuides, activeAgent, chooseFormat}) {
   const [open, setOpen] = useState(false);
+  const [formats, setFormats] = useState(false);
   const trigger = useRef(null), menu = useRef(null), startLast = useRef(false);
   const id = useId();
   const active = !privateMode && (web || (allowTeam && team));
@@ -16,10 +19,10 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
     return [...menu.current.querySelectorAll('button:enabled')];
   }
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!visible) {setFormats(false);return;}
     const options = items();
     options[startLast.current ? options.length-1 : 0]?.focus();
-  }, [visible]);
+  }, [visible, formats]);
   useEffect(() => {
     if (disabled) setOpen(false);
     if (!visible) return;
@@ -47,7 +50,7 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
     if (!['Escape','ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === 'Escape') return close();
+    if (event.key === 'Escape') return formats ? setFormats(false) : close();
     const options = items(), index = options.indexOf(event.target);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length-1 :
       (index + (event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
@@ -68,6 +71,17 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
     </button>
     {visible && createPortal(
       <div ref={menu} className="composer-tools-menu" id={id} role="menu" aria-label="Инструменты" onKeyDown={navigate}>
+        {formats && chooseFormat ? <>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={()=>setFormats(false)}>
+            <ChevronLeft size={17}/>Формат артефакта
+          </button>
+          <div role="separator"/>
+          {Object.entries(ARTIFACT_NAMES).map(([kind,label])=>{
+            const Icon = artifactIcons[kind];
+            return <button key={kind} type="button" role="menuitem" tabIndex={-1}
+              onClick={()=>{close();chooseFormat(kind);}}><Icon size={17}/>{label}</button>;
+          })}
+        </> : <>
         {!privateMode && <button type="button" role="menuitem" tabIndex={-1} aria-label="Выбрать агента" disabled={webBusy}
           onClick={() => {close();openAgents();}}>
           <Bot size={17}/><span>Выбрать агента{activeAgent && <small title={activeAgent}>{activeAgent}</small>}</span>
@@ -80,6 +94,10 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
         <button type="button" role="menuitem" tabIndex={-1} aria-label="Библиотека промптов" onClick={() => {close();openPrompts();}}>
           <Library size={17}/><span>Библиотека промптов</span><kbd aria-hidden="true">/</kbd>
         </button>
+        {chooseFormat && <button type="button" role="menuitem" tabIndex={-1} aria-label="Создать артефакт"
+          onClick={()=>{startLast.current=false;setFormats(true);}}>
+          <Layers size={17}/><span>Создать артефакт<small>Таблица, диаграмма, слайды…</small></span><ChevronRight size={15}/>
+        </button>}
         {!privateMode && <>
           <div role="separator"/>
           <button type="button" role="menuitemcheckbox" tabIndex={-1} aria-checked={web} disabled={webBusy}
@@ -92,6 +110,7 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
             onClick={() => {close();setTeam(!team);}}>
             <UsersRound size={17}/><span>Проверка договора<small>Команда агентов</small></span><i aria-hidden="true"/>
           </button>}
+        </>}
         </>}
       </div>, document.body)}
   </>;

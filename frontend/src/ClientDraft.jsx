@@ -1,3 +1,4 @@
+import {sourceMarker} from './artifact-library';
 import React from 'react';
 import {CodeXml, FileText, Mail, ChevronRight, X} from 'lucide-react';
 import {draftSources, splitDraftMessage} from './client-draft';
@@ -32,6 +33,10 @@ export default function ClientDraft({draft, agent, onEdit}) {
 }
 
 export function UserMessage({text}) {
+  const marker=text?.startsWith('Измени артефакт. ')?text.indexOf(sourceMarker):-1;
+  if(marker>=0)return <>{text.slice(0,marker)}
+    <details className="art-original"><summary>Исходник артефакта</summary><pre>{text.slice(marker+sourceMarker.length)}</pre></details>
+  </>;
   const parts = splitDraftMessage(text);
   return parts ? <>{parts.task}<Materials {...parts}/></> : text;
 }

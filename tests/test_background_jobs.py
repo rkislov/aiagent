@@ -226,3 +226,26 @@ def test_boot_starts_only_pending_job_and_cleans_payload(platform,monkeypatch):
     assert calls==['only once']
     with chat_jobs.connection(platform.operations.path) as db:
         assert db.execute('select request from chat_jobs').fetchone()[0] is None
+
+
+def test_artifact_format_and_revision_use_distinct_prompts(platform,monkeypatch):
+    calls=[]
+    class Model:
+        def chat(self,messages,tools):
+            calls.append((messages[0]['content'], tools))
+            return {'role':'assistant','content':'# Q1\n---\n# Q2'}
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider',lambda *_:Model())
+    with web(platform) as client:
+        for index in range(2):
+            run=launch(client,artifact_kind='presentation',editor_rewrite=bool(index))
+            reply=result(client,run)['events'][-1]
+            assert reply['type']=='done' and reply['artifact_kind']=='presentation'
+            saved=client.get('/api/conversations/'+reply['session_id']).json()[-1]
+            assert saved['_artifact_kind']=='presentation'
+        assert '```slides' in calls[0][0]
+        assert 'полный новый исходник' in calls[1][0] and calls[1][1]==[]
+        assert 'одним абзацем' not in calls[1][0]
+        for extra in ({'word_report':True},{'conversation':False},{'transport':'stream'},{'artifact_kind':'script'}):
+            request={'conversation':True,'message':'task','transport':'poll','artifact_kind':'markdown',**extra}
+            assert client.post('/api/chat',json=request).status_code in (400,422)
+        assert len(calls)==2
