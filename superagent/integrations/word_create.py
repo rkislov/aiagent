@@ -3,16 +3,13 @@ import re
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
-from docx.opc.constants import RELATIONSHIP_TYPE as RT
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Mm, Pt, RGBColor
+from docx.shared import Mm, Pt
 
 from .word_intent import EDUCATION, EXPERIENCE, infer_block_layout, is_period
 from .word_layout import add_body_tab, configure_document, format_table
+from .word_preflight import save_word
 
 _BULLET = re.compile(r'^\s*[•●▪◦]\s+(.+)$')
-_LINK = re.compile(r'(?<!\S)(?:https?://[^\s<>]+|www\.[^\s<>]+|[\w.+-]+@[\w.-]+\.\w+)', re.I)
 _STYLES = {'subtitle': 'Subtitle', 'contact': 'Contact', 'date': 'Period', 'role': 'Role', 'caption': 'Caption'}
 
 
@@ -21,7 +18,7 @@ def _key(block):
 
 
 def _inline(p, value, *, resume=False, item=False):
-    """Keep punctuation and visible URLs. Only link literal contact details in a CV."""
+    """Mark emphasis before the common Word pass resolves links."""
     if resume and '**' not in value:
         lead = re.match(r'^([^:]{1,65}:)\s', value) if item else None
         if not lead and item:
@@ -37,26 +34,7 @@ def _inline(p, value, *, resume=False, item=False):
         if i % 2:
             p.add_run(part[2:-2]).bold = True
             continue
-        start = 0
-        if resume:
-            for match in _LINK.finditer(part):
-                label = match[0].rstrip('.,;')
-                if start < match.start():
-                    p.add_run(part[start:match.start()])
-                url = label
-                if label.lower().startswith('www.'):
-                    url = 'https://' + label
-                elif '://' not in label:
-                    url = 'mailto:' + label
-                link = OxmlElement('w:hyperlink')
-                link.set(qn('r:id'), p.part.relate_to(url, RT.HYPERLINK, is_external=True))
-                run = p.add_run(label)
-                run.font.color.rgb = RGBColor.from_string('365878')
-                link.append(run._r)
-                p._p.append(link)
-                start = match.start() + len(label)
-        if start < len(part):
-            p.add_run(part[start:])
+        p.add_run(part)
 
 
 def _paragraph(doc, kind, value, resume):
@@ -145,7 +123,7 @@ def _paragraphs(doc, block, resume, section):
         yield _paragraph(doc, kind, block['text'], resume)
 
 
-def create_document(content, blocks, *, filename=''):
+def create_word_bytes(content, blocks, *, filename=''):
     doc = Document()
     layout = content.get('layout', 'auto')
     if layout == 'auto':
@@ -180,4 +158,4 @@ def create_document(content, blocks, *, filename=''):
         if previous is not None and first.style.name in {'List Bullet', 'List Number'} and previous.style.name == 'Normal':
             previous.paragraph_format.keep_with_next = True
         previous = last
-    return doc
+    return save_word(doc, layout=layout)

@@ -62,6 +62,34 @@ final class PrivacyCoreTests: XCTestCase {
         XCTAssertEqual(try LocalDocument.read(url).trimmingCharacters(in: .newlines), source)
     }
 
+    func testLocalWordLayoutAndReadableLinks() throws {
+        let target = "https://static.government.ru/files/act(2026).pdf?utm=x&v=2"
+        let text = "## Раздел\n\nРабота:\nИсточники (\(target)), [Акт & дата](\(target)).\n" + String(repeating: "Текст ", count: 60)
+        let files = LocalDocument.wordParts(text)
+        let xml = try XCTUnwrap(files["word/document.xml"])
+        let links = try XCTUnwrap(files["word/_rels/document.xml.rels"])
+        let paragraphs = xml.components(separatedBy: "<w:p>").dropFirst()
+        XCTAssertEqual(paragraphs.count, 5)
+        XCTAssertTrue(paragraphs.allSatisfy { $0.contains("<w:widowControl/>") })
+        XCTAssertTrue(paragraphs.prefix(3).allSatisfy { $0.contains("<w:keepNext/>") })
+        XCTAssertTrue(xml.contains(#"<w:outlineLvl w:val="1"/>"#))
+        XCTAssertTrue(xml.contains(">Правительство России (PDF)</w:t>"))
+        XCTAssertTrue(xml.contains(">), </w:t>"))
+        XCTAssertTrue(xml.contains(">Акт &amp; дата</w:t>"))
+        XCTAssertEqual(xml.components(separatedBy: #"r:id="rId1""#).count, 3)
+        XCTAssertTrue(links.contains(target.replacingOccurrences(of: "&", with: "&amp;")))
+        XCTAssertTrue(XMLParser(data: Data(links.utf8)).parse())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".docx")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try LocalDocument.saveWord(text, to: url)
+        XCTAssertTrue(try LocalDocument.read(url).contains("Источники (Правительство России (PDF)), Акт & дата."))
+    }
+
+    func testLocalWordDoesNotTurnCodeOrCredentialsIntoLinks() {
+        let files = LocalDocument.wordParts("https://name:secret@example.net/\n[file](file:///a)\n`https://test.invalid`\n```\nhttps://test.invalid\n```")
+        XCTAssertNil(files["word/_rels/document.xml.rels"])
+    }
+
     func testAiagentReceivesOnlyMaskedTextAndAnswerRestoresLocally() async throws {
         let name = "Петров Пётр Петрович"
         let mail = "sample@privacy.test"

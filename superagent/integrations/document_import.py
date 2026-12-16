@@ -167,13 +167,13 @@ def convert_document(extension, stream):
     return target, _convert_office(extension, stream, target)
 
 
-def export_pdf(extension, stream):
+def export_pdf(extension, stream, *, timeout=90):
     if extension not in PDF_EXPORT_FORMATS:
         raise ValueError('Для экспорта в PDF выберите документ Word, таблицу Excel или презентацию PowerPoint.')
     if not _PDF_EXPORT_SLOTS.acquire(blocking=False):
         raise ValueError('Сервер уже формирует PDF. Повторите экспорт чуть позже.')
     try:
-        content = _convert_office(extension, stream, 'pdf')
+        content = _convert_office(extension, stream, 'pdf', timeout=timeout)
     finally:
         _PDF_EXPORT_SLOTS.release()
     if not content.startswith(b'%PDF-'):
@@ -181,7 +181,7 @@ def export_pdf(extension, stream):
     return content
 
 
-def _convert_office(extension, stream, target):
+def _convert_office(extension, stream, target, *, timeout=90):
     with TemporaryDirectory(prefix='aiagent-document-') as temporary:
         work = Path(temporary).resolve()
         source = _stage_input(stream, extension, work)
@@ -193,7 +193,7 @@ def _convert_office(extension, stream, target):
             '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
             '</item></oor:items>', encoding='utf-8')
         _run('soffice', [f'-env:UserInstallation={profile.as_uri()}', '--headless', '--norestore',
-                         '--convert-to', target, '--outdir', str(work), str(source)], work, 90)
+                         '--convert-to', target, '--outdir', str(work), str(source)], work, timeout)
         result = work / f'document.{target}'
         if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_FILE:
             raise ValueError('Не удалось преобразовать документ. Проверьте формат и защиту паролем.')

@@ -30,6 +30,12 @@ test('the reading indicator shows a hostname without URL credentials or query va
   assert.equal(currentSite({skill:'office_read',input:{url:'https://example.org/'}}),'');
 });
 
+test('only new Word documents announce the layout pass',()=>{
+  const phase=format=>activityPhase({type:'skill_start',skill:'office_create',input:{format}});
+  assert.equal(phaseLabel(phase('docx')),'Оформляю Word и проверяю вёрстку');
+  assert.equal(phase('xlsx'),'office_create');
+});
+
 test('a Word guide remains visible through the turn without changing phase counts',()=>{
   const guide={word_layout:'resume',word_guide_title:'Резюме в Word'};
   const event={type:'phase',phase:'thinking',...guide};

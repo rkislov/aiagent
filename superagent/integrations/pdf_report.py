@@ -40,5 +40,5 @@ def report_pdf(root, markdown, *, source_origin=None):
         shape._inline.docPr.set('descr', node.content)
         return True
 
-    word = report_bytes(markdown, a4=True, source_origin=source_origin, illustration=illustration)
+    word = report_bytes(markdown, a4=True, source_origin=source_origin, illustration=illustration, measure=False)
     return export_pdf('docx', io.BytesIO(word))

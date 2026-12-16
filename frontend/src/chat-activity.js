@@ -7,6 +7,7 @@ export const stageLabels = {
   legal_word:'Собираю подборку в Word', legal_practice_report:'Подбираю судебную практику',
   garant_search:'Ищу документы в ГАРАНТе', garant_info:'Проверяю реквизиты в ГАРАНТе', garant_excerpt:'Читаю текст в ГАРАНТе',
   office_list:'Проверяю список файлов', office_read:'Читаю документ', office_create:'Готовлю документ',
+  office_word_layout:'Оформляю Word и проверяю вёрстку',
   office_edit:'Редактирую документ', office_compare:'Сравниваю документы',
   office_redline:'Вношу правки в Word', office_compare_redline:'Сравниваю версии Word',
   presentation_create:'Готовлю презентацию', presentation_illustrating:'Создаю иллюстрации',
@@ -32,7 +33,10 @@ export function phaseLabel(phase) {
 // Use identical transitions for live messages and a reconnected stream.
 export function activityPhase(event) {
   if (event.type==='phase'||event.type==='snapshot') return event.phase;
-  if (event.type==='skill_start') return event.skill;
+  if (event.type==='skill_start') {
+    if (event.skill==='office_create' && event.input?.format==='docx') return 'office_word_layout';
+    return event.skill;
+  }
   if (event.type==='delta') return 'writing';
   if (event.type==='confirmation') return 'waiting';
   if (event.type==='word_preflight') return 'office_redline';

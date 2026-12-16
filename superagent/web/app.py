@@ -826,7 +826,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         store=Knowledge(service.root);store.validate_collections([collection_id])
         if not service.config.embeddings.enabled:raise ValueError('Сначала включите embedding-модель')
         filename=''.join('-' if c in '/\\\r\n\x00' else c for c in title.strip())+'.docx'
-        file=OfficeFiles(service.root).save(filename,create_bytes('docx',{'title':title,'blocks':[{'type':'paragraph','text':text[i:i+2000]} for i in range(0,len(text),2000)]}))
+        # Index the note verbatim, including URLs and Markdown syntax.
+        blocks = [{'type': 'paragraph', 'text': text[i:i+2000]} for i in range(0, len(text), 2000)]
+        file = OfficeFiles(service.root).save(filename, create_bytes('docx', {'title': title, 'blocks': blocks}, body_tabs=False))
         with service.audit.track('__knowledge__', 'skill', 'knowledge_index'):
             result = store.index(service.config.model_copy(deep=True), file['id'], collection_id)
         service.audit.record(agent='__knowledge__',kind='skill',skill='knowledge_index',input={'collection_id':collection_id,'file_id':file['id']},output=result)

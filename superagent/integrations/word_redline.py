@@ -1,6 +1,5 @@
 """Reversible Word revisions in text runs of the original document."""
 
-import io
 import re
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -207,9 +206,8 @@ def revision_context(document):
 
 def save_redline(document):
     enable_tracking(document)
-    output = io.BytesIO()
-    document.save(output)
-    return output.getvalue()
+    from .word_preflight import save_word
+    return save_word(document)
 
 
 def apply_redline_edit(document, edit, all_paragraphs, by_path, ids, stamp):

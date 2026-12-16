@@ -1,6 +1,5 @@
 """Turn a saved Markdown answer into a standalone, editable Word document."""
 
-import io
 import re
 
 from markdown_it import MarkdownIt
@@ -258,7 +257,7 @@ def _write_blocks(document, nodes, *, layout, depth=0, quote=False, illustration
                 _write_list(document, ((line, []) for line in lines), depth, quote, illustration, layout=layout)
 
 
-def report_bytes(markdown, *, source_origin=None, a4=False, illustration=None, layout='report'):
+def report_bytes(markdown, *, source_origin=None, a4=False, illustration=None, layout='report', measure=True):
     """Use layout=None for saved answers without metadata. PDF and dedicated reports keep their layout."""
     from docx import Document
 
@@ -283,6 +282,5 @@ def report_bytes(markdown, *, source_origin=None, a4=False, illustration=None, l
     document.core_properties.title = title[:255] if title and layout != 'report' else 'Отчёт aiagent'
 
     _write_blocks(document, nodes, illustration=illustration, layout=layout)
-    output = io.BytesIO()
-    document.save(output)
-    return output.getvalue()
+    from .word_preflight import save_word
+    return save_word(document, layout=layout, measure=measure)

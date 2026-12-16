@@ -132,9 +132,16 @@ def add_excel_charts(sheet, specs, data):
 
 
 def _word_document(content, filename):
-    from .word_create import create_document
+    from .word_create import create_word_bytes
 
-    fields(content, {'title', 'header', 'layout', 'page_numbers', 'blocks'})
+    def word_fields(value, allowed, path):
+        if not isinstance(value, dict):
+            raise ValueError(f'{path} должен быть объектом')
+        extra = value.keys() - allowed
+        if extra:
+            raise ValueError(f'Неизвестные поля в {path}: ' + ', '.join(sorted(map(str, extra)))[:200])
+
+    word_fields(content, {'title', 'subtitle', 'contact', 'header', 'layout', 'page_numbers', 'blocks'}, 'content')
     if content.get('layout', 'auto') not in ('auto', 'standard', 'report', 'resume'):
         raise ValueError('Макет Word: auto, standard, report или resume')
     if type(content.get('page_numbers', True)) is not bool:
@@ -148,27 +155,29 @@ def _word_document(content, filename):
         raise ValueError('Не более 500 блоков Word')
     normalized = []
     count = 0
-    for block in blocks:
-        fields(block, {'type', 'text', 'level', 'rows', 'header', 'items', 'page_break_before', 'keep_with_next'})
+    for index, block in enumerate(blocks):
+        path = f'blocks[{index}]'
+        if not isinstance(block, dict):
+            raise ValueError(f'{path} должен быть объектом')
         kind = block.get('type')
         for key in ('header', 'page_break_before', 'keep_with_next'):
             if key in block and type(block[key]) is not bool:
                 raise ValueError(f'{key} должен быть логическим значением')
         if kind == 'table':
-            fields(block, {'type', 'rows', 'header'})
+            word_fields(block, {'type', 'rows', 'header'}, path)
             data = rows(block.get('rows', []))
             if not data or not max(map(len, data)):
                 raise ValueError('Таблица пуста')
             count += len(data) * max(map(len, data))
             block = {**block, 'rows': data}
         elif kind in ('bullets', 'numbered'):
-            fields(block, {'type', 'items', 'page_break_before', 'keep_with_next'})
+            word_fields(block, {'type', 'items', 'page_break_before', 'keep_with_next'}, path)
             items = block.get('items')
             if not isinstance(items, list) or not items or not all(text(item).strip() for item in items):
                 raise ValueError('Укажите непустой список строк items')
             count += len(items)
         elif kind in ('heading', 'paragraph', 'subtitle', 'contact', 'role', 'date', 'caption'):
-            fields(block, {'type', 'text', 'level', 'page_break_before', 'keep_with_next'})
+            word_fields(block, {'type', 'text', 'level', 'page_break_before', 'keep_with_next'}, path)
             value = text(block.get('text', ''))
             count += 1 + value.count('\n') + value.count('\r')
             block = {**block, 'text': value}
@@ -179,18 +188,39 @@ def _word_document(content, filename):
                 block['level'] = level
         else:
             raise ValueError('Неизвестный тип блока Word')
-        if count > 20000:
-            raise ValueError('Слишком много строк или ячеек в документе Word')
         normalized.append(block)
-    return create_document(content, normalized, filename=filename)
+    # Accept introductory lines alongside title. Validate the original blocks
+    # first so an error always refers to the index in the caller's payload.
+    for kind in ('subtitle', 'contact'):
+        try:
+            value = text(content.get(kind, '')).strip()
+        except ValueError as exc:
+            raise ValueError(f'content.{kind}: {exc}') from exc
+        if not value or any(b['type'] == kind and b['text'].strip() == value for b in normalized):
+            continue
+        index = 0
+        if kind == 'contact':
+            while index < len(normalized) and normalized[index]['type'] == 'subtitle':
+                index += 1
+        if (index < len(normalized) and normalized[index]['type'] == 'paragraph'
+                and normalized[index]['text'].strip() == value):
+            normalized[index]['type'] = kind
+        else:
+            normalized.insert(index, {'type': kind, 'text': value})
+            count += 1 + value.count('\n') + value.count('\r')
+    if len(normalized) > 500:
+        raise ValueError('Не более 500 блоков Word')
+    if count > 20000:
+        raise ValueError('Слишком много строк или ячеек в документе Word')
+    return create_word_bytes(content, normalized, filename=filename)
 
 
 def create_bytes(extension,content, *, body_tabs=True, filename=''):
     bounded(content)
     if extension == 'docx' and body_tabs:
-        document = _word_document(content, filename)
+        return _word_document(content, filename)
     elif extension == 'docx':
-        # Add-in selections must retain literal text and paragraph indices.
+        # Add-in selections and indexed notes must retain their literal text.
         from docx import Document
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Pt
@@ -278,7 +308,12 @@ def edit_bytes(extension,data,changes):
             if not old or old==new:raise ValueError('Для замены нужны разные непустые old и new')
             found=sum(replace_text(p,old,new) for p in paragraphs(document))
             if not found:raise ValueError('Текст для замены не найден: '+old[:80])
-        add_blocks(document,changes.get('append_blocks',[]))
+        from .word_preflight import save_word
+        added = changes.get('append_blocks', [])
+        offset = len(document.element.body.xpath('.//w:p')) if added else 0
+        add_blocks(document, added)
+        appended = document.element.body.xpath('.//w:p')[offset:] if added else []
+        return save_word(document, appended=appended)
     elif extension=='xlsx':
         from openpyxl import load_workbook
         fields(changes,{'cells'})
