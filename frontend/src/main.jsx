@@ -938,19 +938,23 @@ function App({accountMenu}) {
       {Object.keys(workspace.errors).length > 0 && <div className="error-banner">Ошибки регистрации: {Object.keys(workspace.errors).join(', ')}. Проверьте файлы в рабочем каталоге.</div>}
       <PendingApprovals api={api} revision={approvalRevision} onDecision={markDecision} reportError={reportError}/>
       {prompts&&<PromptLibrary api={api} request={prompts} privateMode={privateMode} onClose={()=>setPrompts(null)} onInsert={insertPrompt}/>}
-      {page==='files'&&<FileLibrary api={api} display={display} notify={notify} initialProject={automationPreset?.fileProject}
+      {page==='files'&&<div className="workspace-page catalog-scroll" role="region" aria-label="Мои файлы" tabIndex={0}>
+        <FileLibrary api={api} display={display} notify={notify} initialProject={automationPreset?.fileProject}
         onOpen={item=>{if(!input.trim()||confirm('Заменить текущий черновик и открыть диалог?'))openSession(item);}}
         onAttach={files=>{
           if(input.trim()&&!confirm('Заменить текущий черновик новым диалогом с файлом?'))return;
           clearChat();setTrialFiles(files);requestAnimationFrame(()=>messageField.current?.focus());
-        }}/>}
+        }}/>
+      </div>}
       {page==='chat'&&filePicker&&!privateMode&&<FileLibrary picker api={api} display={display} onClose={()=>setFilePicker(false)}
         onAttach={files=>{
           if(!quoteRef.current)throw Error('Откройте диалог заново.');
           quoteRef.current.attachLibrary(files);setFilePicker(false);requestAnimationFrame(()=>messageField.current?.focus());
         }}/>}
-      {page==='projects'&&<Projects api={api} agents={chatAgents} folders={folders} reportError={reportError} onStart={startProject}
-        onUpdate={updateProject} onOpen={openSession} onFiles={row=>navigate('files',{fileProject:{id:row.id,title:row.title}})} onFolders={()=>navigate('folders')}/>}
+      {page==='projects'&&<div className="workspace-page catalog-scroll" role="region" aria-label="Проекты" tabIndex={0}>
+        <Projects api={api} agents={chatAgents} folders={folders} reportError={reportError} onStart={startProject}
+        onUpdate={updateProject} onOpen={openSession} onFiles={row=>navigate('files',{fileProject:{id:row.id,title:row.title}})} onFolders={()=>navigate('folders')}/>
+      </div>}
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}

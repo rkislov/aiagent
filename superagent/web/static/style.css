@@ -1052,6 +1052,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
  font-size:12px;color:var(--accent);font-weight:500}
 
 /* Personal file library and attachment picker */
+.workspace-page.catalog-scroll{padding:0 3px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent;outline-offset:-2px}
 .vault.studio{width:100%;max-width:1080px;padding:8px 0 24px}
 .vault :is(button,a,select,input),.vault-dialog button{font:inherit}
 .vault button,.vault a,.vault-dialog button{transition:background .15s,color .15s}
