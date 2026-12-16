@@ -290,6 +290,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
     }}><X size={14}/></button>
    </span>)}
    {!privateMode&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
+   {!privateMode&&!team&&<small className="muted text-xs">После отправки модель сможет прочитать вложения.</small>}
   </div>}
   {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>

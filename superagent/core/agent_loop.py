@@ -67,7 +67,7 @@ class AgentRunner:
                                        conversation=conversation, source=source, redact=self.audit.redact,
                                        cancelled=cancelled, title=title, versions=versions, project_id=project_id)
 
-    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, excluded_rules=(), source='chat', garant_browser=False, take_clarification=None, chat_docx=()):
+    def run(self, name: str, text: str, session_id: str | None = None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None,knowledge=None, *, word_report=False, memory_enabled=None, excluded_rules=(), source='chat', garant_browser=False, take_clarification=None, chat_attachments=None):
         agent, guide_snapshot, versions = self.registry.snapshot(name)
         session_id = session_id or uuid4().hex
         key = (name, session_id)
@@ -77,7 +77,7 @@ class AgentRunner:
             self._active.add(key)
         try:
             with self.audit.track(agent.name) as progress, cancel_model_requests(cancelled):
-                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, excluded_rules=excluded_rules, garant_browser=garant_browser, source=source, take_clarification=take_clarification, chat_docx=chat_docx)
+                run = self._run(agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, knowledge=knowledge, word_report=word_report, memory_enabled=memory_enabled, excluded_rules=excluded_rules, garant_browser=garant_browser, source=source, take_clarification=take_clarification, chat_attachments=chat_attachments)
                 yield from self._observe(run, agent, session_id, text, conversation=False, source=source, cancelled=cancelled, versions=versions)
         finally:
             with self._guard:
@@ -121,7 +121,7 @@ class AgentRunner:
             yield from self._observe(analyze(), agent, '', 'Обезличенный документ',
                                      conversation=False, source='api', cancelled=cancelled)
 
-    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None, delegation=None, chat_docx=()):
+    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None, delegation=None, chat_attachments=None):
         from superagent.gateway.models import Agent
         guide_snapshot, versions = None, None
         if attached_agent and not code_agent:
@@ -163,7 +163,7 @@ class AgentRunner:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
-                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, excluded_rules=excluded_rules, project=project, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification, delegation=delegation, chat_docx=chat_docx)
+                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, excluded_rules=excluded_rules, project=project, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification, delegation=delegation, chat_attachments=chat_attachments)
                 if team is not None:
                     run = self._team_events(run, team)
                 yield from self._observe(run, selected, session_id, text, conversation=True, source=source, cancelled=cancelled, versions=versions, project_id=project["id"] if project else "")
@@ -185,10 +185,13 @@ class AgentRunner:
                         yield snapshot
                 yield event
 
-    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), project=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None, delegation=None, chat_docx=()):
+    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, excluded_rules=(), project=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None, delegation=None, chat_attachments=None):
         name = agent.name
-        auto_redline = (set(chat_docx) if source == 'chat' and not (word_file or code_mode or quick_action)
-                        and 'office_redline' not in agent.confirmation_required else set())
+        # The web route supplies a fresh, user-scoped id -> extension map for this turn only.
+        attachments = (chat_attachments or {}) if source == 'chat' and not (word_file or code_mode or quick_action) else {}
+        auto_read = set(attachments) if 'office_read' not in agent.confirmation_required else set()
+        auto_redline = {key for key, ext in attachments.items()
+                        if ext == 'docx' and 'office_redline' not in agent.confirmation_required}
         if images and agent.model.startswith("demo:"):
             raise ValueError("Демо-модель не распознаёт фотографии. Выберите модель с поддержкой изображений.")
         memory = self.conversation_memory() if shared else self.memory(agent)
@@ -376,6 +379,9 @@ class AgentRunner:
                          'Заменяй целое предложение, только когда его действительно нужно переписать целиком. '
                          'Создавай отдельную копию. Не заменяй её отчётом сравнения, двумя чистовыми файлами или инструкцией по ручному сравнению. '
                          'Если инструмент отклонил часть изменений, прямо назови их и не обещай, что они попали в копию.')
+        if auto_read:
+            instructions += ('\nДля чтения файлов из текущего сообщения сразу вызывай office_read. '
+                             'Не запрашивай повторное разрешение в чате. При необходимости продолжай чтение по next_offset.')
         if auto_redline:
             instructions += ('\nЕсли пользователь просит внести правки в DOCX из текущего сообщения, вызывай office_redline '
                              'без дополнительного вопроса в чате. Проверенные правки сохранятся в отдельной копии. '
@@ -726,13 +732,16 @@ class AgentRunner:
                             and payload['file_id'] in contract_team.files and skill_name not in agent.confirmation_required):
                         needs_confirmation = False
                     folder_scope = None
-                    if needs_confirmation and skill_name == 'office_read' and folder_store:
-                        memberships = folder_store.memberships(payload['file_id'], selected_folder_ids)
+                    if needs_confirmation and skill_name == 'office_read':
+                        memberships = folder_store.memberships(payload['file_id'], selected_folder_ids) if folder_store else []
                         if any(folder_decisions.get(row['id']) is True for row in memberships):
                             needs_confirmation = False
                         elif any(folder_decisions.get(row['id']) is False for row in memberships):
                             status = 'denied'
                             raise PermissionError('В этом запросе пользователь отклонил чтение умной папки')
+                        elif self.builtins and payload['file_id'] in auto_read:
+                            # Reading an attachment does not authorize other files in its folder.
+                            needs_confirmation = False
                         elif memberships:
                             folder_scope = memberships[0]
                     if needs_confirmation and skill_name in ('folder_search', 'folder_analyze'):
@@ -836,6 +845,8 @@ class AgentRunner:
                             output['notice'] = 'В копию вошли только проверенные правки. Укажи номера и причины пропусков в ответе.'
                     else:
                         output = write_plan.execute(confirmed=True) if write_plan is not None else media_hub.run(skill_name,payload) if media_hub is not None else self.builtins.run(skill_name, payload) if skill_name in BUILTINS and self.builtins else self.executor.run(skill, payload, code)
+                    if skill_name == 'office_read' and payload['file_id'] in auto_read and not needs_confirmation:
+                        output['auto_approved'] = True
                     if skill_name == 'folder_analyze' and output.get('report'):
                         budget_stop = output.get('budget_stop')
                         findings.append(output['report'])

@@ -169,12 +169,12 @@ def test_document_citation_opens_exact_private_fragment_from_chat_and_word(platf
         for _ in range(100):
             update = client.get('/api/chat/runs/' + run['run_id']).json()
             events.extend(update['events'])
-            for event in update['events']:
-                if event['type'] == 'confirmation':
-                    assert client.post('/api/confirmations/' + event['id'], json={'approved': True}).is_success
+            assert not any(event['type'] == 'confirmation' for event in update['events'])
             if update['done']:
                 break
             time.sleep(.015)
+        read, = [event for event in events if event['type'] == 'skill_result' and event['skill'] == 'office_read']
+        assert read['status'] == 'ok' and read['output']['file']['id'] == uploaded['id']
         done = next(event for event in events if event['type'] == 'done')
         source = f"/?source={uploaded['id']}&fragment=2"
         assert rf'[source\[1\].docx, абзац 2]({source})' in done['content']

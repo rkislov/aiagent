@@ -180,6 +180,15 @@ def test_smart_folder_read_confirmation_is_scoped_to_the_current_request(platfor
     assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read']
     assert results == ['denied', 'denied', 'denied', 'ok']
 
+    # Attaching the first file grants only that read. Declining the folder for
+    # the sibling also blocks a subsequent read of the attachment in this run.
+    _, approvals, results = run(lambda event: event['skill'] != 'smart_folder_read',
+                                session_id=session, chat_attachments={first['id']: 'txt'})
+    assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read']
+    assert approvals[0]['input']['folder_id'] == folder['id']
+    assert approvals[1]['input']['file_id'] == unrelated['id']
+    assert results == ['ok', 'denied', 'denied', 'ok']
+
     def remove_during_approval(event):
         if event['skill'] == 'smart_folder_read':
             store.remove(folder['id'], first['id'])
@@ -189,4 +198,4 @@ def test_smart_folder_read_confirmation_is_scoped_to_the_current_request(platfor
     assert [event['skill'] for event in approvals] == ['smart_folder_read', 'office_read', 'office_read']
     assert results == ['denied', 'ok', 'ok', 'ok']
     scopes = platform.audit.query(skill='smart_folder_read')
-    assert [item['status'] for item in scopes] == ['ok', 'denied', 'ok']
+    assert [item['status'] for item in scopes] == ['ok', 'denied', 'denied', 'ok']
