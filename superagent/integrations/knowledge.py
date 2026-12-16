@@ -1,4 +1,5 @@
 """Small per-user SQLite vector store with exact cosine search; no daemon."""
+from contextlib import closing, contextmanager
 import hashlib
 import heapq
 import json
@@ -65,8 +66,17 @@ class Knowledge:
 
     def connect(self):return sqlite3.connect(self.path,timeout=15)
 
+    @contextmanager
+    def _visible(self):
+        # Keep vectors for restoration, but exclude trashed documents at query time.
+        with closing(self.connect()) as db:
+            db.execute('ATTACH DATABASE ? AS library', (str(OfficeFiles(self.root).db),))
+            db.execute("""CREATE TEMP VIEW visible_chunks AS
+                          SELECT * FROM main.chunks WHERE file NOT IN (SELECT file FROM library.file_trash)""")
+            yield db
+
     def collections(self):
-        with self.connect() as db:rows=db.execute('SELECT c.id,c.name,c.description,c.created,count(k.part),count(distinct k.file) FROM collections c LEFT JOIN chunks k ON k.collection=c.id GROUP BY c.id ORDER BY c.created').fetchall()
+        with self._visible() as db:rows=db.execute('SELECT c.id,c.name,c.description,c.created,count(k.part),count(distinct k.file) FROM collections c LEFT JOIN visible_chunks k ON k.collection=c.id GROUP BY c.id ORDER BY c.created').fetchall()
         return [dict(zip(('id','name','description','created','chunks','documents'),row)) for row in rows]
 
     def validate_collections(self,ids):
@@ -96,7 +106,7 @@ class Knowledge:
         selected=self.validate_collections(collections if collections is not None else [c['id'] for c in self.collections()])
         if not selected:rows=[]
         else:
-            with self.connect() as db:rows=db.execute('SELECT collection,file,name,count(*),max(created) FROM chunks WHERE collection IN ('+','.join('?' for _ in selected)+') GROUP BY collection,file,name ORDER BY max(created) DESC',selected).fetchall()
+            with self._visible() as db:rows=db.execute('SELECT collection,file,name,count(*),max(created) FROM visible_chunks WHERE collection IN ('+','.join('?' for _ in selected)+') GROUP BY collection,file,name ORDER BY max(created) DESC',selected).fetchall()
         return {'collections':[c for c in self.collections() if c['id'] in selected],'documents':[{'collection_id':c,'file_id':f,'name':name,'chunks':n,'indexed_at':at} for c,f,name,n,at in rows],'storage':'SQLite, exact cosine similarity','max_chunks':5000}
 
     def index(self,config,file_id,collection_id='default'):
@@ -130,12 +140,12 @@ class Knowledge:
         if not selected:return {'matches':[],'notice':'Базы знаний отключены для этого диалога.'}
         key=signature(config)
         where='signature=? AND collection IN ('+','.join('?' for _ in selected)+')'
-        with self.connect() as db:
-            if not db.execute('SELECT 1 FROM chunks WHERE '+where+' LIMIT 1',[key,*selected]).fetchone():return {'matches':[],'notice':'Нет документов для текущей embedding-модели. Добавьте файлы или переиндексируйте их.'}
+        with self._visible() as db:
+            if not db.execute('SELECT 1 FROM visible_chunks WHERE '+where+' LIMIT 1',[key,*selected]).fetchone():return {'matches':[],'notice':'Нет документов для текущей embedding-модели. Добавьте файлы или переиндексируйте их.'}
         vector=embed(config,[query])[0]
         def scored():
-            with self.connect() as db:
-                for collection,file,part,name,text,raw in db.execute('SELECT collection,file,part,name,text,vector FROM chunks WHERE '+where,[key,*selected]):
+            with self._visible() as db:
+                for collection,file,part,name,text,raw in db.execute('SELECT collection,file,part,name,text,vector FROM visible_chunks WHERE '+where,[key,*selected]):
                     value=json.loads(raw)
                     if len(value)!=len(vector):raise ValueError('Размерность модели изменилась. Переиндексируйте документы.')
                     yield (sum(a*b for a,b in zip(vector,value)),collection,file,part,name,text)

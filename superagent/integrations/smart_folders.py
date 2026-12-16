@@ -65,7 +65,7 @@ class SmartFolders:
             db.execute('BEGIN IMMEDIATE')
             self._require(db, folder)
             for file in dict.fromkeys(files):
-                document = db.execute('SELECT id,name,extension,sha256 FROM files WHERE id=?', (file,)).fetchone()
+                document = db.execute('SELECT id,name,extension,sha256 FROM files WHERE id=? AND id NOT IN (SELECT file FROM file_trash)', (file,)).fetchone()
                 if document is None:
                     raise ValueError('Файл не найден в вашем пространстве')
                 inserted = db.execute('INSERT OR IGNORE INTO smart_folder_files VALUES (?,?)', (folder, file))

@@ -51,7 +51,7 @@ def trial_files(store, template):
     for index, sample in enumerate(template.samples):
         source = f'template_sample:{template.id}:{index}'
         with closing(store.connect()) as db:
-            existing = db.execute('SELECT id FROM files WHERE source=? LIMIT 1', (source,)).fetchone()
+            existing = db.execute('SELECT id FROM files WHERE source=? AND id NOT IN (SELECT file FROM file_trash) LIMIT 1', (source,)).fetchone()
         file = store.info(existing['id']) if existing else store.save(sample.name, example_bytes(sample), source=source)
         files.append({key: file[key] for key in ('id', 'name', 'url')})
     return files

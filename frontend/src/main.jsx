@@ -5,7 +5,8 @@ import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import Projects from './Projects';
 import PromptLibrary from './PromptLibrary';
-import {FolderKanban, Library} from 'lucide-react';
+import FileLibrary from './FileLibrary';
+import {Files, FolderKanban, Library} from 'lucide-react';
 import ChatArchive from './ChatArchive';
 import ChatToolbar, {NavigationToggle} from './ChatToolbar';
 import DialogHistory from './DialogHistory';
@@ -96,6 +97,7 @@ function App({accountMenu}) {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [automation, setAutomation] = useState(null);
   const [automationPreset, setAutomationPreset] = useState(null);
+  const [filePicker,setFilePicker]=useState(false);
   const [trialFiles, setTrialFiles] = useState([]);
   const [workspace, setWorkspace] = useState({agents: [], skills: [], guides: [], models: [], errors: {}});
   const [page, setPage] = useState(() => ['google', 'exchange'].includes(new URLSearchParams(location.search).get('cloud')) ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
@@ -859,6 +861,7 @@ function App({accountMenu}) {
   }
   const nav = [
     {id: 'chat', icon: MessageSquare, text: 'Диалог', group: 'work'},
+    {id: 'files', icon: Files, text: 'Мои файлы', group: 'work'},
     {id: 'projects', icon: FolderKanban, text: 'Проекты', group: 'work'},
     {id: 'prompts', icon: Library, text: 'Промпты', group: 'work'},
     {id: 'agents', icon: Workflow, text: 'Агенты', group: 'work'},
@@ -920,8 +923,19 @@ function App({accountMenu}) {
       {Object.keys(workspace.errors).length > 0 && <div className="error-banner">Ошибки регистрации: {Object.keys(workspace.errors).join(', ')}. Проверьте файлы в рабочем каталоге.</div>}
       <PendingApprovals api={api} revision={approvalRevision} onDecision={markDecision} reportError={reportError}/>
       {prompts&&<PromptLibrary api={api} request={prompts} privateMode={privateMode} onClose={()=>setPrompts(null)} onInsert={insertPrompt}/>}
+      {page==='files'&&<FileLibrary api={api} display={display} notify={notify} initialProject={automationPreset?.fileProject}
+        onOpen={item=>{if(!input.trim()||confirm('Заменить текущий черновик и открыть диалог?'))openSession(item);}}
+        onAttach={files=>{
+          if(input.trim()&&!confirm('Заменить текущий черновик новым диалогом с файлом?'))return;
+          clearChat();setTrialFiles(files);requestAnimationFrame(()=>messageField.current?.focus());
+        }}/>}
+      {page==='chat'&&filePicker&&!privateMode&&<FileLibrary picker api={api} display={display} onClose={()=>setFilePicker(false)}
+        onAttach={files=>{
+          if(!quoteRef.current)throw Error('Откройте диалог заново.');
+          quoteRef.current.attachLibrary(files);setFilePicker(false);requestAnimationFrame(()=>messageField.current?.focus());
+        }}/>}
       {page==='projects'&&<Projects api={api} agents={chatAgents} folders={folders} reportError={reportError} onStart={startProject}
-        onUpdate={updateProject} onOpen={openSession} onFolders={()=>navigate('folders')}/>}
+        onUpdate={updateProject} onOpen={openSession} onFiles={row=>navigate('files',{fileProject:{id:row.id,title:row.title}})} onFolders={()=>navigate('folders')}/>}
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}
@@ -974,7 +988,7 @@ function App({accountMenu}) {
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>
         {!privateMode&&<MessageQueue queue={outbox} dispatch={changeQueue} sending={activeRun.current?.queuedId}/>}
-        <Composer enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
+        <Composer showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles} web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>

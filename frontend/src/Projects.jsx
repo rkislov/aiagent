@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from 'react';
-import {ArrowLeft, FolderKanban, MessageSquare, Pencil, Plus, Trash2} from 'lucide-react';
+import {ArrowLeft, Files, FolderKanban, MessageSquare, Pencil, Plus, Trash2} from 'lucide-react';
 
-export default function Projects({api, agents, folders, reportError, onStart, onOpen, onUpdate, onFolders}) {
+export default function Projects({api, agents, folders, reportError, onStart, onOpen, onFiles, onUpdate, onFolders}) {
   const [list,setList]=useState(null), [edit,setEdit]=useState(null), [query,setQuery]=useState('');
   const [busy,setBusy]=useState(false);
   async function reload(){setList(await api('/projects'));}
@@ -75,7 +75,10 @@ export default function Projects({api, agents, folders, reportError, onStart, on
           </div></div>
           {invalid?<small>Агент или папка недоступны. Проверьте настройки проекта.</small>:<small>{[agents.find(a=>a.name===row.agent)?.display_name||'Обычный чат',...row.folders.map(id=>folderNames.get(id))].join(' · ')}</small>}
           {row.instructions&&<p>{row.instructions}</p>}
-          <button className="button secondary" onClick={()=>onStart(row)} disabled={busy||invalid}><Plus size={16}/>Новый диалог в проекте</button>
+          <div className="project-shortcuts">
+            <button className="button secondary" onClick={()=>onStart(row)} disabled={busy||invalid}><Plus size={16}/>Новый диалог в проекте</button>
+            <button className="studio-link" onClick={()=>onFiles(row)}><Files size={16}/>Файлы проекта</button>
+          </div>
           <details open={!!row.dialogs.length}><summary>Диалоги · {row.dialogs.length}</summary>
             {row.dialogs.map(d=><button key={d.id} className="project-dialog" disabled={busy} onClick={()=>onOpen(d)}>
               <MessageSquare size={15}/><span>{d.archived_at?'Архив · ':''}{d.title}</span></button>)}</details>

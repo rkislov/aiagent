@@ -161,6 +161,8 @@ class OfficeFiles:
         if self.db.is_symlink():raise ValueError('Недопустимая база документов')
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,name TEXT,extension TEXT,size INTEGER,sha256 TEXT,created REAL,source TEXT)')
+            db.execute('''CREATE TABLE IF NOT EXISTS file_trash(
+                file TEXT PRIMARY KEY, trashed REAL NOT NULL, folders TEXT NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS analysis(
                 file TEXT PRIMARY KEY, sha256 TEXT NOT NULL, version INTEGER NOT NULL, entries TEXT NOT NULL)''')
         self.db.chmod(0o600)
@@ -172,7 +174,7 @@ class OfficeFiles:
 
     def info(self,file_id):
         if not isinstance(file_id,str) or not re.fullmatch('[a-f0-9]{32}',file_id):raise ValueError('Недопустимый ID файла')
-        with self.connect() as db:row=db.execute('SELECT * FROM files WHERE id=?',(file_id,)).fetchone()
+        with self.connect() as db:row=db.execute('SELECT * FROM files WHERE id=? AND id NOT IN (SELECT file FROM file_trash)',(file_id,)).fetchone()
         if row is None:raise ValueError('Файл не найден в вашем пространстве')
         return {**dict(row),'url':'/api/files/'+row['id']+'/download'}
 
@@ -230,8 +232,10 @@ class OfficeFiles:
         return entries
 
     def list(self):
-        with self.connect() as db:rows=db.execute('SELECT id FROM files ORDER BY created DESC LIMIT 100').fetchall()
-        return [self.info(row['id']) for row in rows]
+        with self.connect() as db:
+            rows = db.execute('''SELECT * FROM files WHERE id NOT IN (SELECT file FROM file_trash)
+                                 ORDER BY created DESC LIMIT 100''')
+            return [{**dict(row), 'url': '/api/files/'+row['id']+'/download'} for row in rows]
 
     def save(self,name,data,source=''):
         return self.save_stream(name, io.BytesIO(data), source)

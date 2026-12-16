@@ -78,6 +78,9 @@ class Operations:
                     detail TEXT NOT NULL, team TEXT NOT NULL, files TEXT NOT NULL, message_id INTEGER,
                     title TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS run_inputs (
+                    run_id TEXT PRIMARY KEY, files TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS run_versions (
                     run_id TEXT PRIMARY KEY, revisions TEXT NOT NULL
                 );
@@ -87,6 +90,11 @@ class Operations:
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=4)
+
+    def record_inputs(self, files):
+        current = _current_run.get()
+        if files and current and current[0] == self.path:
+            self.write('INSERT OR IGNORE INTO run_inputs VALUES (?,?)', (current[1], json.dumps(files)))
 
     def record_usage(self, model, usage):
         current = _current_run.get()

@@ -528,6 +528,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def list_files():
         return OfficeFiles(service.root).list()
 
+    from superagent.web.file_library import register_file_library
+    register_file_library(app, service)
     from superagent.web.smart_folders import register_smart_folders
     register_smart_folders(app, service)
     from superagent.web.agent_catalog import register_agent_catalog
@@ -1540,10 +1542,18 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             from superagent.integrations.knowledge import Knowledge
             Knowledge(service.root).validate_collections(draft.knowledge_collections)
         photo_store = None
+        generated_photos = set()
         if draft.photo_ids:
             photo_store = OfficeFiles(service.root)
             for photo_id in draft.photo_ids:
-                if photo_store.info(photo_id)['extension'] not in IMAGE_MIME:
+                try:
+                    photo = photo_store.info(photo_id)
+                except ValueError:
+                    from superagent.integrations.model_media import image_path
+                    image_path(service.root, photo_id)
+                    generated_photos.add(photo_id)
+                    continue
+                if photo['extension'] not in IMAGE_MIME:
                     raise ValueError('К сообщению можно прикрепить только фотографии из своего пространства.')
         attached = []
         if draft.files:
@@ -1688,7 +1698,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for photo_id in draft.photo_ids:
                         if cancellation.is_set():
                             return
-                        preview = photo_preview(photo_store, photo_id)
+                        if photo_id in generated_photos:
+                            with image_path(service.root, photo_id).open('rb') as stream:
+                                preview = image_preview(stream, 'png')
+                        else:
+                            preview = photo_preview(photo_store, photo_id)
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
                 take = events.take_clarification if clarify else None
                 if masked_document:
@@ -1701,6 +1715,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for event in run:
                         if cancellation.is_set():
                             break
+                        if event['type'] == 'session' and not masked_document and (draft.files or draft.photo_ids):
+                            service.operations.record_inputs([*(draft.files or []), *(draft.photo_ids or [])])
                         if event['type'] == 'confirmation':
                             deadline = time.monotonic() + service.config.confirmation_timeout
                             with pending_lock:

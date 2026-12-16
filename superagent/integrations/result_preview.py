@@ -84,7 +84,17 @@ def preview(store, file_id, page):
             return _pdf(stream, page)
         if info['extension'] == 'docx' and page == 1:
             return _word(stream)
-        raise ValueError('Для просмотра выберите DOCX или PDF.')
+        from .document_sources import location_label
+        from .image_files import IMAGE_MIME
+        if info['extension'] == 'docx' or info['extension'] in IMAGE_MIME:
+            raise ValueError('Страница недоступна.')
+        entries = store.extract(info, stream)
+        pages = max(1, (len(entries) + 99) // 100)
+        if page > pages:
+            raise ValueError('Страница недоступна.')
+        lines = [location_label(info['extension'], entry) + ' · ' + str(entry['value'])
+                 for entry in entries[(page-1)*100:page*100] if entry['value'] is not None]
+        return {'pages': pages, 'text': '\n'.join(lines)}
 
 
 def revise_copy(store, file_id, path, old, new):

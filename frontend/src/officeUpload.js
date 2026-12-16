@@ -11,7 +11,7 @@ export function isImageFile(file) {
   return !!extension && imageExtensions.has('.' + extension.toLowerCase());
 }
 
-export const imagePreviewUrl = file => '/api/files/' + encodeURIComponent(file.id) + '/preview';
+export const imagePreviewUrl = file => file.generated ? '/api/images/'+encodeURIComponent(file.id) : '/api/files/' + encodeURIComponent(file.id) + '/preview';
 
 export function validateOfficeFile(file) {
   if (!file?.size || !workspaceExtensions.has(file.name.match(/\.[^.]+$/)?.[0].toLowerCase())) {

@@ -1,7 +1,7 @@
 import {quoteResult} from './chat-artifacts';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
-import {ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
+import {Files, ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
@@ -45,7 +45,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
@@ -69,6 +69,17 @@ export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompt
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
  React.useImperativeHandle(quoteRef,()=>({
+  attachLibrary(selected){
+    if(loading||busy||dictating||privateMode)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
+    const fresh=selected.filter(file=>![...files,...images].some(item=>item.id===file.id));
+    if(!fresh.length)throw Error('Выбранные файлы уже прикреплены.');
+    const photos=fresh.filter(isImageFile), documents=fresh.filter(f=>!isImageFile(f));
+    if(team&&photos.length)throw Error('Для командной проверки выберите документы без фотографий.');
+    if(files.length+documents.length>4)throw Error('Можно прикрепить до четырёх документов.');
+    if(images.length+photos.length>photoLimit)throw Error('Лимит фотографий в сообщении — '+photoLimit);
+    setImages(current=>[...current,...photos]);
+    setFiles(current=>[...current,...documents]);
+  },
   hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length),
   insert(text,file,page){
    if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
@@ -101,7 +112,7 @@ export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompt
   setVoice('idle');
   setPreview('');
  }
- useEffect(()=>{if(!privateMode){setImages([]);setFiles(initialFiles);setWordReport(true);cancelDictation();}},[agent?.name]);
+ useEffect(()=>{if(!privateMode){setImages(initialFiles.filter(isImageFile));setFiles(initialFiles.filter(f=>!isImageFile(f)));setWordReport(true);cancelDictation();}},[agent?.name]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
  useEffect(()=>watchPromptWidth(messageField.current),[]);
  useLayoutEffect(()=>{
@@ -318,6 +329,8 @@ export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompt
     <div className="composer-attachment-menu floating-tile">
      <button type="button" aria-label="Прикрепить документ" title={privateMode?'TXT или DOCX · до 30 МиБ':`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
        disabled={busy||loading||files.length>=(privateMode?12:4)} onClick={()=>{attachments.current.open=false;filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
+     {!privateMode&&<button type="button" disabled={busy||loading||dictating} onClick={()=>{attachments.current.open=false;showFiles();}}>
+       <Files size={17}/>Из библиотеки</button>}
      {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
        disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{attachments.current.open=false;picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
      <button type="button" aria-label="Аудиофайл" title="Распознать русскую речь на устройстве · до 1 часа и 200 МиБ"

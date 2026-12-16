@@ -47,6 +47,7 @@ export default function ResultPanel({result, api, onClose, onQuote, privateMode,
   const changeIndex=useRef(-1);
   const pdf=file?.extension==='pdf';
   const word=file?.extension==='docx';
+  const plain=file&&!word&&!pdf;
   const changed=data?.rows?.some(row=>row.runs.some(([kind])=>kind!=='text'));
   useEffect(()=>{
     panel.current.focus({preventScroll:true});
@@ -103,16 +104,16 @@ export default function ResultPanel({result, api, onClose, onQuote, privateMode,
     onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();if(edit&&!saving)setEdit(null);else onClose();}}}>
     <header>
       <FileText size={18}/><strong title={file?.name}>{file?.name || (message.private?'Приватный ответ':'Ответ')}</strong>
-      {file?<a href={artifactUrl(file)} download={file.name}><Download size={15}/>{word?'DOCX':'PDF'}</a>:
+      {file?onQuote&&<a href={artifactUrl(file)} download={file.name}><Download size={15}/>{file.extension.toUpperCase()}</a>:
         url&&<><a href={url+'/word'} download>Word</a><a href={url+'/pdf'} download>PDF</a></>}
       <button onClick={onClose} aria-label="Закрыть просмотр" title="Закрыть просмотр"><X size={18}/></button>
     </header>
-    {(changed||pdf)&&<div className="result-options">
-      <div role="group" aria-label="Вид документа">
+    {(changed||pdf||(plain&&data?.pages>1))&&<div className="result-options">
+      {!plain&&<div role="group" aria-label="Вид документа">
         {modes.map(([key,title])=><button key={key} aria-pressed={mode===key} disabled={!!edit}
           onClick={()=>{setSelection(null);setMode(key);}}>{title}</button>)}
-      </div>
-      {pdf&&<div>
+      </div>}
+      {(plain||pdf)&&<div>
         <button aria-label="Предыдущая страница" disabled={page<=1} onClick={()=>changePage(page-1)}><ChevronLeft size={16}/></button>
         <span>{page} / {data?.pages||'…'}</span>
         <button aria-label="Следующая страница" disabled={!data||page>=data.pages} onClick={()=>changePage(page+1)}><ChevronRight size={16}/></button>
@@ -131,7 +132,7 @@ export default function ResultPanel({result, api, onClose, onQuote, privateMode,
         failure?<p role="alert">{failure}</p>:!data?<p role="status">Открываю документ…</p>:
         pdf?mode==='page'?<img src={'data:image/jpeg;base64,'+data.jpeg} alt={'Страница '+page}/>:
           data.text?<pre>{data.text}</pre>:<p className="muted">У страницы нет текстового слоя.</p>:
-          <WordText rows={data.rows} mode={mode}/>}
+          plain?<pre>{data.text||'В документе нет текста.'}</pre>:<WordText rows={data.rows} mode={mode}/>}
     </div>
     {message?.private&&<PrivateAnswer result={message.text} unusedValues={message.unusedValues} notify={notify} reportError={reportError}/>}
     {edit?<div className="result-editor">
@@ -142,7 +143,7 @@ export default function ResultPanel({result, api, onClose, onQuote, privateMode,
         <button className="result-primary" disabled={saving||edit.old===edit.new} onClick={saveRevision}>
           <Download size={15}/>{saving?'Готовлю…':edit.new?'Скачать с правкой':'Скачать с удалением'}
         </button></div>
-    </div>:<footer>
+    </div>:onQuote&&<footer>
       {selection?.mixed?'Откройте «Было» или «Стало», чтобы процитировать одну редакцию.':
         tooLong?'Выделите до 5 000 символов.':message?.private&&!privateMode?'Для цитирования включите приватный режим.':
         file&&privateMode?'В приватном режиме прикрепите локальную копию файла.':

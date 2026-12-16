@@ -88,6 +88,11 @@ def image_path(root,file_id):
     directory=Path(root).resolve()/'data/images'
     path=directory/(file_id+'.png')
     if directory.is_symlink() or not path.resolve().is_relative_to(Path(root).resolve()/'data') or path.is_symlink() or not path.is_file():raise ValueError('Изображение не найдено в вашем пространстве')
+    from .office_files import OfficeFiles
+    from contextlib import closing
+    with closing(OfficeFiles(root).connect()) as db:
+        if db.execute('SELECT 1 FROM file_trash WHERE file=?', (file_id,)).fetchone():
+            raise ValueError('Изображение не найдено в вашем пространстве')
     return path
 
 
