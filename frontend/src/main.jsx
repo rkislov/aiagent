@@ -43,7 +43,7 @@ import AgentCreator, {TemplateAutomation, TemplateCatalog} from './AgentCreator'
 import Knowledge from './Knowledge';
 import KnowledgeSelector from './KnowledgeSelector';
 import Markdown from './Markdown';
-import {activityPhase} from './chat-activity';
+import {nextActivity} from './chat-activity';
 import SkillActivity,{SkillIcon,skillLabel} from './SkillActivity';
 import Login from './Login';
 import SourceFragment from './SourceFragment';
@@ -149,7 +149,8 @@ function App({accountMenu}) {
   }
   useEffect(()=>{if(page!=='chat')setResultPanel(null);},[page]);
   const {filesByAnswer, movedToAnswer} = useMemo(() => answerArtifacts(messages), [messages]);
-  const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
+  const [activity, setActivity] = useState({steps:[]}), [activityOutcome, setActivityOutcome] = useState('');
+  const resetActivity = (steps=[]) => setActivity({steps});
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [temporary,setTemporary]=useState(false);
   const [privateMode, setPrivateMode] = useState(false);
@@ -162,7 +163,7 @@ function App({accountMenu}) {
   const [canDetach,setCanDetach]=useState(false);
   // The live line owns the current action. Keep completed results, errors,
   // confirmations and file indices in the original message sequence.
-  const showActivity=busy&&(steps.length>0||canDetach);
+  const showActivity=busy&&(activity.steps.length>0||canDetach);
   const currentTool=showActivity?messages.findLast(m=>m.role==='tool'&&m.status==='running'):null;
   const [privacyConnection, setPrivacyConnection] = useState();
   const privacyModel = privacyConnection === undefined ? undefined : privacyConnection?.model || privacyConnection?.localModel || null;
@@ -188,7 +189,7 @@ function App({accountMenu}) {
     setPrivateMode(enabled);
     if (enabled) {setTrialFiles([]); setClientDraft(null);}
     setPrivacyConnection(undefined);
-    setSteps([]);
+    resetActivity();
     messageField.current?.focus();
   }
   const [courtRequest, setCourtRequest] = useState(null);
@@ -427,7 +428,7 @@ function App({accountMenu}) {
     setAttachedContext(null);
     setSelectedKnowledge([]);
     setFolderIds([]);
-    setSteps([]);
+    resetActivity();
     setBranches(null);setForkMessage(null);setSession(null);setProject(null);setThinking(null);
     setOpenedArchived(false);
     setSettingsSection(null);
@@ -457,7 +458,7 @@ function App({accountMenu}) {
     }
   }
   function historyMessages(history,shared,item) {
-    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, mcpSelection:m._mcp_selection, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
+    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, wordLayout:m._word_layout, wordGuideTitle:m._word_guide_title, mcpSelection:m._mcp_selection, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
   }
   function detachRun(){
     const run=activeRun.current;
@@ -471,11 +472,10 @@ function App({accountMenu}) {
   async function followExisting(item,path,shared){
     const run={id:item.run_id,canClarify:item.can_clarify,controller:new AbortController()};
     activeRun.current=run;
-    setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);setSteps([item.phase]);
+    setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);resetActivity([item.phase]);
     setActivityOutcome('');
     const onEvent=event=>{
-      const phase=activityPhase(event);
-      if(phase)setSteps(prev=>prev.at(-1)===phase?prev:[...prev,phase]);
+      setActivity(previous=>nextActivity(previous,event));
       if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
       if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
@@ -533,7 +533,7 @@ function App({accountMenu}) {
       setConnected(settings.project?.current_agent||(shared&&existing&&existing.agent!=='plain_chat'?existing.agent:''));
       setWebEnabled(shared?settings.web_enabled:last?._web_enabled??false);
       setMemoryEnabled(settings.memory_enabled??true);setAttachedContext(settings.context||null);
-      setFolderIds(settings.smart_folders||[]);setSteps([]);
+      setFolderIds(settings.smart_folders||[]);resetActivity();
       setSelectedKnowledge(shared?(settings.knowledge_collections||[]):last?._knowledge_collections||[]);
       setChatConnections(last?._connections??null);
       if(!shared)setAgentName(item.agent);
@@ -792,14 +792,14 @@ function App({accountMenu}) {
     setError('');
     setActivityOutcome('');
     setRunStarted(Date.now());
-    setSteps([]);
+    resetActivity();
     setMessages(current => [...current, {id, role: 'user', private: true,
       text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
     try {
       const result = await privateChat({
         api, run, task, reasoning, files: files.map(file => file.local), model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
-        stage: label => setSteps(previous => [...previous.filter(step => step[0] !== label[0]), label]),
+        stage: label => setActivity(({steps}) => ({steps:[...steps.filter(step => step[0] !== label[0]), label]})),
       });
       run.controller.signal.throwIfAborted();
       setMessages(current => [...current, {id: crypto.randomUUID(), role: 'assistant', private: true, speaker: plainModel, ...result}]);
@@ -851,11 +851,10 @@ function App({accountMenu}) {
       }
     }
     if (!legalPractice && !queuedId) setInput('');
-    setBusy(true); setRunStarted(Date.now()); setSteps(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
+    setBusy(true); setRunStarted(Date.now()); resetActivity(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const turnId = crypto.randomUUID();
     const speaker = quickAction ? 'plain_chat' : agent.name;
-    const stage = name => setSteps(current => current.at(-1) === name ? current : [...current, name]);
     setMessages(current => [...current, {role: 'user', id: turnId,
       text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
     const run = {id: null, queuedId, stopRequested: false, controller: new AbortController()};
@@ -872,8 +871,7 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
-      const phase=activityPhase(event);
-      if(phase)stage(phase);
+      setActivity(previous=>nextActivity(previous,event));
       if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
         confirmNote(run,event);
@@ -897,7 +895,7 @@ function App({accountMenu}) {
         if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
         if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
       if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, wordLayout:event.word_layout, wordGuideTitle:event.word_guide_title, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
         const keepReply = event.type === 'confirmation' && event.skill === 'contract_team';
@@ -1111,11 +1109,12 @@ function App({accountMenu}) {
 </details>}
 {m.memoryRules?.length > 0 && <AppliedRules message={m} memory={ruleControls} onEdit={editId=>setReuseDraft({kind:'manage',editId})}/>}
 {m.private && <PrivateAnswer onPreview={()=>openPreview({message:m})} result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
-{m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}>
+{m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} wordLayout={m.wordLayout} wordGuideTitle={m.wordGuideTitle} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}>
 {m.skill==='office_redline'?<WordReviewResult message={m}/>:<details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>}
 {!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
         </ChatScroll>
-        <SkillActivity tool={currentTool} steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
+        <SkillActivity tool={currentTool} steps={activity.steps} wordGuideTitle={activity.wordGuideTitle}
+          started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>
         {!privateMode&&<MessageQueue queue={outbox} dispatch={changeQueue} sending={activeRun.current?.queuedId}/>}
         {ruleControls && skippedRules.length > 0 && <div className="memory-notice" role="status">

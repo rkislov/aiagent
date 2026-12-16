@@ -60,6 +60,11 @@ class Memory:
             return result.rowcount == 1
 
     def answer(self, session_id: str, agent: str, message_id: int) -> str | None:
+        result = self.answer_for_export(session_id, agent, message_id)
+        return result[0] if result is not None else None
+
+    def answer_for_export(self, session_id: str, agent: str, message_id: int) -> tuple[str, str | None] | None:
+        """Read the answer and its rendering hint together, scoped to this session and agent."""
         with self.connect() as db:
             row = db.execute('''
                 SELECT m.payload FROM messages m JOIN sessions s ON s.id=m.session_id
@@ -69,7 +74,8 @@ class Memory:
             message = json.loads(row[0])
             content = message.get('content')
             if message.get('role') == 'assistant' and not message.get('tool_calls') and isinstance(content, str):
-                return content
+                layout = message.get('_word_layout')
+                return content, layout if layout in ('resume', 'report', 'standard') else None
         return None
 
     def reuse_source(self, session_id: str, agent: str, message_id: int):

@@ -40,6 +40,17 @@ export function activityPhase(event) {
   return null;
 }
 
+// A selected layout describes the whole turn. Keep it alongside real phases,
+// so reconnecting or the final event cannot add a duplicate step.
+export function nextActivity(activity,event) {
+  const phase=activityPhase(event);
+  const steps=phase && activity.steps.at(-1)!==phase ? [...activity.steps,phase] : activity.steps;
+  const wordGuideTitle=(event.type==='phase'||event.type==='snapshot'||event.type==='done')
+    && typeof event.word_guide_title==='string' && event.word_guide_title
+    ? event.word_guide_title : activity.wordGuideTitle;
+  return steps===activity.steps && wordGuideTitle===activity.wordGuideTitle ? activity : {steps,wordGuideTitle};
+}
+
 export function activityText({active, stopping, reconnecting, outcome}, phase) {
   if (stopping) return 'Останавливаю';
   if (reconnecting) return 'Восстанавливаю связь';

@@ -8,14 +8,9 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 
+from .word_intent import EDUCATION, EXPERIENCE, infer_block_layout, is_period
 from .word_layout import add_body_tab, configure_document, format_table
 
-_EXPERIENCE = {'опыт работы', 'профессиональный опыт', 'трудовой опыт', 'work experience', 'experience'}
-_EDUCATION = {'образование', 'образование и квалификация', 'education'}
-_PROFILE = _EDUCATION | {'профессиональный профиль', 'ключевые компетенции', 'ключевые навыки', 'skills'}
-_PERIOD = re.compile(
-    r'^(?:(?:[а-яёa-z]+ |\d{1,2}[./])?(?:19|20)\d\d\s*[-–—]\s*\S'
-    r'|[а-яёa-z]+\s+[-–—]\s+[а-яёa-z]+ (?:19|20)\d\d$)', re.I)
 _BULLET = re.compile(r'^\s*[•●▪◦]\s+(.+)$')
 _LINK = re.compile(r'(?<!\S)(?:https?://[^\s<>]+|www\.[^\s<>]+|[\w.+-]+@[\w.-]+\.\w+)', re.I)
 _STYLES = {'subtitle': 'Subtitle', 'contact': 'Contact', 'date': 'Period', 'role': 'Role', 'caption': 'Caption'}
@@ -23,11 +18,6 @@ _STYLES = {'subtitle': 'Subtitle', 'contact': 'Contact', 'date': 'Period', 'role
 
 def _key(block):
     return block.get('text', '').strip(' .:\n\t').casefold() if block['type'] == 'heading' else ''
-
-
-def _layout(blocks):
-    headings = {_key(b) for b in blocks}
-    return 'resume' if headings & _EXPERIENCE and headings & _PROFILE else 'standard'
 
 
 def _inline(p, value, *, resume=False, item=False):
@@ -107,8 +97,8 @@ def _lines(doc, value, resume, section):
     # A line break inside a justified paragraph expands the last line to full width.
     # Give each logical line its own paragraph and recognise older plain-text lists.
     lines = value.splitlines() or ['']
-    intro = resume and not section and len(lines) > 1
-    education = resume and section in _EDUCATION and len(lines) > 1
+    intro = resume and not section and len(lines) > 1 and not is_period(lines[0])
+    education = resume and section in EDUCATION and len(lines) > 1
     items = []
     for i, line in enumerate(lines):
         match = _BULLET.match(line)
@@ -119,7 +109,7 @@ def _lines(doc, value, resume, section):
             yield from _list(doc, items, resume)
             items = []
         kind = 'paragraph'
-        if (resume or len(lines) > 1) and len(line) <= 90 and _PERIOD.match(line):
+        if (resume or len(lines) > 1) and is_period(line):
             kind = 'date'
         elif intro:
             if '@' in line or '|' in line or re.search(r'\+\d', line):
@@ -128,7 +118,7 @@ def _lines(doc, value, resume, section):
                 kind = 'caption' if i and ' • ' in line else 'subtitle'
         elif resume and line.startswith(('Источник:', 'Материалы:')):
             kind = 'caption'
-        if resume and section in _EXPERIENCE:
+        if resume and section in EXPERIENCE:
             for sentence in re.split(r'(?<=\.) +(?=Результат(?:ы)?: )', line):
                 yield _paragraph(doc, kind, sentence, resume)
         else:
@@ -155,9 +145,11 @@ def _paragraphs(doc, block, resume, section):
         yield _paragraph(doc, kind, block['text'], resume)
 
 
-def create_document(content, blocks):
+def create_document(content, blocks, *, filename=''):
     doc = Document()
-    layout = content.get('layout') or _layout(blocks)
+    layout = content.get('layout', 'auto')
+    if layout == 'auto':
+        layout = infer_block_layout(content, filename) or 'standard'
     resume = layout == 'resume'
     title = content.get('title', '')
     header = content.get('header', title if resume and len(title) < 80 else '')

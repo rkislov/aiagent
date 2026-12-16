@@ -1,8 +1,10 @@
 import React, {useState} from 'react';
 import {GitBranch, PanelRightOpen, BookmarkPlus, Copy, FileDown, FileText, ListPlus, ThumbsDown, ThumbsUp} from 'lucide-react';
 
-export default function AnswerActions({onFork, onPreview, text, rating, onRate, onReuse, notify, reportError, wordUrl, pdfUrl, wordReport}) {
+export default function AnswerActions({onFork, onPreview, text, rating, onRate, onReuse, notify, reportError,
+  wordUrl, pdfUrl, wordReport, wordLayout, wordGuideTitle}) {
   const [saving, setSaving] = useState(false);
+  const wordLabel=wordLayout==='resume'?'Скачать резюме в Word':wordLayout==='standard'?'Скачать документ Word':'Скачать отчёт Word';
   async function rate(next) {
     setSaving(true);
     try {
@@ -22,8 +24,9 @@ export default function AnswerActions({onFork, onPreview, text, rating, onRate, 
     }
   }
   return <>
-    {wordReport && <div className="mt-3"><a className="button secondary inline-flex items-center gap-2" href={wordUrl} download>
-      <FileDown size={17}/>Скачать отчёт Word
+    {wordReport && <div className="mt-3"><a className="button secondary inline-flex items-center gap-2" href={wordUrl} download
+      title={wordGuideTitle?'Автоматически выбран навык «'+wordGuideTitle+'»':undefined}>
+      <FileDown size={17}/>{wordLabel}
     </a></div>}
     <div className="answer-actions mt-2 flex items-center gap-1" role="group" aria-label="Действия с ответом">
     {onFork&&<button type="button" aria-label="Создать ветку от ответа" title="Создать ветку от ответа" onClick={onFork}><GitBranch size={16}/></button>}

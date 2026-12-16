@@ -153,6 +153,15 @@ class Operations:
                     kind = event['type']
                     if kind == 'phase':
                         status, phase, detail = 'running', event['phase'], event.get('detail', '')
+                        # The automatic choice is made after loading this chat's history.
+                        # Record the same revision as a manually selected one-turn guide.
+                        if event.get('word_guide_title'):
+                            from .word_guides import WORD_GUIDES, STARTERS
+                            key = WORD_GUIDES.get(event.get('word_layout'))
+                            if key:
+                                frozen = dict(versions or {})
+                                frozen['guides'] = {**frozen.get('guides', {}), key: STARTERS[key].version}
+                                self.write('INSERT OR REPLACE INTO run_versions VALUES (?,?)', (run_id, json.dumps(frozen)))
                     elif kind == 'confirmation':
                         status, phase = 'waiting', 'confirmation'
                         detail = event.get('tool_title') or event['skill']

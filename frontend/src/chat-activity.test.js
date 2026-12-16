@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {currentSite,activityPhase,activityText,phaseLabel,phaseCount} from './chat-activity.js';
+import {currentSite,activityPhase,activityText,phaseLabel,phaseCount,nextActivity} from './chat-activity.js';
 
 test('live and reconnected activities speak the same language without arguments',()=>{
   const stream=[{type:'phase',phase:'thinking'},{type:'skill_start',skill:'web_read',input:'hidden'},
@@ -28,4 +28,17 @@ test('the reading indicator shows a hostname without URL credentials or query va
     assert.equal(currentSite({skill:'web_read',input:{url}}),'');
   }
   assert.equal(currentSite({skill:'office_read',input:{url:'https://example.org/'}}),'');
+});
+
+test('a Word guide remains visible through the turn without changing phase counts',()=>{
+  const guide={word_layout:'resume',word_guide_title:'Резюме в Word'};
+  const event={type:'phase',phase:'thinking',...guide};
+  const start=nextActivity({steps:['thinking']},event);
+  assert.equal(nextActivity(start,event),start);
+  const work=nextActivity(start,{type:'skill_start',skill:'office_create'});
+  const result=nextActivity(work,{type:'done',...guide});
+  assert.deepEqual(result,{steps:['thinking','office_create'],wordGuideTitle:'Резюме в Word'});
+  const reconnect=nextActivity({steps:['writing']},{type:'done',...guide});
+  assert.equal(reconnect.wordGuideTitle,'Резюме в Word');
+  assert.equal(nextActivity({steps:[]},{type:'phase',phase:'thinking',word_layout:'resume'}).wordGuideTitle,undefined);
 });

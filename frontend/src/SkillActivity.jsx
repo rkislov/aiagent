@@ -29,7 +29,7 @@ function statusIcon(current) {
 }
 
 export default function SkillActivity(props) {
-  const {steps, started, active, outcome, stopping, reconnecting, onDetach, tool} = props;
+  const {steps, started, active, outcome, stopping, reconnecting, onDetach, tool, wordGuideTitle} = props;
   const [expanded, setExpanded] = useState(false);
   const trigger=useRef(null), popup=useRef(null), list=useRef(null), id=useId();
   const current=steps.at(-1)||'thinking';
@@ -38,6 +38,8 @@ export default function SkillActivity(props) {
   const waiting=active&&current==='waiting'&&!stopping&&!reconnecting;
   const title=activityText(props,current);
   const site=current==='web_read'&&!stopping&&!reconnecting&&currentSite(tool);
+  const guide=wordGuideTitle && 'Автоматически выбран навык «'+wordGuideTitle+'»';
+  const showGuide=guide && !site && !waiting && !stopping && !reconnecting && !outcome;
   const Icon=active?statusIcon(current):outcome==='error'?XCircle:outcome==='stopped'?PauseCircle:Check;
   useComposerPopup(trigger,popup,open);
   useEffect(()=>{setExpanded(false);},[started,visible]);
@@ -72,12 +74,13 @@ export default function SkillActivity(props) {
   const count=phaseCount(steps.length||1);
   return <div className="activity-line" data-state={waiting?'waiting':active?'working':outcome||'done'}>
     <button className="activity-toggle" type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog"
-      aria-controls={open?id:undefined} onClick={()=>setExpanded(!open)} title={title+' · Этапы работы'}
-      aria-label={'Этапы работы · '+title+' · '+count}>
+      aria-controls={open?id:undefined} onClick={()=>setExpanded(!open)} title={showGuide?guide:title+' · Этапы работы'}
+      aria-label={['Этапы работы',title,count,guide].filter(Boolean).join(' · ')}>
       <Icon aria-hidden="true" size={15}/>
       <span className="activity-title" role="status" aria-atomic="true">{title}</span>
       {active&&!waiting&&<span className="activity-pulse" aria-hidden="true"><i/><i/><i/></span>}
       {site&&<span className="activity-site" title={site}>{site}</span>}
+      {showGuide&&<span className="activity-guide">{wordGuideTitle}</span>}
       {active&&started?<Elapsed started={started}/>:!active&&<span className="activity-count">{count}</span>}
       <ChevronDown size={13} className="activity-chevron" aria-hidden="true"/>
     </button>
@@ -89,6 +92,7 @@ export default function SkillActivity(props) {
       <header>Этапы работы <span>{count}</span>
         <button type="button" onClick={close} aria-label="Закрыть этапы работы"><X size={15}/></button>
       </header>
+      {guide&&<div className="activity-guide"><FileText size={14} aria-hidden="true"/>{guide}</div>}
       <ol ref={list} tabIndex={0} aria-label="Ход выполнения">
         {(steps.length?steps:[current]).map((step,index)=>{
           const last=index===(steps.length||1)-1;

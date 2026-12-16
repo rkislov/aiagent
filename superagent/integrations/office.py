@@ -131,12 +131,12 @@ def add_excel_charts(sheet, specs, data):
         sheet.add_chart(chart, get_column_letter(sheet.max_column + 2) + str(2 + 16 * index))
 
 
-def _word_document(content):
+def _word_document(content, filename):
     from .word_create import create_document
 
     fields(content, {'title', 'header', 'layout', 'page_numbers', 'blocks'})
-    if content.get('layout', 'standard') not in ('standard', 'report', 'resume'):
-        raise ValueError('Макет Word: standard, report или resume')
+    if content.get('layout', 'auto') not in ('auto', 'standard', 'report', 'resume'):
+        raise ValueError('Макет Word: auto, standard, report или resume')
     if type(content.get('page_numbers', True)) is not bool:
         raise ValueError('page_numbers должен быть логическим значением')
     text(content.get('title', ''))
@@ -182,13 +182,13 @@ def _word_document(content):
         if count > 20000:
             raise ValueError('Слишком много строк или ячеек в документе Word')
         normalized.append(block)
-    return create_document(content, normalized)
+    return create_document(content, normalized, filename=filename)
 
 
-def create_bytes(extension,content, *, body_tabs=True):
+def create_bytes(extension,content, *, body_tabs=True, filename=''):
     bounded(content)
     if extension == 'docx' and body_tabs:
-        document = _word_document(content)
+        document = _word_document(content, filename)
     elif extension == 'docx':
         # Add-in selections must retain literal text and paragraph indices.
         from docx import Document
@@ -415,7 +415,7 @@ def run_office(root,name,payload):
             if not isinstance(markdown, str) or not markdown.strip():
                 raise ValueError('Передайте содержимое PDF в поле markdown.')
             return {'file': store.save(payload['name'], report_pdf(root, markdown))}
-        return {'file':store.save(payload['name'],create_bytes(extension,payload['content']))} if payload['name'].lower().endswith('.'+extension) else _bad_extension()
+        return {'file':store.save(payload['name'],create_bytes(extension,payload['content'],filename=payload['name']))} if payload['name'].lower().endswith('.'+extension) else _bad_extension()
     with store.open(payload['file_id']) as (row, stream):
         if name == 'office_export_pdf':
             from .document_import import export_pdf

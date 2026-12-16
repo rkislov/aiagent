@@ -1351,16 +1351,20 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     def download_answer(memory, agent, session_id, message_id, request, extension='docx'):
         from superagent.integrations.word_report import report_bytes
-        content = memory.answer(session_id, agent, message_id) if 1 <= message_id <= 2**63 - 1 else None
-        if not content or not content.strip():
+        answer = memory.answer_for_export(session_id, agent, message_id) if 1 <= message_id <= 2**63 - 1 else None
+        if not answer or not answer[0].strip():
             raise HTTPException(404, 'Ответ в этом диалоге не найден')
+        content, layout = answer
         origin = str(request.base_url).rstrip('/')
         if extension == 'pdf':
             from superagent.integrations.pdf_report import report_pdf
             data = report_pdf(service.root, content, source_origin=origin)
         else:
-            data = report_bytes(content, source_origin=origin)
-        filename = quote(f'Отчёт aiagent — {message_id}.{extension}')
+            data = report_bytes(content, source_origin=origin, layout=layout)
+        label = 'Отчёт'
+        if extension == 'docx':
+            label = {'resume': 'Резюме', 'standard': 'Документ'}.get(layout, label)
+        filename = quote(f'{label} aiagent — {message_id}.{extension}')
         return Response(data, media_type=MIME[extension], headers={
             'Content-Disposition': f"attachment; filename*=UTF-8''{filename}", 'Cache-Control': 'no-store',
         })
