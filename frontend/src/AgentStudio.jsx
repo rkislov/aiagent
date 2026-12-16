@@ -1,7 +1,9 @@
 import Subagents from './Subagents';
 import React, {useEffect, useRef, useState} from 'react';
 import StudioVersions from './StudioVersions';
-import {History, ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
+import StudioTest from './StudioTest';
+import {defaultExample,examples} from './studio-test';
+import {FlaskConical, History, ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
 import Markdown from './Markdown';
 import MCPAgentTools from './MCPAgentTools';
 
@@ -115,6 +117,10 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
   const md = raw !== null;
   const isNew = !initial;
   const [versions,showVersions]=useState(false);
+  const [testing,setTesting] = useState(false);
+  const [running,setRunning] = useState(false);
+  const [trial, setTrial] = useState(()=>({message:examples[defaultExample(draft)],max_output:512}));
+  const changeTrial = patch=>setTrial(current=>({...current,...patch}));
   const [previous,setPrevious]=useState(null);
   function restore(value,number){
     setPrevious(draft);setDraft(value);setPreview(false);showVersions(false);setError('');
@@ -138,6 +144,7 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
     let text;
     try {text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());}
     catch {throw Error('Не удалось прочитать файл. Сохраните его в UTF-8.');}
+    setTesting(false);
     setRaw(text);
     setNotice(file.name + ' · Проверьте текст и откройте форму перед сохранением.');
   }
@@ -176,23 +183,27 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
   const Icon=guide?FileText:Bot;
   return <div className="studio" onDragOver={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();setDragging(true);}}}
       onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDragging(false);}}
-      onDrop={e=>{e.preventDefault();setDragging(false);const files=e.dataTransfer.files;if(!busy)attempt(()=>{if(files.length!==1)throw Error('Перетащите один файл .md.');return read(files[0]);});}}>
+      onDrop={e=>{e.preventDefault();setDragging(false);const files=e.dataTransfer.files;if(!busy&&!running)attempt(()=>{if(files.length!==1)throw Error('Перетащите один файл .md.');return read(files[0]);});}}>
     {dragging && <div className="studio-drop"><Upload/>Перетащите файл .md сюда</div>}
-    <button type="button" className="studio-link" onClick={onBack} disabled={busy}><ChevronLeft size={16}/>Назад</button>
+    <button type="button" className="studio-link" onClick={onBack} disabled={busy||running}><ChevronLeft size={16}/>Назад</button>
     <div className="studio-row studio-heading">
       <div className="studio-id"><span><Icon size={24}/></span><div><h1>{guide?'Навык Markdown':'Конструктор агента'}</h1>
         <small>{initial?.title || initial?.name || (guide?'Инструкция без кода':'Новый личный агент')}</small></div></div>
-      <button className="button primary" form="studio-form" type="submit" disabled={busy}>
+      <div className="studio-heading-buttons">
+      {!guide && !md && <button className="button secondary" type="button" disabled={busy||running} aria-pressed={testing}
+        onClick={()=>setTesting(!testing)}>{testing?<><Layers size={16}/>К навыкам</>:<><FlaskConical size={16}/>Тест агента</>}</button>}
+      <button className="button primary" form="studio-form" type="submit" disabled={busy||running}>
         {md?<ArrowRight size={16}/>:<Check size={16}/>}{md?'Проверить и открыть форму':guide?'Сохранить навык':'Проверить и сохранить'}</button>
+      </div>
     </div>
-    {previous&&!md&&<button type="button" className="studio-link" disabled={busy} onClick={()=>{
+    {previous&&!md&&<button type="button" className="studio-link" disabled={busy||running} onClick={()=>{
       setDraft(previous);setPrevious(null);setNotice('Предыдущий черновик возвращён.');
     }}>Вернуть черновик до восстановления</button>}
     {versions&&<StudioVersions api={api} path={(guide?'/guides/':'/agents/')+initial.name}
       history={history} initial={initial} draft={draft} onClose={()=>showVersions(false)} onRestore={restore}/>}
-    <form id="studio-form" onSubmit={e=>{e.preventDefault();attempt(save);}}>
+    <form id="studio-form" onSubmit={e=>{e.preventDefault();if(!running&&!busy)attempt(save);}}>
       <fieldset disabled={busy}>
-        <div className="studio-row studio-actions">
+        {!testing && <div className="studio-row studio-actions">
           <Segments values={['Форма','Markdown']} value={md?'Markdown':'Форма'} onChange={tab=>{
             if ((tab==='Markdown')!==md) attempt(md?apply:async()=>setRaw(await source()));
           }}/>
@@ -204,7 +215,7 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
             <button type="button" className="button secondary" onClick={()=>file.current.click()}><Upload size={15}/>Загрузить .md</button>
             <button type="button" className="button secondary" onClick={()=>attempt(download)}><Download size={15}/>Скачать .md</button>
           </div>
-        </div>
+        </div>}
         {error && <p role="alert" className="source-result source-error">{error}</p>}
         {notice && <p role="status" className="studio-notice">{notice}</p>}
         {md ? <section className="studio-card">
@@ -214,7 +225,7 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
             value={raw} onChange={e=>setRaw(e.target.value)}/>
           <small>Можно вставить только текст инструкций. Параметры в шапке между строками --- заменят соответствующие поля формы. {initial && 'Имя останется прежним.'}</small>
         </section> : <div className="studio-grid">
-          <section className="studio-card">
+          <fieldset disabled={running} className="studio-card studio-main">
             <h2><Settings2 size={18}/>Основное</h2>
             <div className="studio-fields">
               {!guide && <label>Отображаемое имя<input maxLength={100} value={draft.title||''} placeholder="Например, Юрист" onChange={e=>change({title:e.target.value||null})}/></label>}
@@ -232,13 +243,15 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
                 placeholder="Опишите задачу, порядок работы и формат ответа…" onChange={e=>change({instructions:e.target.value})}/>}
             {!guide && <details><summary>Дополнительные настройки</summary>
               <label>Лимит шагов<input type="number" min="1" max="100" required value={draft.max_steps} onChange={e=>change({max_steps:Number(e.target.value)})}/></label></details>}
-          </section>
+          </fieldset>
           {guide?<section className="studio-card"><h2><Layers size={18}/>Применение</h2>
             {[false,true].map(always=><label key={String(always)} className="studio-method">
               <input type="radio" name="activation" checked={draft['always-apply']===always} onChange={()=>change({'always-apply':always})}/>
               <span>{always?'Всегда':'По запросу модели'}<small>{always?'Добавлять инструкцию в каждый запрос.':'Модель увидит описание и сможет запросить полный текст.'}</small></span></label>)}
             <small>Подключите навык в конструкторе агента. Он содержит только текст и не выдаёт разрешений.</small>
-            </section>:
+            </section>:testing?
+            <StudioTest api={api} draft={draft} workspace={workspace} trial={trial} changeTrial={changeTrial}
+              running={running} setRunning={setRunning} close={()=>setTesting(false)}/>:
             <Attachments api={api} workspace={workspace} draft={draft} change={change} openLibrary={()=>setLibrary(true)} createGuide={openNew}/>}
         </div>}
       </fieldset>

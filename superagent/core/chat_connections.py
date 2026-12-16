@@ -63,3 +63,48 @@ def tools_for(config, selected=None):
         raise ValueError('Некорректный список подключений чата')
     names = list(CONNECTIONS) if selected is None else selected
     return [tool for name in names if getattr(config.connections, name).enabled for tool in CONNECTIONS[name][1]]
+
+
+def agent_tool_names(agent, config, *, chat_connections=None, garant_browser=False,
+                     selected_folders=(), knowledge=(), web_enabled=None, word_file=None, code_mode=None):
+    """Use the same default tool set for a new conversation and a draft test."""
+    names = set(agent.skills)
+    if agent.template_id:
+        from superagent.gateway.template_catalog import CATALOG
+        template = CATALOG.get(agent.template_id)
+        if template:
+            scope = template.sources if chat_connections is None else [
+                source for source in template.sources if source in chat_connections
+            ]
+            names.update(tools_for(config, list(scope)))
+    from superagent.integrations.legal_practice import uses_legal_practice
+    garant = config.connections.garant
+    use_garant_browser = garant.auth_mode == 'browser' and garant_browser
+    garant_available = use_garant_browser if garant.auth_mode == 'browser' else bool(garant.key())
+    if garant.enabled and garant_available and (chat_connections is None or 'garant' in chat_connections):
+        if uses_legal_practice(agent):
+            names.update(GARANT_TOOLS)
+    else:
+        names.difference_update(GARANT_TOOLS)
+    from superagent.integrations.folder_index import FOLDER_CONTEXT_TOOLS
+    names.difference_update(FOLDER_CONTEXT_TOOLS)
+    if selected_folders:
+        names.update(FOLDER_CONTEXT_TOOLS)
+    from superagent.integrations.office import OFFICE_TOOLS
+    names |= OFFICE_TOOLS
+    from superagent.integrations.knowledge import KNOWLEDGE_TOOLS
+    names |= KNOWLEDGE_TOOLS | {'image_generate', 'presentation_create'}
+    if not knowledge:
+        names -= KNOWLEDGE_TOOLS
+    web_tools = {'web_search', 'web_read', 'topic_monitor'}
+    if web_enabled is False:
+        names -= web_tools
+    elif web_enabled is True:
+        names.add('web_read')
+        if config.connections.search.enabled:
+            names.add('web_search')
+    if word_file:
+        names &= {'office_read', 'office_redline'}
+    if code_mode:
+        names.clear()
+    return names, use_garant_browser

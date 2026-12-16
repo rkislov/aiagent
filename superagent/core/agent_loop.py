@@ -239,47 +239,15 @@ class AgentRunner:
         if not shared and len(turns) > self.registry.config.context_turns:
             history = history[turns[-self.registry.config.context_turns]:]
         # Snapshot registry entries and code so an editor save cannot change a pending approval.
-        names = set(agent.skills)
-        if agent.template_id:
-            from superagent.gateway.template_catalog import CATALOG
-            from .chat_connections import tools_for
-            template = CATALOG.get(agent.template_id)
-            if template:
-                scope = template.sources if chat_connections is None else [
-                    source for source in template.sources if source in chat_connections
-                ]
-                names.update(tools_for(self.registry.config, list(scope)))
+        from .chat_connections import agent_tool_names, connection_tool
         from superagent.integrations.garant import GARANT_TOOLS, browser_request
-        from superagent.integrations.legal_practice import uses_legal_practice
-        garant = self.registry.config.connections.garant
-        use_garant_browser = garant.auth_mode == 'browser' and garant_browser
-        garant_available = use_garant_browser if garant.auth_mode == 'browser' else bool(garant.key())
-        if garant.enabled and garant_available and (chat_connections is None or 'garant' in chat_connections):
-            if uses_legal_practice(agent):
-                names.update(GARANT_TOOLS)
-        else:
-            names.difference_update(GARANT_TOOLS)
         from superagent.integrations.folder_index import FOLDER_CONTEXT_TOOLS
-        names.difference_update(FOLDER_CONTEXT_TOOLS)
-        if selected_folders:
-            names.update(FOLDER_CONTEXT_TOOLS)
-        from superagent.integrations.office import OFFICE_TOOLS
-        names |= OFFICE_TOOLS
         from superagent.integrations.knowledge import KNOWLEDGE_TOOLS
-        names |= KNOWLEDGE_TOOLS | {'image_generate', 'presentation_create'}
-        if not knowledge:names-=KNOWLEDGE_TOOLS
-        web_tools = {'web_search', 'web_read', 'topic_monitor'}
-        if web_enabled is False:
-            names -= web_tools
-        elif web_enabled is True:
-            names.add('web_read')
-            if self.registry.config.connections.search.enabled: names.add('web_search')
-        if word_file:
-            names &= {'office_read', 'office_redline'}
-        if code_mode:
-            names.clear()
+        names, use_garant_browser = agent_tool_names(
+            agent, self.registry.config, chat_connections=chat_connections, garant_browser=garant_browser,
+            selected_folders=selected_folders, knowledge=knowledge, web_enabled=web_enabled,
+            word_file=word_file, code_mode=code_mode)
         skills = {n: self.registry.read_skill(n) for n in sorted(names)}
-        from .chat_connections import connection_tool
         tools = [tool for skill, _, _ in skills.values()
                  if (tool := connection_tool(skill, self.registry.config)) is not None]
         mcp = None

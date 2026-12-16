@@ -157,7 +157,7 @@ def exhausted_reason(operations):
 
 
 @contextmanager
-def model_call(operations, payload, *, response=True, image=False):
+def model_call(operations, payload, *, response=True, image=False, output_limit=None):
     """Reserve before starting I/O. Copied contexts share the same run ID."""
     from .operations import now
     if operations is None:
@@ -180,6 +180,8 @@ def model_call(operations, payload, *, response=True, image=False):
                                      'Сократите запрос или проверьте лимиты.')
             if response:
                 maximum = output = min(4096, left - incoming)
+        if response and output_limit is not None:
+            maximum = output = min(output_limit, maximum or output_limit)
         ticket = Reservation(operations, uuid4().hex, run_id, incoming, maximum, output if image else 0)
         db.execute('INSERT INTO budget_reservations VALUES(?,?,?,?,?)',
                    (ticket.id, run_id, project, incoming + output, time.time() + 1800))

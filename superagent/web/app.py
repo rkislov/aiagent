@@ -576,6 +576,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_team(app, service, auth, registry_lock)
     from .temporary import register_temporary
     register_temporary(app, service, auth, streams_lock, active_streams, stream_users)
+    from .studio import register_studio
+    register_studio(app, service, auth, registry_lock, streams_lock, active_streams, stream_users)
     from superagent.web.reuse import register_reuse
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history

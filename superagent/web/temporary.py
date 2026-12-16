@@ -28,6 +28,29 @@ class TemporaryRequest(StrictModel):
         return self
 
 
+async def run_one_shot(generate, cancelled, request, auth, lock, active, users):
+    """Tie a single model turn to the connection and the user's access."""
+    with lock:
+        if len(active)>=4:
+            raise HTTPException(429,'Слишком много запусков. Повторите позже.')
+        active.add(cancelled)
+        users[cancelled] = request.state.user['id'] if auth else None
+
+    try:
+        job = asyncio.create_task(asyncio.to_thread(generate))
+        while not job.done():
+            await asyncio.wait([job],timeout=.2)
+            if await request.is_disconnected():
+                cancelled.set()
+        return await job
+    finally:
+        if not job.done():
+            cancelled.set()
+        with lock:
+            active.discard(cancelled)
+            users.pop(cancelled,None)
+
+
 def register_temporary(app, service, auth, lock, active, users):
     @app.post('/api/temporary-chat')
     async def temporary(draft: TemporaryRequest, request: Request):
@@ -37,11 +60,6 @@ def register_temporary(app, service, auth, lock, active, users):
         if not endpoint or model not in endpoint.models or not supports_chat(endpoint,model):
             raise HTTPException(400,'Выберите доступную модель чата')
         cancelled = threading.Event()
-        with lock:
-            if len(active)>=4:
-                raise HTTPException(429,'Слишком много запусков. Повторите позже.')
-            active.add(cancelled)
-            users[cancelled] = request.state.user['id'] if auth else None
 
         def generate():
             messages = [dict(role='system',content='Ответь на запрос пользователя. У тебя нет инструментов. '
@@ -57,16 +75,13 @@ def register_temporary(app, service, auth, lock, active, users):
         started = time.monotonic()
         status = 'error'
         try:
-            job = asyncio.create_task(asyncio.to_thread(generate))
-            while not job.done():
-                await asyncio.wait([job],timeout=.2)
-                if await request.is_disconnected():
-                    cancelled.set()
-            content = await job
+            content = await run_one_shot(generate, cancelled, request, auth, lock, active, users)
             if cancelled.is_set():
                 raise HTTPException(409,'Запрос остановлен')
             status = 'ok'
             return JSONResponse({'text':content},headers={'Cache-Control':'no-store'})
+        except HTTPException:
+            raise
         except BudgetExceeded as exc:
             raise HTTPException(409, str(exc)) from None
         except Exception:
@@ -77,9 +92,5 @@ def register_temporary(app, service, auth, lock, active, users):
         finally:
             if cancelled.is_set():
                 status = 'cancelled'
-            cancelled.set()
-            with lock:
-                active.discard(cancelled)
-                users.pop(cancelled,None)
             audit.record(agent='temporary_chat',kind='model',status=status,output={'model':draft.model},
                          duration_ms=(time.monotonic()-started)*1000)

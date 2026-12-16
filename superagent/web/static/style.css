@@ -694,7 +694,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 
 /* Agent and instruction editors */
 .studio{max-width:1180px;margin:0 auto 32px;position:relative;min-width:0}
-.studio fieldset{border:0;min-width:0;margin:0;padding:0}
+.studio fieldset{min-width:0;margin:0}.studio fieldset:not(.studio-card){border:0;padding:0}
 .studio-row,.studio-id,.studio-actions .button-row,.studio-link,.studio-card h2,.studio-item>span,.studio-tabs,.studio-method{display:flex;align-items:center;gap:10px}
 .studio-row{justify-content:space-between;flex-wrap:wrap}
 .studio-heading{margin:12px 0 24px}

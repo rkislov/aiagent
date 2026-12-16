@@ -8,4 +8,5 @@
 @import "./audio-panel.css";
 @import "./audit.css";
 @import "./chat-activity.css";
+@import "./studio-test.css";
 @source "./**/*.{jsx,js}";

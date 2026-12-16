@@ -22,7 +22,7 @@ const stages = {working:'В работе', queued: 'В очереди', approval
   reviewing: 'Проверяет', collecting: 'Собирает выводы', synthesizing: 'Готовит итог', done: 'Готово',
   partial: 'Частично готово', error: 'Ошибка', cancelled: 'Остановлен'};
 const origins = {chat: 'Диалог', schedule: 'По расписанию', folder_review: 'Автопроверка договора', word: 'Word', vscode: 'VS Code', api: 'API',
-  mattermost: 'Mattermost', telegram: 'Telegram', xmpp: 'XMPP'};
+  studio: 'Конструктор', mattermost: 'Mattermost', telegram: 'Telegram', xmpp: 'XMPP'};
 const dayLabel = key => (key.length === 7 ? month : calendar).format(new Date(key + (key.length === 7 ? '-01' : '') + 'T00:00:00Z'));
 
 function Metric({label, value, note, icon: Icon}) {

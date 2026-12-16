@@ -15,6 +15,7 @@ from .connection import model_connection
 
 class OpenAIProvider:
     reasoning = None
+    output_limit = None
 
     def __init__(self, model: str, base_url: str, api_key: str = "", timeout: float = 120, *, usage_sink=None, model_ref=None, verify_tls=True, budget_operations=None):
         self.budget_operations = budget_operations
@@ -33,7 +34,7 @@ class OpenAIProvider:
             return result["message"]
 
     def stream(self, messages: list[dict], tools: list[dict]):
-        with model_call(self.budget_operations, (messages, tools)) as ticket:
+        with model_call(self.budget_operations, (messages, tools), output_limit=self.output_limit) as ticket:
             yield from self._metered(messages, tools, ticket)
 
     def _metered(self, messages, tools, ticket):
