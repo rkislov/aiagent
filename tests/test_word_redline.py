@@ -1,5 +1,6 @@
 import io
 import json
+from threading import Event
 from zipfile import ZipFile
 
 import pytest
@@ -76,32 +77,179 @@ def test_preflight_validates_entire_batch_and_invalid_cell_leaves_no_partial_cha
     assert [effective_text(p._p, accept=False) for p in paragraphs] == ['AAA', 'BBB']
 
 
-def test_chat_shows_all_invalid_word_edits_without_offering_to_save(platform):
+@pytest.fixture
+def review_document(platform):
     source = Document()
     source.add_paragraph('Срок: пять дней.')
     files = OfficeFiles(platform.root)
     original = save_docx(files, 'Исходник.docx', source)
-    payload = {'file_id': original['id'], 'name': 'Исправления.docx', 'edits': [
+    return files, original['id']
+
+
+def ready_redline(file_id):
+    return {'file_id': file_id, 'name': 'Исправления.docx',
+            'edits': [{'old': 'пять', 'new': 'семь', 'path': 'paragraph/1'}]}
+
+
+class OfficeSequence:
+    def __init__(self, *calls):
+        self.calls = iter(calls)
+        self.outputs = []
+
+    def chat(self, messages, tools):
+        if messages[-1]['role'] == 'tool':
+            self.outputs.append(json.loads(messages[-1]['content']))
+        call = next(self.calls, None)
+        if not call:
+            return {'role': 'assistant', 'content': 'Проверка завершена.'}
+        skill, payload = call
+        return {'role': 'assistant', 'tool_calls': [{
+            'id': skill, 'type': 'function',
+            'function': {'name': skill, 'arguments': json.dumps(payload)},
+        }]}
+
+
+def web_office_call(platform, monkeypatch, skill, payload, attachments, agent=None):
+    provider = OfficeSequence((skill, payload))
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: provider)
+    # No user response. A pending approval must time out instead of silently granting access.
+    platform.config.confirmation_timeout = .05
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        response = client.post('/api/chat', json={'conversation': True, 'agent': agent, 'files': attachments,
+                                                  'message': 'Внеси правки в режиме рецензирования Word.'})
+        assert response.is_success, response.text
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+    assert events[-1]['type'] == 'done', events
+    approvals = [event['skill'] for event in events if event['type'] == 'confirmation']
+    result, = [event for event in events if event['type'] == 'skill_result']
+    assert provider.outputs == [result['output']]
+    return approvals, result
+
+
+@pytest.mark.parametrize(('agent', 'partial'), [(None, False), ('lawyer_rf', True)])
+def test_web_chat_auto_saves_ready_redlines_on_a_copy(platform, monkeypatch, review_document, agent, partial):
+    files, file_id = review_document
+    before = files.read(file_id)[1]
+    payload = ready_redline(file_id)
+    if partial:
+        payload['edits'].insert(0, {'old': 'нет такого текста', 'new': 'замена', 'path': 'paragraph/1'})
+        payload['edits'].append({'old': 'дней', 'new': 'дней', 'path': 'paragraph/1'})
+    approvals, result = web_office_call(platform, monkeypatch, 'office_redline', payload, [file_id], agent)
+    assert approvals == []
+    assert result['status'] == 'ok'
+    output = result['output']
+    assert output['auto_approved'] is True and output['saved_edits'] == 1
+    assert output['skipped_edits'] == ([1] if partial else [])
+    assert output['unchanged_edits'] == ([3] if partial else [])
+    if partial:
+        issue, = output['issues']
+        assert issue['number'] == 1 and issue['reason']
+    copy_id = output['file']['id']
+    assert copy_id != file_id and len(files.list()) == 2
+    assert files.read(file_id)[1] == before
+    revised = Document(io.BytesIO(files.read(copy_id)[1])).paragraphs[0]._p
+    assert effective_text(revised, accept=False) == 'Срок: пять дней.'
+    assert effective_text(revised, accept=True) == 'Срок: семь дней.'
+
+
+@pytest.mark.parametrize('case', ['unattached', 'explicit', 'office_read', 'office_edit'])
+def test_web_chat_keeps_other_office_approvals(platform, monkeypatch, review_document, case):
+    files, file_id = review_document
+    attachments = [file_id]
+    agent = None
+    skill = 'office_redline'
+    payload = ready_redline(file_id)
+    if case == 'office_read':
+        skill = case
+        payload = {'file_id': file_id, 'offset': 0, 'limit': 10}
+    elif case == 'office_edit':
+        skill = case
+        payload = {'file_id': file_id, 'name': 'Замена.docx', 'changes': {'replace': [{'old': 'пять', 'new': 'семь'}]}}
+    elif case == 'explicit':
+        agent = 'lawyer_rf'
+        platform.registry.agents[agent].confirmation_required.append(skill)
+    else:
+        attachments = [save_docx(files, 'Другой.docx', Document())['id']]
+    count = len(files.list())
+    approvals, result = web_office_call(platform, monkeypatch, skill, payload, attachments, agent)
+    assert approvals == [skill]
+    assert result['status'] == 'denied'
+    assert len(files.list()) == count
+
+
+def test_chat_shows_all_invalid_word_edits_without_offering_to_save(platform, monkeypatch, review_document):
+    files, file_id = review_document
+    payload = {'file_id': file_id, 'name': 'Исправления.docx', 'edits': [
         {'old': 'семь', 'new': 'десять', 'path': 'paragraph/1'},
         {'old': 'пять', 'new': 'десять', 'path': 'paragraph/2'},
     ]}
 
-    class Provider:
-        def chat(self, messages, tools):
-            if messages[-1]['role'] == 'tool':
-                assert len(json.loads(messages[-1]['content'])['issues']) == 2
-                return {'role': 'assistant', 'content': 'Проверка завершена.'}
-            return {'role': 'assistant', 'tool_calls': [{
-                'id': 'redline', 'type': 'function',
-                'function': {'name': 'office_redline', 'arguments': json.dumps(payload)},
-            }]}
-
-    events = list(platform.runner.run_conversation('Проверь правки Word', 'demo:office', provider=Provider()))
-    assert not any(event['type'] == 'confirmation' for event in events)
-    result = next(event for event in events if event['type'] == 'skill_result')
+    approvals, result = web_office_call(platform, monkeypatch, 'office_redline', payload, [file_id])
+    assert approvals == []
     assert result['status'] == 'error'
+    assert result['output']['saved_edits'] == 0
+    assert len(result['output']['issues']) == 2
     assert [check['number'] for check in result['word_review']['checks'] if check['status'] == 'invalid'] == [1, 2]
     assert len(files.list()) == 1
+
+
+@pytest.mark.parametrize('allow_read', [True, False])
+def test_web_redline_respects_prior_read_decision(platform, review_document, allow_read):
+    files, file_id = review_document
+    provider = OfficeSequence(
+        ('office_read', {'file_id': file_id, 'offset': 0, 'limit': 10}),
+        ('office_redline', ready_redline(file_id)),
+    )
+    events = list(platform.runner.run_conversation(
+        'Внеси правки', 'demo:office', source='chat', chat_docx=[file_id], provider=provider,
+        confirm=lambda event: event['skill'] == 'office_read' and allow_read,
+    ))
+    approvals = [event['skill'] for event in events if event['type'] == 'confirmation']
+    read, review = [event for event in events if event['type'] == 'skill_result']
+    if allow_read:
+        assert approvals == ['office_read']
+        assert read['status'] == review['status'] == 'ok'
+        assert review['output']['auto_approved'] is True
+        assert len(files.list()) == 2
+    else:
+        assert approvals[0] == 'office_read'
+        assert read['status'] == 'denied' and review['status'] != 'ok'
+        assert 'file' not in review['output'] and len(files.list()) == 1
+
+
+@pytest.mark.parametrize('interrupt', ['stop', 'trash'])
+def test_auto_redline_rechecks_before_saving(platform, review_document, interrupt):
+    from superagent.web.file_library import _move
+
+    files, file_id = review_document
+    stopped = Event()
+    provider = OfficeSequence(('office_redline', ready_redline(file_id)))
+    run = platform.runner.run_conversation('Внеси правки', 'demo:office', chat_docx=[file_id],
+                                           provider=provider, cancelled=stopped)
+    results = []
+    for event in run:
+        if event['type'] == 'skill_start':
+            if interrupt == 'stop':
+                stopped.set()
+            else:
+                _move(platform.root, file_id, True)
+        if event['type'] == 'skill_result':
+            results.append(event['status'])
+    assert results == (['cancelled'] if interrupt == 'stop' else ['error'])
+    assert not any(row['source'] == file_id for row in files.list())
+
+
+@pytest.mark.parametrize('source', ['api', 'word', 'vscode'])
+def test_redline_outside_web_chat_still_requires_approval(platform, review_document, source):
+    files, file_id = review_document
+    provider = OfficeSequence(('office_redline', ready_redline(file_id)))
+    events = list(platform.runner.run_conversation(
+        'Внеси правки', 'demo:office', source=source, chat_docx=[file_id], provider=provider,
+        confirm=lambda event: False,
+    ))
+    assert [event['skill'] for event in events if event['type'] == 'confirmation'] == ['office_redline']
+    result, = [event for event in events if event['type'] == 'skill_result']
+    assert result['status'] == 'denied' and len(files.list()) == 1
 
 
 @pytest.mark.parametrize(('old_suffix', 'new', 'path', 'recovers'), [
@@ -357,8 +505,10 @@ def test_redline_rejects_ambiguous_edits_without_saving_and_lawyer_has_skill(pla
     assert len(files.list()) == 1
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         template = client.get('/api/agent-templates/lawyer_rf').json()
+        assert 'office_redline' not in template['confirmation_required']
+        assert 'office_compare_redline' in template['confirmation_required']
         for skill in ('office_redline', 'office_compare_redline'):
-            assert skill in template['skills'] and skill in template['confirmation_required']
+            assert skill in template['skills']
             assert client.post(f'/api/connections/{skill}/test', json={}).status_code == 400
 
 

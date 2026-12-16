@@ -329,7 +329,9 @@ def prepare_office_redline(root, payload):
         document = prepare_redline(stream, payload['edits'], patches=patches, corrected_anchors=anchors, checks=checks)
 
     def save():
-        return {'file': store.save(name, save_redline(document), row['id']),
+        content = save_redline(document)
+        store.path(row['id'])  # The source may have been trashed during preflight or approval.
+        return {'file': store.save(name, content, row['id']),
                 'word_patch': patches, 'word_corrected_anchors': anchors}
 
     return checks, save

@@ -1,0 +1,26 @@
+.word-review-result {
+  margin:8px 0;
+  padding:10px 14px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:var(--surface);
+  font-size:13px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+.word-review-summary {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.word-review-summary strong {font-weight:600;flex:1 1 12em}
+.word-review-summary .skill-symbol {width:23px;height:24px}
+.word-review-summary>span:last-child,.word-review-result p {color:var(--muted)}
+.word-review-result p {margin:5px 0}
+.word-review-result summary {cursor:pointer;color:var(--muted);padding:4px 0}
+.word-review-result ul {
+  display:grid;
+  gap:6px;
+  max-height:min(28dvh,230px);
+  overflow:auto;
+  padding:0;
+  margin:3px 0;
+  list-style:none;
+}
+.word-review-result li b {color:var(--accent);font-weight:550}

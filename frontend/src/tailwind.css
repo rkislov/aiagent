@@ -4,4 +4,5 @@
 @import "./document-diff.css";
 @import "./composer-tools.css";
 @import "./agent-picker.css";
+@import "./word-review-result.css";
 @source "./**/*.{jsx,js}";
