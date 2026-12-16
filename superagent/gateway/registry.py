@@ -11,8 +11,9 @@ from pathlib import Path
 import yaml
 
 from superagent.integrations.catalog import BUILTINS
+from .chat_guides import STARTERS, instruction_info
 from .config import Config
-from .versions import check_version, history, remember, read_versions
+from .versions import VersionConflict, check_version, history, remember, read_versions
 from .markdown import Guide, as_markdown, markdown_fields, read_agent
 from .models import NAME, Agent, Skill
 
@@ -146,6 +147,25 @@ class Registry:
                 numbers[name] = int(row['version'])
         return {key:self.guides[key] if key in self.guides else result[key] for key in names}, numbers
 
+    @synchronized
+    def chat_guides(self, names, expected=None):
+        """Check the current workspace, including publication grants, not a browser-supplied catalog."""
+        self.scan()
+        return self._turn_guides(names, expected)[0]
+
+    def _turn_guides(self, names, expected):
+        try:
+            guides, versions = self.resolve_guides([name for name in names if name not in STARTERS])
+        except ValueError:
+            raise ValueError('Навык недоступен. Обновите страницу и выберите навык заново.') from None
+        for key in names:
+            if key in STARTERS:
+                guides[key] = STARTERS[key]
+                versions[key] = STARTERS[key].version
+            if expected and key in expected and instruction_info(guides[key].instructions)['instruction_hash'] != expected[key]:
+                raise VersionConflict('Инструкция навыка изменилась. Обновите страницу и выберите навык заново.')
+        return guides, versions
+
     def build(self, name: str, candidate: Agent | None = None) -> Agent:
         if candidate is None and name.startswith('shared_') and self.shared_store:
             candidate=self.shared_store.get(name)
@@ -200,16 +220,29 @@ class Registry:
         return read_versions(self.root, kind, current, number, before)
 
     @synchronized
-    def snapshot(self, name):
-        if name.startswith('shared_') and self.shared_store:
+    def snapshot(self, name, *, selected_guides=(), selected_guide_hashes=None):
+        # A browser run may start after validation. Recheck access and freeze
+        # the same definitions used to construct this turn's system prompt.
+        if selected_guides:
+            self.scan()
+        shared = name is not None and name.startswith('shared_') and self.shared_store is not None
+        versions = {}
+        if shared:
             agent, version = self.shared_store.versioned(name)
-            return self.build(name, agent), {}, {'agent': version} if version else {}
-        agent = self.build(name)
-        guides, team_versions = self.resolve_guides(agent.guides)
+            agent = self.build(name, agent)
+            if version:
+                versions['agent'] = version
+            if not selected_guides:
+                return agent, {}, versions
+        else:
+            agent = self.build(name) if name is not None else None
+        names = dict.fromkeys([*(agent.guides if agent else ()), *selected_guides])
+        guides, published = self._turn_guides(names, selected_guide_hashes)
         with history(self.root) as db:
-            versions = {'agent': remember(db, 'agents', agent),
-                        'guides': {key: team_versions[key] if key in team_versions else remember(db, 'guides', g)
-                                   for key, g in guides.items()}}
+            if agent and not shared:
+                versions['agent'] = remember(db, 'agents', agent)
+            versions['guides'] = {key: published[key] if key in published else remember(db, 'guides', g)
+                                  for key, g in guides.items()}
         return agent, guides, versions
 
     def _save_definition(self, kind, path, text, value, expected):

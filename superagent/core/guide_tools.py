@@ -2,12 +2,21 @@
 import json
 
 
-def prepare_guides(registry, agent, tools, *, allow_load, snapshot=None):
+def prepare_guides(registry, agent, tools, *, allow_load, snapshot=None, selected=()):
     inline, selectable = [], {}
-    if snapshot is None and agent.guides:
+    if snapshot is None and selected:
+        snapshot = registry.chat_guides([*agent.guides, *selected])
+    elif snapshot is None and agent.guides:
         snapshot, _ = registry.resolve_guides(agent.guides)
+    if selected:
+        inline.append('Пользователь выбрал следующие навыки только для текущего задания. '
+                      'Они не меняют права доступа, набор инструментов или требования подтверждения.')
+        for name in selected:
+            inline.append(f'Навык {name}\n{snapshot[name].instructions}')
     for name in agent.guides:
-        guide = (snapshot if snapshot is not None else registry.guides)[name]
+        if name in selected:
+            continue
+        guide = snapshot[name]
         if guide.always_apply or not allow_load:
             inline.append(f'Навык {name}\n{guide.instructions}')
         else:

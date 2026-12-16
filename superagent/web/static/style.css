@@ -381,13 +381,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .approval-fields>div{display:grid;grid-template-columns:minmax(115px,1fr) minmax(0,3fr);gap:10px;padding:4px 0}
 .approval-fields dt{color:var(--muted);font-size:.87em}.approval-fields dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .approval-fields ul{padding-left:17px;margin:0}.approval-notice{margin:8px 0;font-weight:500}.approval-more{margin:10px 0}
-.agent-activity{min-width:0;color:var(--muted)}
-.agent-activity summary{display:flex;gap:10px;align-items:center;min-height:45px;padding:3px 0;cursor:pointer;list-style:none}
-.agent-activity summary::-webkit-details-marker{display:none}.agent-activity summary>svg:first-child{color:var(--accent);flex:none}
-.agent-activity summary>strong{font-size:13px;color:var(--text);overflow-wrap:anywhere}.agent-activity .activity-chevron{margin-left:auto;flex:none}
-.agent-activity[open] .activity-chevron{transform:rotate(180deg)}
-.agent-activity ol{max-height:min(28vh,245px);overflow:auto;margin:0 0 12px 10px;padding:0 0 0 23px;font-size:13px}
-.agent-activity li{padding:4px 0}.agent-activity li::marker{color:var(--accent)}
 .contract-team-settings{min-width:0;border:1px solid var(--border);overflow-wrap:anywhere}
 .contract-team-settings legend{padding:0 6px;font-weight:600}
 .contract-team-settings label{margin:0;min-width:0}
@@ -827,12 +820,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-workspace .composer-wrap{max-width:var(--chat-width);padding:9px 0 0}
 .chat-workspace .composer-note{font-size:11px}
 .chat-workspace .chat-continuations{width:var(--chat-width)}
-.activity-panel{width:var(--chat-width);flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:0 14px;margin:6px auto 0;padding:0 14px}
-.activity-panel .indeterminate-progress{grid-column:1/-1;height:3px;margin:0 0 9px}
-.activity-panel .agent-activity .elapsed{margin-left:auto}
-.activity-panel .elapsed+.activity-chevron{margin-left:0}
-.activity-panel .chat-detach{margin:5px 0;font-size:12px;color:var(--accent);gap:6px}
-.activity-panel .chat-detach:hover{text-decoration:underline}
 .chat-jump{position:relative;z-index:2;display:flex;justify-content:center;flex:none}
 .chat-jump button{position:absolute;bottom:10px;width:36px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);color:var(--text)}
 .chat-jump button:hover{border-color:var(--accent);color:var(--accent)}
@@ -855,9 +842,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .chat-heading h1{font-size:13px}
   .chat-workspace .messages{padding-inline:3px}
   .chat-workspace .user-bubble{max-width:94%}
-  .activity-panel{gap:4px;padding-inline:9px}
-  .activity-panel .agent-activity summary{gap:6px}
-  .activity-panel .chat-detach svg{display:none}
 }
 .chat-workspace .tool-event{margin:6px 0;border-radius:12px}
 .chat-workspace .tool-event summary{padding:5px 10px}

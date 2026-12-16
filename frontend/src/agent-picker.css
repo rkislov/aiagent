@@ -76,6 +76,41 @@
 .agent-picker-items strong {font-weight:600}
 .agent-picker-items small {font-size:11px;margin-top:1px;color:var(--muted)}
 .agent-picker p {font-size:13px;margin:6px 10px 10px;color:var(--muted)}
+.guide-picker {width:410px}
+.guide-picker .agent-picker-items:not(:empty) {min-height:56px}
+.guide-picker [role=option] {grid-template-columns:32px minmax(0,1fr)}
+.guide-option-title,.guide-picker-note {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:10px;
+}
+.guide-option-title span,.guide-picker-note {
+  color:var(--muted);
+  font-size:11px;
+  line-height:1.45;
+}
+.guide-option-title span {
+  flex:none;
+  max-width:42%;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.guide-picker .agent-picker-items small {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow-wrap:anywhere;
+  white-space:normal;
+  font-size:12px;
+}
+.guide-picker-note {
+  margin:5px 8px 0;
+  padding:8px 2px 3px;
+  border-top:1px solid var(--border);
+}
+.guide-picker-note span:last-child {white-space:nowrap}
 .composer-selections {
   display:flex;
   align-items:center;
@@ -127,4 +162,42 @@ body .composer-attachment-menu.floating-tile {
   .chat-workspace .chat-stage-empty .chat-brand-icon {display:none}
   .chat-workspace .chat-stage-empty .chat-welcome {padding:4px 10px}
   .chat-workspace .chat-stage-empty .chat-welcome h2 {font-size:23px}
+}
+
+.composer-selections .guide-chip {
+  background:color-mix(in srgb,var(--accent) 6%,var(--surface));
+  border:1px solid color-mix(in srgb,var(--accent) 22%,var(--border));
+}
+.composer-selections .guide-chip strong {max-width:28ch}
+dialog.guide-preview {
+  width:min(520px,calc(100vw - 24px));
+  max-height:80dvh;
+  margin:auto;
+  padding:16px 19px;
+  border:1px solid var(--border);
+  border-radius:20px;
+  background:var(--surface);
+  color:var(--text);
+  box-shadow:var(--shadow);
+  font-size:14px;
+  overflow-wrap:anywhere;
+}
+.guide-preview[open] {display:flex;flex-direction:column;gap:12px}
+.guide-preview::backdrop {background:#0b0f1b66}
+.guide-preview header {display:flex;align-items:center;gap:9px}
+.guide-preview header svg {flex:none;color:var(--accent)}
+.guide-preview header button {display:grid;place-items:center;margin-left:auto;min-width:32px;border-radius:10px}
+.guide-preview header button:hover {background:var(--surface-raised)}
+.guide-preview p,.guide-preview footer {margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.guide-preview pre {
+  padding:14px;
+  margin:0;
+  white-space:pre-wrap;
+  overflow:auto;
+  overscroll-behavior:contain;
+  border-radius:12px;
+  font:inherit;
+  line-height:1.6;
+  background:var(--input);
+  color:var(--text);
 }

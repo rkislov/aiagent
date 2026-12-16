@@ -1,6 +1,10 @@
-import React from 'react';
-import Progress, {Elapsed} from './Progress';
-import {ArrowRight,Globe,Search,BookOpen,Mail,Calendar,FileText,ImagePlus,Presentation,Sparkles,ShieldCheck,Settings2,ChevronDown,Check,FolderOpen,XCircle} from 'lucide-react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {Elapsed} from './Progress';
+import {useComposerPopup} from './useComposerPopup';
+import {activityText,currentSite,phaseLabel,phaseCount} from './chat-activity';
+export {stageLabels} from './chat-activity';
+import {ArrowRight,Globe,X,PenLine,PauseCircle,Brain,Search,BookOpen,Mail,Calendar,FileText,ImagePlus,Presentation,Sparkles,ShieldCheck,Settings2,ChevronDown,Check,FolderOpen,XCircle} from 'lucide-react';
 
 const labels={delegate_tasks:'Поручения помощникам',office_redline:'Рецензирование Word',office_compare_redline:'Сравнение с исправлениями Word',shodan_check:'Проверка инвентаря в Shodan',web_search:'Поиск в интернете',web_read:'Чтение страницы',rss_read:'Чтение RSS',imap_read:'Чтение почты',caldav_read:'Чтение календаря',office_create:'Создание документа',office_read:'Чтение документа',office_edit:'Изменение документа',office_compare:'Сравнение документов',office_list:'Личные документы',image_generate:'Генерация изображения',knowledge_search:'Поиск в базе знаний',knowledge_index:'Добавление знаний',knowledge_list:'Подключённые базы знаний',knowledge_forget:'Обновление базы знаний',dialog_search:'Поиск по диалогам',schedule_save:'Настройка расписания'};
 Object.assign(labels, {presentation_create: 'Презентация PowerPoint', garant_search: 'Поиск в ГАРАНТе',
@@ -12,35 +16,91 @@ export function SkillIcon({skill,active=false}){
  const Icon=web?Globe:skill?.startsWith('knowledge_')||skill?.startsWith('garant_')?BookOpen:skill?.startsWith('office_')?FileText:skill?.startsWith('presentation_')?Presentation:skill==='image_generate'?ImagePlus:skill==='imap_read'?Mail:skill==='caldav_read'?Calendar:skill?.startsWith('folder_')?FolderOpen:Settings2;
  return <span className={'skill-symbol '+(active?'is-active ':'')+(web?'is-web ':'')+(skill==='web_read'?'is-reading':'')} aria-hidden="true"><Icon size={21} className="skill-main-icon"/>{skill==='web_read'&&<Search size={13} className="skill-lens"/>}{active&&<span className="skill-orbit-dot"/>}</span>
 }
-export const stageLabels = {thinking: 'Обдумываю запрос', analysis: 'Анализирую результаты', writing: 'Пишу ответ', waiting: 'Жду вашего подтверждения',
-  legal_search: 'Ищу акты в Верховном Суде и КАД', legal_verify: 'Сверяю цитаты с текстами актов',
-  legal_word: 'Собираю подборку в Word', garant_search: 'Ищу документы в ГАРАНТе',
-  presentation_create: 'Готовлю презентацию', presentation_illustrating: 'Генерирую иллюстрации',
-  presentation_layout: 'Оформляю слайды и сохраняю PowerPoint',
-  folder_search: 'Ищу по смыслу в папке', folder_reading: 'Читаю весь документ',
-  folder_analyzing: 'Проверяю разделы документа', folder_synthesizing: 'Сопоставляю выводы разделов',
-  office_create: 'Собираю документ', office_redline: 'Проверяю и сохраняю правки Word', office_compare_redline: 'Сравниваю версии Word',
-  web_search: 'Ищу в интернете', web_read: 'Читаю веб-страницу', image_generate: 'Генерирую изображение'};
+function statusIcon(current) {
+  if (current==='waiting') return ShieldCheck;
+  if (current==='thinking'||current==='analysis') return Brain;
+  if (current==='writing') return PenLine;
+  if (current==='web_search'||current==='folder_search'||current==='knowledge_search') return Search;
+  if (current==='web_read') return Globe;
+  if (current.startsWith('office_')||current==='legal_word') return FileText;
+  if (current.startsWith('presentation_')) return Presentation;
+  if (current==='image_generate') return ImagePlus;
+  return Sparkles;
+}
 
-export default function SkillActivity({steps, started, active, outcome, stopping, reconnecting, onDetach}) {
-  if (!steps.length && !onDetach) return null;
-  const current = steps.at(-1) || 'thinking';
-  const title = stopping ? 'Останавливаю запуск…' : reconnecting ? 'Восстанавливаю связь…' : active ? stageLabels[current] || skillLabel(current) :
-    outcome === 'stopped' ? 'Запуск остановлен' : 'Этапы работы';
-  const process = ['thinking', 'analysis', 'writing', 'waiting'].includes(current);
-  return <div className="activity-panel floating-tile">
-    <details className="agent-activity">
-      <summary>
-        {active ? (current === 'waiting' ? <ShieldCheck size={19}/> : process ? <Sparkles size={19} className="model-breath"/> : <SkillIcon active skill={current}/>) : outcome ? <XCircle size={18}/> : <Check size={18}/>}
-        <strong role={active ? 'status' : undefined}>{title}</strong>
-        {active && started && <Elapsed started={started}/>}
-        <ChevronDown size={16} className="activity-chevron" aria-hidden="true"/>
-      </summary>
-      <ol>{steps.map((step, index) => <li key={index}>{stageLabels[step] || skillLabel(step)}</li>)}</ol>
-    </details>
-    {onDetach && <button type="button" className="chat-detach" disabled={stopping} onClick={onDetach}>
-      Оставить в фоне <ArrowRight size={14}/>
+export default function SkillActivity(props) {
+  const {steps, started, active, outcome, stopping, reconnecting, onDetach, tool} = props;
+  const [expanded, setExpanded] = useState(false);
+  const trigger=useRef(null), popup=useRef(null), list=useRef(null), id=useId();
+  const current=steps.at(-1)||'thinking';
+  const visible=!!steps.length||!!onDetach;
+  const open=expanded&&visible;
+  const waiting=active&&current==='waiting'&&!stopping&&!reconnecting;
+  const title=activityText(props,current);
+  const site=current==='web_read'&&!stopping&&!reconnecting&&currentSite(tool);
+  const Icon=active?statusIcon(current):outcome==='error'?XCircle:outcome==='stopped'?PauseCircle:Check;
+  useComposerPopup(trigger,popup,open);
+  useEffect(()=>{setExpanded(false);},[started,visible]);
+  useLayoutEffect(()=>{
+    if(!open)return;
+    const el=list.current;
+    el.scrollTop=el.scrollHeight;
+    el.focus({preventScroll:true});
+  },[open]);
+  function close() {
+    setExpanded(false);
+    trigger.current?.focus({preventScroll:true});
+  }
+  useEffect(()=>{
+    if(!open)return;
+    function outside(e) {
+      if (!popup.current?.contains(e.target)&&!trigger.current?.contains(e.target)) setExpanded(false);
+    }
+    function escape(e) {
+      if(e.key==='Escape'){e.preventDefault();close();}
+    }
+    document.addEventListener('keydown',escape);
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('focusin',outside);
+    return ()=>{
+      document.removeEventListener('keydown',escape);
+      document.removeEventListener('pointerdown',outside);
+      document.removeEventListener('focusin',outside);
+    };
+  },[open]);
+  if(!visible)return null;
+  const count=phaseCount(steps.length||1);
+  return <div className="activity-line" data-state={waiting?'waiting':active?'working':outcome||'done'}>
+    <button className="activity-toggle" type="button" ref={trigger} aria-expanded={open} aria-haspopup="dialog"
+      aria-controls={open?id:undefined} onClick={()=>setExpanded(!open)} title={title+' · Этапы работы'}
+      aria-label={'Этапы работы · '+title+' · '+count}>
+      <Icon aria-hidden="true" size={15}/>
+      <span className="activity-title" role="status" aria-atomic="true">{title}</span>
+      {active&&!waiting&&<span className="activity-pulse" aria-hidden="true"><i/><i/><i/></span>}
+      {site&&<span className="activity-site" title={site}>{site}</span>}
+      {active&&started?<Elapsed started={started}/>:!active&&<span className="activity-count">{count}</span>}
+      <ChevronDown size={13} className="activity-chevron" aria-hidden="true"/>
+    </button>
+    {onDetach && <button type="button" className="chat-detach" disabled={stopping} onClick={onDetach}
+      aria-label="Оставить в фоне" title="Оставить в фоне и открыть новый диалог">
+      <span>Оставить в фоне</span><span className="activity-short">В фон</span><ArrowRight size={14}/>
     </button>}
-    {active && current !== 'waiting' && <Progress label={title}/>}
+    {open&&createPortal(<div ref={popup} id={id} role="dialog" aria-label="Этапы работы" className="activity-log">
+      <header>Этапы работы <span>{count}</span>
+        <button type="button" onClick={close} aria-label="Закрыть этапы работы"><X size={15}/></button>
+      </header>
+      <ol ref={list} tabIndex={0} aria-label="Ход выполнения">
+        {(steps.length?steps:[current]).map((step,index)=>{
+          const last=index===(steps.length||1)-1;
+          return <li key={index} aria-current={last&&active?'step':undefined}>
+            <span>{index+1}</span>{phaseLabel(step)}
+          </li>;
+        })}
+      </ol>
+      {tool?.input&&tool.skill!=='office_redline'&&<details key={tool.id||tool.skill}>
+        <summary>{tool.tool_title||skillLabel(tool.skill)} · параметры</summary>
+        <pre>{JSON.stringify(tool.input,null,2)}</pre>
+      </details>}
+    </div>,document.body)}
   </div>;
 }

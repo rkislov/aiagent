@@ -1,0 +1,109 @@
+.chat-workspace .activity-line {
+  flex:none;
+  width:var(--chat-width);
+  margin:2px auto 0;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding-inline:4px;
+  color:var(--muted);
+}
+.activity-line button,.activity-log button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:12px;
+  font-weight:500;
+  min-height:30px;
+  padding:0 6px;
+  border-radius:8px;
+  color:inherit;
+  white-space:nowrap;
+}
+.activity-line button:hover,.activity-log button:hover {color:var(--text);background:var(--surface-raised)}
+.activity-line .activity-toggle {min-width:0}
+.activity-line svg {flex:none}
+.activity-line .activity-title {overflow:hidden;text-overflow:ellipsis}
+.activity-line .elapsed,.activity-line .activity-count {
+  color:var(--muted);
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+  margin-left:3px;
+  font-weight:400;
+}
+.activity-line .activity-count::before {content:'·';margin-right:7px}
+.activity-line .chat-detach {flex:none;margin-left:auto;gap:4px}
+.activity-line .activity-short {display:none}
+.activity-line .activity-toggle[aria-expanded=true] .activity-chevron {transform:rotate(180deg)}
+.activity-line[data-state=working] .activity-toggle>svg:first-child,
+.activity-line[data-state=waiting] .activity-toggle,
+.activity-line .chat-detach:hover {color:var(--accent)}
+.activity-line[data-state=error] .activity-toggle {color:var(--review-issue,var(--text))}
+.activity-line[data-state=done] .activity-toggle>svg:first-child {color:var(--review-ready,var(--muted))}
+.activity-pulse {display:flex;align-items:center;gap:2px;flex:none;margin:0 2px 0 -3px;color:var(--accent)}
+.activity-pulse i {height:3px;width:3px;border-radius:50%;background:currentColor}
+@media (prefers-reduced-motion:no-preference) {
+  .activity-pulse i {animation:activity-pulse 1.45s ease-in-out infinite}
+  .activity-pulse i+ i {animation-delay:.15s}
+  .activity-pulse i:nth-child(3) {animation-delay:.3s}
+}
+@keyframes activity-pulse {
+  0%,60%,100% {opacity:.45}
+  30% {opacity:1;transform:translateY(-2px)}
+}
+.activity-log {
+  z-index:40;
+  display:flex;
+  flex-direction:column;
+  width:min(340px,var(--popup-width,90vw));
+  max-height:min(310px,var(--popup-height,55dvh));
+  border-radius:16px;
+  padding:8px;
+  color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--border);
+  box-shadow:var(--shadow),0 10px 28px #10192c15;
+}
+.activity-log header {display:flex;align-items:center;gap:9px;padding-left:9px;font-weight:600;font-size:13px}
+.activity-log header span {font-weight:400;color:var(--muted);font-size:11px}
+.activity-log header button {margin-left:auto}
+.activity-log ol {padding:3px 6px;margin:2px 0 0;overflow:auto;overscroll-behavior:contain;border-radius:9px;scrollbar-width:thin}
+.activity-log li {display:flex;align-items:baseline;gap:9px;font-size:12px;padding:5px 0;line-height:1.55;color:var(--muted);overflow-wrap:anywhere}
+.activity-log li span {background:var(--surface-raised);border-radius:8px;padding:2px 4px;line-height:1.5;min-width:21px;text-align:center;font-size:11px}
+.activity-log [aria-current=step] {color:var(--accent);font-weight:550}
+@container chat (max-width:480px) {
+  .chat-workspace .activity-line {padding:0;gap:2px}
+  .activity-line button {padding:0 3px;gap:5px;min-height:34px}
+  .activity-line .chat-detach span:first-child {display:none}
+  .activity-line .activity-short {display:inline}
+}
+
+.activity-line .activity-site {
+  font-size:11px;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  max-width:22ch;
+  font-weight:400;
+  opacity:.86;
+}
+.activity-log details {border-top:1px solid var(--border);font-size:12px;padding:8px;overflow:auto}
+.activity-log summary {cursor:pointer;color:var(--muted)}
+.activity-log pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.chat-workspace .activity-line + .composer-wrap {padding-top:2px}
+.chat-workspace .queue-composer {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:0 10px;
+  padding:7px 10px 7px 14px;
+}
+.chat-workspace .queue-composer .composer-tools,
+.chat-workspace .queue-composer .composer-model {display:none}
+.chat-workspace .queue-composer .composer-bottom {grid-row:1;grid-column:2;padding:0;margin:0}
+.chat-workspace .queue-composer .queue-actions {grid-column:1/-1;grid-row:2;padding:6px 0 1px}
+.chat-workspace .queue-composer textarea {grid-column:1;grid-row:1;padding:5px 0;min-height:32px}
+@container chat (max-width:480px) {
+  .activity-line .activity-site {display:none}
+  .chat-workspace .queue-composer textarea {font-size:14px}
+}

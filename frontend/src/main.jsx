@@ -43,6 +43,7 @@ import AgentCreator, {TemplateAutomation, TemplateCatalog} from './AgentCreator'
 import Knowledge from './Knowledge';
 import KnowledgeSelector from './KnowledgeSelector';
 import Markdown from './Markdown';
+import {activityPhase} from './chat-activity';
 import SkillActivity,{SkillIcon,skillLabel} from './SkillActivity';
 import Login from './Login';
 import SourceFragment from './SourceFragment';
@@ -159,6 +160,10 @@ function App({accountMenu}) {
   const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
   const [reconnecting,setReconnecting]=useState(false);
   const [canDetach,setCanDetach]=useState(false);
+  // The live line owns the current action. Keep completed results, errors,
+  // confirmations and file indices in the original message sequence.
+  const showActivity=busy&&(steps.length>0||canDetach);
+  const currentTool=showActivity?messages.findLast(m=>m.role==='tool'&&m.status==='running'):null;
   const [privacyConnection, setPrivacyConnection] = useState();
   const privacyModel = privacyConnection === undefined ? undefined : privacyConnection?.model || privacyConnection?.localModel || null;
   useEffect(() => {
@@ -284,7 +289,7 @@ function App({accountMenu}) {
       reportError(Error('Для КАД нужен браузер. Отправьте ссылку отдельно из поля ввода.'));
       return;
     }
-    void send(next.text,[],webEnabled,[],false,null,null,null,next.id);
+    void send(next.text,{queuedId:next.id});
   },[next,busy,privateMode,page,agent,courtRequest,webBusy,memoryBusy,contextBusy,knowledgeBusy,foldersBusy,budget.pending,budget.blocked]);
   function enqueue(text){
     const run=activeRun.current;
@@ -469,8 +474,7 @@ function App({accountMenu}) {
     setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);setSteps([item.phase]);
     setActivityOutcome('');
     const onEvent=event=>{
-      const phase=event.phase||({confirmation:'waiting',confirmation_result:'analysis',delta:'writing',
-        skill_start:event.skill,skill_result:'analysis'})[event.type];
+      const phase=activityPhase(event);
       if(phase)setSteps(prev=>prev.at(-1)===phase?prev:[...prev,phase]);
       if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
       if(event.type==='done')run.completed=!event.partial_detail;
@@ -500,7 +504,7 @@ function App({accountMenu}) {
       await markSeen(run.id);
     }catch(error){
       run.completed=false;
-      if(!run.detached)reportError(error);
+      if(!run.detached){setActivityOutcome('error');reportError(error);}
     }finally{
       finishQueueTurn(run);
       run.controller.abort();activeRun.current=null;
@@ -722,7 +726,7 @@ function App({accountMenu}) {
     }
     setConnected('');
     setChatMode(true);
-    return send(action.prompt, [], webEnabled, [], false, 'inbox');
+    return send(action.prompt, {quickAction:'inbox'});
   }
   function reuseAnswer(message, kind) {
     const speaker = workspace.agents.find(item => item.name === message.speaker)?.name;
@@ -745,9 +749,9 @@ function App({accountMenu}) {
         {browser_text: {text, url, pages}};
       if (request.signal.aborted) return;
       finishCourtRequest();
-      await send(courtRequest.text, [], webEnabled, [], false, null, null, {
+      await send(courtRequest.text, {legalPractice:{
         query: courtRequest.query, quote: courtRequest.quote, ...source, specific_act: true,
-      });
+      }});
     } catch (error) {
       if (!request.signal.aborted) {finishCourtRequest(true); reportError(error);}
     }
@@ -804,7 +808,7 @@ function App({accountMenu}) {
     } catch (error) {
       setMessages(current => current.filter(message => message.id !== id));
       if (run.controller.signal.aborted) setActivityOutcome('stopped');
-      else {setSteps([]); reportError(error);}
+      else {setActivityOutcome('error'); reportError(error);}
       return false;
     } finally {
       activeRun.current = null;
@@ -812,7 +816,8 @@ function App({accountMenu}) {
       setStopping(false);
     }
   }
-  async function send(text = input, images = [], currentWeb = webEnabled, files = [], wordReport = false, quickAction = null, team = null, legalPractice = null, queuedId = null) {
+  async function send(text = input, {images=[], currentWeb=webEnabled, files=[], wordReport=false,
+    quickAction=null, team=null, legalPractice=null, queuedId=null, selectedGuides=[]} = {}) {
     if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (budget.blocked) {
@@ -830,6 +835,10 @@ function App({accountMenu}) {
     }
     if (!imported && !legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
+      if (request && selectedGuides.length) {
+        reportError(Error('Подбор судебной практики выполняется отдельно. Уберите разовые навыки, чтобы запустить поиск.'));
+        return false;
+      }
       if (request?.url) {
         setInput('');
         setError('');
@@ -863,33 +872,27 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
+      const phase=activityPhase(event);
+      if(phase)stage(phase);
       if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
         confirmNote(run,event);
-        stage('analysis');
         setMessages(rows=>[...rows.filter(m=>m.id!==currentReply),
           {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id,messageId:event.message_id},
           {role:'assistant',id:currentReply,text:'',speaker,loading:true}]);
       }
       if(event.type==='snapshot'){
-        stage(event.phase);
         setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,text:event.text,loading:!event.text}:m));
       }
       if(event.type==='team_progress') {
         setMessages(current => current.map(message => message.id === turnId ? {...message, team: event.members,teamRun:run.id} : message));
       }
-      if(event.type==='phase')stage(event.phase);
-      if(event.type==='delta')stage('writing');
-      if(event.type==='word_preflight')stage('office_redline');
       if(event.type==='confirmation') {
-        stage('waiting');
         setApprovalRevision(value => value + 1);
       }
       if(event.type==='confirmation_result') {
         markDecision(event.id, event.approved, event.expired, event.repair);
-        if (!event.approved) stage('analysis');
       }
-      if(event.type==='skill_start')stage(event.skill);
       if (event.type === 'session') {savedTurn = true;setSession(event.session_id);
         if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
         if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
@@ -919,6 +922,8 @@ function App({accountMenu}) {
       const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
         project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
         developer_template:usingDeveloper && !quickAction,
+        selected_guides:selectedGuides.map(g=>g.name),
+        selected_guide_hashes:Object.fromEntries(selectedGuides.map(g=>[g.name,g.instruction_hash])),
         connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       accepted = true;
@@ -1072,7 +1077,7 @@ function App({accountMenu}) {
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
           onLegalPractice={!clientDraft && !privateMode && legalAgent && !courtRequest ? draft =>
-            send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
+            send('Подобрать судебную практику\n\n' + draft.query, {legalPractice:draft}) : null}/>
         {!clientDraft&&!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
         {!privateMode&&session&&branches&&<BranchBar key={session} links={branches} title={dialogTitle} session={session}
           api={api} disabled={!canFork} onOpen={item=>branchAction(()=>openSession(item))}/>}
@@ -1094,7 +1099,9 @@ function App({accountMenu}) {
           </details>}
           {!messages.length && clientDraft ? <ClientDraft draft={clientDraft} agent={display(agent?.name)}
             onEdit={context => setClientDraft(current => ({...current, context}))}/> :
-            !messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+            !messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) =>
+            showActivity&&(m===currentTool||(m.role==='assistant'&&m.loading&&!m.text&&!filesByAnswer.has(i)))?null:
+            m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks onPreview={openPreview} files={filesByAnswer.get(i)}/>}
 {m.mcpSelection?.available > 0 && <details className="mcp-receipt">
   <summary>Инструменты MCP · подобрано {m.mcpSelection.selected.length} из {m.mcpSelection.available}</summary>
@@ -1108,7 +1115,7 @@ function App({accountMenu}) {
 {m.skill==='office_redline'?<WordReviewResult message={m}/>:<details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>}
 {!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
         </ChatScroll>
-        <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
+        <SkillActivity tool={currentTool} steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>
         {!privateMode&&<MessageQueue queue={outbox} dispatch={changeQueue} sending={activeRun.current?.queuedId}/>}
         {ruleControls && skippedRules.length > 0 && <div className="memory-notice" role="status">
@@ -1124,8 +1131,9 @@ function App({accountMenu}) {
           input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit}
           busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent}
           availableAgents={availableAgents} onAgent={chooseAgent} plainModel={plainModel}
+          api={api} guides={[...(workspace.guides||[]),...(workspace.starter_guides||[])]}
           allowTeam={!privateMode && chatMode && !usingDeveloper} agents={teamAgents}
-          send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+          send={privateMode ? (task, {files}) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
         {freshChat && !privateMode && !clientDraft && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
         </div>
         {resultPanel&&<ResultPanel key={resultPanel.file?.id||resultPanel.message.id||resultPanel.url}

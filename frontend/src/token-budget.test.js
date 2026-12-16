@@ -35,3 +35,11 @@ test('server masking and team requests include additional calls without opening 
   assert.equal(estimateTokens({draft,files:[file,file],contract:file}),3 * base + 3000);
   assert.ok(estimateTokens({draft:'',photos:1}) > base);
 });
+
+test('one-time guides count towards the main request only, including with a team',()=>{
+  const guides=[{instruction_bytes:181},{instruction_bytes:12}];
+  for(const plan of [{draft:'Проверь'},{draft:'Проверь',contract:{size:8192}}]) {
+    assert.equal(estimateTokens({...plan,guides})-estimateTokens(plan),65);
+  }
+  assert.ok(estimateTokens({draft:'',guides})>=65);
+});

@@ -1,0 +1,64 @@
+// Display only phases reported by the running task. A phase describes activity,
+// never a model's internal reasoning or the contents of a tool call.
+export const stageLabels = {
+  thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
+  web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',
+  legal_search:'Ищу акты в Верховном Суде и КАД', legal_verify:'Сверяю цитаты с решениями',
+  legal_word:'Собираю подборку в Word', legal_practice_report:'Подбираю судебную практику',
+  garant_search:'Ищу документы в ГАРАНТе', garant_info:'Проверяю реквизиты в ГАРАНТе', garant_excerpt:'Читаю текст в ГАРАНТе',
+  office_list:'Проверяю список файлов', office_read:'Читаю документ', office_create:'Готовлю документ',
+  office_edit:'Редактирую документ', office_compare:'Сравниваю документы',
+  office_redline:'Вношу правки в Word', office_compare_redline:'Сравниваю версии Word',
+  presentation_create:'Готовлю презентацию', presentation_illustrating:'Создаю иллюстрации',
+  presentation_layout:'Оформляю слайды', image_generate:'Создаю изображение',
+  folder_search:'Ищу по смыслу в папке', folder_reading:'Читаю документ целиком',
+  folder_analyzing:'Проверяю разделы документа', folder_synthesizing:'Сопоставляю выводы',
+  folder_documents:'Смотрю документы в папке', smart_folder_read:'Читаю умную папку',
+  folder_analyze:'Изучаю документ', folder_index:'Индексирую документ',
+  knowledge_search:'Ищу в базе знаний', knowledge_index:'Добавляю в базу знаний', knowledge_list:'Проверяю базы знаний',
+  knowledge_forget:'Обновляю базу знаний', dialog_search:'Ищу в диалогах',
+  contract_team:'Сверяю договор с приложениями', delegate_tasks:'Работаю с помощниками',
+  load_guide:'Читаю инструкцию навыка', imap_read:'Читаю почту', caldav_read:'Смотрю календарь',
+  schedule_save:'Настраиваю расписание', schedule_list:'Проверяю расписание', schedule_control:'Меняю расписание',
+};
+
+export function phaseLabel(phase) {
+  if (Object.hasOwn(stageLabels,phase)) return stageLabels[phase];
+  if (/^[123]\/3 · /.test(phase)) return phase; // Local privacy workflow.
+  if (phase?.startsWith('mcp_')) return 'Обращаюсь к инструменту MCP';
+  return phase ? 'Выполняю действие · '+phase.replaceAll('_',' ') : 'Думаю';
+}
+
+// Use identical transitions for live messages and a reconnected stream.
+export function activityPhase(event) {
+  if (event.type==='phase'||event.type==='snapshot') return event.phase;
+  if (event.type==='skill_start') return event.skill;
+  if (event.type==='delta') return 'writing';
+  if (event.type==='confirmation') return 'waiting';
+  if (event.type==='word_preflight') return 'office_redline';
+  if (['skill_result','confirmation_result','clarification'].includes(event.type)) return 'analysis';
+  return null;
+}
+
+export function activityText({active, stopping, reconnecting, outcome}, phase) {
+  if (stopping) return 'Останавливаю';
+  if (reconnecting) return 'Восстанавливаю связь';
+  if (active) return phaseLabel(phase);
+  if (outcome==='error') return 'Ошибка выполнения';
+  if (outcome==='stopped') return 'Остановлено';
+  return 'Готово';
+}
+
+const plurals = new Intl.PluralRules('ru');
+export function phaseCount(count) {
+  return count+' '+({one:'этап',few:'этапа'}[plurals.select(count)]||'этапов');
+}
+
+// A hostname is enough context for navigation, never include the query or credentials.
+export function currentSite(tool) {
+  if(tool?.skill!=='web_read'||typeof tool.input?.url!=='string')return '';
+  try {
+    const url=new URL(tool.input.url);
+    return ['https:','http:'].includes(url.protocol)?url.hostname.replace(/^www\./,''):'';
+  }catch{return '';}
+}

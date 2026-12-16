@@ -1,6 +1,8 @@
 import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
 import ComposerTools from './ComposerTools';
+import GuideChips from './GuideChips';
+import {maxGuides} from './agent-mention';
 import {useAgentPicker} from './AgentPicker';
 import TokenBudget from './TokenBudget';
 import {estimateTokens} from './token-budget';
@@ -70,8 +72,16 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
+ const [selectedGuides,setSelectedGuides]=useState([]);
+ useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
+ function addGuide(name) {
+   const guide=guides.find(item=>item.name===name);
+   if(!guide||privateMode||selectedGuides.length>=maxGuides||selectedGuides.some(item=>item.name===name))return false;
+   setSelectedGuides([...selectedGuides,guide]);
+   return true;
+ }
  const [images,setImages]=useState(()=>initialFiles.filter(isImageFile));
  const [files,setFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
  const [loading,setLoading]=useState(false);
@@ -105,6 +115,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
  const activeAgent=!privateMode&&availableAgents.find(item=>item.name===agent?.name);
  const toolsDisabled=busy||loading||dictating||clarifying;
  const assistant=useAgentPicker({
+  guides:privateMode?null:guides,selectedGuides:selectedGuides.map(item=>item.name),onGuide:addGuide,
   field:messageField,agents:availableAgents,current:activeAgent?.name,plainModel,
   disabled:privateMode||toolsDisabled||webBusy,input,setInput,onAgent,
  });
@@ -121,7 +132,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
     setImages(current=>[...current,...photos]);
     setFiles(current=>[...current,...documents]);
   },
-  hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length),
+  hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length||selectedGuides.length),
   insert(text,file,page){
    if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
    if(file&&privateMode){reportError(Error('В приватный запрос можно добавить только локальный документ.'));return false;}
@@ -138,6 +149,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
  const teamBlocked=team&&(!contract||!!images.length||agent?.model?.startsWith('demo:'));
  const serverMask=privateMode&&!!privacyConnection?.connection;
  const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,files:enqueue?[]:files,
+  guides:enqueue||privateMode?[]:selectedGuides,
   photos:enqueue?0:images.length,contract:!enqueue&&team&&contract});
  useEffect(()=>{
   const controller=new AbortController();
@@ -293,10 +305,12 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
    return;
   }
   const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
-  if(await send(task,images,web,files,files.length>0&&wordReport,null,teamPlan)===false)return;
+  if(await send(task,{images,currentWeb:web,files,wordReport:files.length>0&&wordReport,
+    team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
+  setSelectedGuides([]);
   setTranscripts([]);setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
- return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')} onSubmit={submit}>
+ return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
   {privateMode&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
     {privacyConnection?.connection
       ? <span>Исходный текст получит {privacyModel} через aiagent · {privacyConnection.origin}
@@ -353,7 +367,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
    </div>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
-  {!privateMode&&(activeAgent||web||team||assistant.pending)&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
+  {!privateMode&&!enqueue&&(activeAgent||web||team||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
    {assistant.pending?<span role="status">Подключаю агента…</span>:activeAgent&&<span className="composer-agent">
     <button type="button" disabled={locked||webBusy} title={activeAgent.display_name+' · Выбрать другого агента'}
       aria-label={'Сменить агента · '+activeAgent.display_name} onClick={assistant.browse}>
@@ -362,6 +376,8 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
     <button type="button" disabled={locked||webBusy} title="Вернуться к обычному чату"
       aria-label="Отключить агента" onClick={()=>assistant.choose('')}><X size={14}/></button>
    </span>}
+   {!busy&&!!selectedGuides.length&&<GuideChips api={api} guides={selectedGuides} disabled={locked}
+     remove={name=>setSelectedGuides(current=>current.filter(g=>g.name!==name))}/>}
    {web&&<button type="button" disabled={locked||webBusy} aria-label="Выключить веб-поиск" onClick={()=>setWeb(false)}>
     <Globe size={14}/>Веб<X size={13}/></button>}
    {team&&!enqueue&&<button type="button" disabled={locked} aria-label="Выключить командную проверку" onClick={()=>setTeam(false)}>
@@ -372,12 +388,12 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
    readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
    placeholder={enqueue?"Напишите следующий запрос…":privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":
-    activeAgent?"Напишите сообщение…":"Напишите сообщение или выберите агента через @…"} rows={1}
+    activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}
    }}/>
-  {enqueue&&<div className="queue-actions">
+  {enqueue&&(input.trim()||clarifying)&&<div className="queue-actions">
    {clarifying?<span role="status">Уточнение ожидает следующего шага…</span>:<>
     <button type="submit" disabled={!input.trim()} title="Отправить после успешного ответа · Enter"><ListPlus size={16}/>В очередь</button>
     {clarify&&<button type="button" disabled={!input.trim()} onClick={()=>sendWhileBusy(clarify)}
@@ -401,7 +417,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
    </ComposerAttachments>
    <ComposerTools disabled={locked} privateMode={privateMode} allowTeam={allowTeam}
      web={web} webBusy={webBusy} setWeb={setWeb} team={team} setTeam={setTeam}
-     activeAgent={activeAgent?.display_name} openAgents={assistant.browse}
+     activeAgent={activeAgent?.display_name} openAgents={assistant.browse} openGuides={assistant.browseGuides}
      openPrompts={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}/>
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}

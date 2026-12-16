@@ -10,6 +10,7 @@ from pydantic import Field
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.pool import effective_providers
+from superagent.gateway.chat_guides import instruction_info
 from superagent.gateway.markdown import Guide, as_markdown, markdown_fields
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.template_catalog import CATALOG
@@ -97,6 +98,16 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
             if not guide:
                 raise HTTPException(404, 'Навык не найден')
             return guide.model_dump(by_alias=True)
+
+    @app.get('/api/chat/guides/{name}')
+    def preview_chat_guide(name: str):
+        headers = {'Cache-Control': 'private, no-store'}
+        try:
+            guide = service.registry.chat_guides([name])[name]
+        except ValueError:
+            raise HTTPException(404, 'Навык недоступен. Обновите список навыков.', headers=headers) from None
+        return JSONResponse({'name': name, 'description': guide.description, 'instructions': guide.instructions,
+                             **instruction_info(guide.instructions)}, headers=headers)
 
     @app.put('/api/guides/{name}')
     def save_guide(name: str, guide: Guide, create_only: bool = False, expected: int | None = None):

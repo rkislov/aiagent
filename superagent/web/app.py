@@ -19,7 +19,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
@@ -27,6 +27,7 @@ from starlette.requests import ClientDisconnect
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
 from superagent.core.chat_connections import CONNECTIONS
+from superagent.gateway.chat_guides import instruction_info, starter_catalog
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.versions import VersionConflict, check_version
 from superagent.shared_agents import AudienceDraft, PublicationDraft
@@ -74,8 +75,14 @@ class WebSetting(StrictModel):
     memory_enabled: bool | None = None
 
 
+ChatGuideName = Annotated[str, Field(pattern=r'^(?:starter:)?[a-z][a-z0-9_-]{0,63}$')]
+InstructionHash = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+
+
 class ChatRequest(StrictModel):
     developer_template: bool = False
+    selected_guides: list[ChatGuideName] = Field(default_factory=list, max_length=3)
+    selected_guide_hashes: dict[ChatGuideName, InstructionHash] = Field(default_factory=dict, max_length=3)
     excluded_rules: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]] = Field(default_factory=list, max_length=100)
     reasoning: bool | None = None
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
@@ -98,6 +105,20 @@ class ChatRequest(StrictModel):
     contract_team: ContractTeamSelection | None = None
     legal_practice: PracticeRequest | None = None
     garant_browser: bool = False
+
+    @field_validator('selected_guides')
+    @classmethod
+    def unique_guides(cls, names):
+        if len(set(names)) != len(names):
+            raise ValueError('Выберите разные навыки.')
+        return names
+
+    @field_validator('selected_guide_hashes')
+    @classmethod
+    def selected_hashes(cls, hashes, info: ValidationInfo):
+        if hashes.keys() - set(info.data.get('selected_guides', ())):
+            raise ValueError('Укажите версии только для выбранных навыков.')
+        return hashes
 
     @field_validator("images")
     @classmethod
@@ -1139,9 +1160,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
-                    "guides": [g.model_dump(by_alias=True, exclude={'instructions'}) for g in service.registry.guides.values()] + [
+                    "starter_guides": starter_catalog(),
+                    "guides": [dict(g.model_dump(by_alias=True, exclude={'instructions'}),
+                                    **instruction_info(g.instructions))
+                               for g in service.registry.guides.values()] + [
                         dict(name=key, title=row['name'], author=row['author'], description=row['description'],
-                             **{'always-apply':row['always-apply']}) for key,row in service.registry.team_guides().items()],
+                             **instruction_info(row['instructions']),
+                             **{'always-apply':row['always-apply']}) for key,row in service.registry.team_guides().items()
+                        if key not in service.registry.guides],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
@@ -1541,6 +1567,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        if draft.selected_guides:
+            if (draft.quick_action or draft.legal_practice or getattr(request.state, 'client_token', None)
+                    or getattr(request.state, 'masked_document', False) or getattr(request.state, 'code_mode', None)
+                    or getattr(request.state, 'word_file', None) or getattr(request.state, 'user', {}).get('word')):
+                raise ValueError('Разовый выбор навыков доступен только в обычном веб-чате.')
+            # Fail before allocating a session, starting a run or consuming the user’s budget.
+            await run_in_threadpool(service.registry.chat_guides, draft.selected_guides, draft.selected_guide_hashes)
         has_photos = bool(draft.images or draft.photo_ids)
         if draft.images and draft.photo_ids:
             raise ValueError('Передайте фотографии одним способом.')
@@ -1740,9 +1773,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 if masked_document:
                     run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, chat_attachments=chat_attachments, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, chat_attachments=chat_attachments, selected_guides=draft.selected_guides, selected_guide_hashes=draft.selected_guide_hashes, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
                 else:
-                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, source=source, chat_attachments=chat_attachments, garant_browser=garant_browser, take_clarification=take)
+                    run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, source=source, chat_attachments=chat_attachments, selected_guides=draft.selected_guides, selected_guide_hashes=draft.selected_guide_hashes, garant_browser=garant_browser, take_clarification=take)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():

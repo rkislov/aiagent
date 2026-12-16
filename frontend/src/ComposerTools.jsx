@@ -1,10 +1,10 @@
 import React, {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Bot, Globe, Library, SlidersHorizontal, UsersRound} from 'lucide-react';
+import {Bot, Globe, Library, NotebookText, SlidersHorizontal, UsersRound} from 'lucide-react';
 import {useComposerPopup} from './useComposerPopup';
 
 export default function ComposerTools({disabled, privateMode, allowTeam, web, webBusy, setWeb, team,
-  setTeam, openPrompts, openAgents, activeAgent}) {
+  setTeam, openPrompts, openAgents, openGuides, activeAgent}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null), menu = useRef(null), startLast = useRef(false);
   const id = useId();
@@ -72,6 +72,10 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
           onClick={() => {close();openAgents();}}>
           <Bot size={17}/><span>Выбрать агента{activeAgent && <small title={activeAgent}>{activeAgent}</small>}</span>
           <kbd aria-hidden="true">@</kbd>
+        </button>}
+        {!privateMode && <button type="button" role="menuitem" tabIndex={-1} aria-label="Добавить навык" disabled={webBusy}
+          onClick={() => {close();openGuides();}}>
+          <NotebookText size={17}/><span>Добавить навык<small>Только для этого запроса</small></span><kbd aria-hidden="true">$</kbd>
         </button>}
         <button type="button" role="menuitem" tabIndex={-1} aria-label="Библиотека промптов" onClick={() => {close();openPrompts();}}>
           <Library size={17}/><span>Библиотека промптов</span><kbd aria-hidden="true">/</kbd>
