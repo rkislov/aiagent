@@ -7,9 +7,10 @@ from uuid import uuid4
 
 import httpx
 
-from superagent.core.budgets import BudgetExceeded, estimate_tokens, model_call
+from superagent.core.budgets import estimate_tokens, model_call
+from superagent.core.model_calls import completed_message
 from superagent.core.operations import capture_usage, token_usage
-from .base import TRANSIENT_STATUSES, ProviderError, check_response, stream_with_usage
+from .base import TRANSIENT_STATUSES, ProviderError, check_response, retry_same_model, stream_error, stream_with_usage
 from .connection import model_connection
 
 
@@ -26,12 +27,7 @@ class OpenAIProvider:
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         with closing(self.stream(messages, tools)) as events:
             result = next(event for event in events if event["type"] == "message")
-            if result.get("truncated"):
-                text = result["message"].get("content") or ""
-                if not text:
-                    raise BudgetExceeded("Достигнут лимит длины ответа модели.")
-                return {"role": "assistant", "content": "Ответ неполный. Достигнут лимит длины.\n\n" + text}
-            return result["message"]
+            return completed_message(result)
 
     def stream(self, messages: list[dict], tools: list[dict]):
         with model_call(self.budget_operations, (messages, tools), output_limit=self.output_limit) as ticket:
@@ -80,7 +76,7 @@ class OpenAIProvider:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         url = f"{self.base_url}/chat/completions"
         # chat-latest can fail when opening the stream while its JSON response still works.
-        use_json_on_500 = hostname == "api.openai.com" and self.model == "chat-latest"
+        use_json_on_500 = retry_same_model() and hostname == "api.openai.com" and self.model == "chat-latest"
         retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
         content, calls, counts = "", {}, None
         truncated = False
@@ -97,7 +93,7 @@ class OpenAIProvider:
                                 break
                             data = json.loads(raw)
                             if "error" in data:
-                                raise ProviderError("Provider reported a streaming error")
+                                raise stream_error("Provider reported a streaming error", data["error"])
                             counts = token_usage(data.get("usage")) or counts
                             for choice in data.get("choices", [])[:1]:
                                 truncated |= choice.get("finish_reason") == "length"

@@ -189,6 +189,7 @@ class BrowserRunEvents:
         self.partial = []
         self.length = 0
         self.terminal = None
+        self.routing = None
 
     def clarify(self, text):
         with self.lock:
@@ -212,6 +213,8 @@ class BrowserRunEvents:
         with self.lock:
             self.position += 1
             self.events.append(event)
+            if event.get('routing'):
+                self.routing = event['routing']
             kind = event['type']
             if kind == 'delta':
                 self.phase = 'writing'
@@ -245,7 +248,8 @@ class BrowserRunEvents:
             if after < start:
                 # A new reader or a tab that fell behind the ring buffer.
                 batch = [self.terminal] if self.terminal else [
-                    {'type': 'snapshot', 'phase': self.phase, 'text': ''.join(self.partial), 'team': self.team}]
+                    {'type': 'snapshot', 'phase': self.phase, 'text': ''.join(self.partial), 'team': self.team,
+                     **({'routing': self.routing} if self.routing else {})}]
             else:
                 batch = list(self.events)[after-start:] if after != self.position else []
             return {'events': batch, 'cursor': self.position, 'done': finished.is_set(),
@@ -1902,19 +1906,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     job.begin()
                 provider = override
                 if route:
-                    dispatch_admin = admin
-                    if queued and auth:
-                        user = (auth.session_owner(recovery.recovery['session_hash']) if recovery
-                                else auth.user(request.cookies.get('session')))
-                        if not user or user['id'] != request.state.user['id']:
-                            cancellation.set()
-                            return
-                        dispatch_admin = bool(user.get('admin'))
-                        auth.service(user)  # refresh the shared pool before dispatch
-                    provider = model_routing.routed_provider(service.config, route, draft.model,
-                                                              dispatch_admin, trusted_only)
-                    if draft.reasoning is not None:
-                        provider.reasoning = draft.reasoning
+                    plan = model_routing.ModelPlan(
+                        service, route, cancellation, auth=auth, request=request,
+                        agent='privacy_mac' if masked_document else draft.agent or 'plain_chat',
+                        trusted_only=trusted_only, reasoning=draft.reasoning, recovery=recovery,
+                        session_id=None if masked_document else draft.session_id)
+                    provider = plan.start()
+                    cancellation.model_plan = plan
                 images = draft.images
                 if photo_store is not None:
                     images = []
@@ -1938,8 +1936,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for event in run:
                         if cancellation.is_set():
                             break
-                        if route and event['type'] in ('session', 'done'):
-                            event = {**event, 'routing': route['receipt']}
+                        if route and event['type'] in ('session', 'done', 'error'):
+                            event = {**event, 'routing': cancellation.model_route}
                         if event['type'] == 'clarification' and job:
                             # A new clarification may already have arrived. Don't erase it.
                             job.update("request=CASE WHEN json_extract(request,'$.pending_note')=? "
@@ -1960,8 +1958,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             except ActiveRunError as exc:
                 emit({'type': 'error', 'error': str(exc), 'code': 'active_run'})
             except Exception as exc:
-                emit({"type": "error", "error": service.audit.redact(str(exc))})
+                emit({"type": "error", "error": service.audit.redact(str(exc)),
+                      **({'routing': cancellation.model_route} if route else {})})
             finally:
+                # The poll handle can outlive the request. Release the live provider and session.
+                cancellation.model_plan = None
                 with pending_lock:
                     for id_ in ids:
                         pending.pop(id_, None)

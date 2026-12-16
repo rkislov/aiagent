@@ -2,6 +2,7 @@ import {strFromU8, unzipSync} from 'fflate';
 import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
 import {readPollingEvents} from './stream.js';
+import {routeFromEvent} from './route-status.js';
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const OFFICE_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -74,7 +75,7 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, reasoning, routing, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
@@ -123,7 +124,13 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
       await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});
       signal.throwIfAborted();
     }
+    if(receipt) onRoute?.(receipt);
     await poll(run.id, event => {
+      const current = routeFromEvent(receipt, event);
+      if (current && current!==receipt) {
+        receipt = current;
+        onRoute?.(receipt);
+      }
       if (event.type === 'error') throw Error(event.error || 'Ошибка модели анализа.');
       if (event.type === 'cancelled') throw Error('Операция остановлена.');
       if (event.type === 'done') answer = event.content || '';

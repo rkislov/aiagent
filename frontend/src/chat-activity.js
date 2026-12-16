@@ -1,6 +1,9 @@
+import {routeFromEvent,routeSwitches} from './route-status.js';
+
 // Display only phases reported by the running task. A phase describes activity,
 // never a model's internal reasoning or the contents of a tool call.
 export const stageLabels = {
+  model_switch:'Переключаю модель',
   queued:'В очереди', thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
   web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',
   legal_search:'Ищу акты в Верховном Суде и КАД', legal_verify:'Сверяю цитаты с решениями',
@@ -24,6 +27,7 @@ export const stageLabels = {
 };
 
 export function phaseLabel(phase) {
+  if (phase?.kind==='model_switch') return phase.from+' → '+phase.to+' · '+phase.reason;
   if (Object.hasOwn(stageLabels,phase)) return stageLabels[phase];
   if (/^[123]\/3 · /.test(phase)) return phase; // Local privacy workflow.
   if (phase?.startsWith('mcp_')) return 'Обращаюсь к инструменту MCP';
@@ -32,6 +36,7 @@ export function phaseLabel(phase) {
 
 // Use identical transitions for live messages and a reconnected stream.
 export function activityPhase(event) {
+  if (event.type==='model_switch') return 'model_switch';
   if (event.type==='phase'||event.type==='snapshot') return event.phase;
   if (event.type==='skill_start') {
     if (event.skill==='office_create' && event.input?.format==='docx') return 'office_word_layout';
@@ -48,7 +53,17 @@ export function activityPhase(event) {
 // so reconnecting or the final event cannot add a duplicate step.
 export function nextActivity(activity,event) {
   const phase=activityPhase(event);
-  const steps=phase && activity.steps.at(-1)!==phase ? [...activity.steps,phase] : activity.steps;
+  let steps=activity.steps;
+  const changes=event.routing && routeSwitches(routeFromEvent(null,event));
+  if (changes?.length) {
+    // Snapshots and terminal events can include switches skipped during a disconnect.
+    const seen=steps.filter(step=>step?.kind==='model_switch').length;
+    if (changes.length>seen) {
+      if (steps.at(-1)==='model_switch') steps=steps.slice(0,-1);
+      steps=[...steps,...changes.slice(seen).map(change=>({kind:'model_switch',...change}))];
+    }
+  }
+  if (phase && steps.at(-1)!==phase && !(phase==='model_switch' && changes?.length)) steps=[...steps,phase];
   const wordGuideTitle=(event.type==='phase'||event.type==='snapshot'||event.type==='done')
     && typeof event.word_guide_title==='string' && event.word_guide_title
     ? event.word_guide_title : activity.wordGuideTitle;
@@ -58,6 +73,7 @@ export function nextActivity(activity,event) {
 export function activityText({active, stopping, reconnecting, outcome}, phase) {
   if (stopping) return 'Останавливаю';
   if (reconnecting) return 'Восстанавливаю связь';
+  if (active && phase?.kind==='model_switch') return 'Перехожу на '+phase.to+' · '+phase.reason;
   if (active) return phaseLabel(phase);
   if (outcome==='error') return 'Ошибка выполнения';
   if (outcome==='stopped') return 'Остановлено';

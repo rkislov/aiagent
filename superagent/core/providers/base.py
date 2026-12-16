@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import re
+import socket
+import ssl
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from typing import Protocol
+
+import httpx
 
 from .connection import wait_to_retry
 
@@ -21,6 +26,73 @@ class ProviderError(RuntimeError):
 
 
 TRANSIENT_STATUSES = {500, 502, 503, 504, 529}
+_failover = ContextVar('model_failover', default=False)
+
+
+@contextmanager
+def failover_attempt():
+    """Let the router choose the next model instead of retrying this one."""
+    token = _failover.set(True)
+    try:
+        yield
+    finally:
+        _failover.reset(token)
+
+
+def retry_same_model():
+    return not _failover.get()
+
+
+class TransientStreamError(ProviderError):
+    """The provider reported temporary failure inside a successful HTTP response."""
+
+
+def stream_error(message, error):
+    # Never copy untrusted error details or treat an SSE error as an HTTP rejection
+    # (the latter would release the token reservation for an accepted request).
+    if isinstance(error, dict):
+        transient = ('server_error', 'overloaded_error', 'rate_limit_error', 'rate_limit_exceeded')
+        codes = [error[key] for key in ('code', 'type') if error.get(key) is not None]
+        if codes and all(code in transient for code in codes):
+            return TransientStreamError(message)
+    return ProviderError(message)
+
+
+def failover_reason(exc: BaseException) -> str | None:
+    """Allow only known temporary failures. The caller checks the output boundary."""
+    if isinstance(exc, TransientStreamError):
+        return 'Временная ошибка потока ответа'
+    # Local policy failures such as BudgetExceeded also subclass ProviderError.
+    if type(exc) is ProviderError and exc.status is None and exc.__cause__ is not None:
+        # Adapters deliberately wrap transport errors in a user-safe ProviderError.
+        exc = exc.__cause__
+    if type(exc) is ProviderError or isinstance(exc, httpx.HTTPStatusError):
+        status = exc.status if type(exc) is ProviderError else exc.response.status_code
+        if type(status) is not int:
+            return None
+        if status == 408:
+            return 'Истекло время ожидания (HTTP 408)'
+        if status == 429:
+            return 'Сервис ограничил запросы (HTTP 429)'
+        if status in TRANSIENT_STATUSES:
+            return f'Сервис временно недоступен (HTTP {status})'
+        return None
+
+    # Both HTTPX and httpcore wrap TLS failures as generic connection errors.
+    cause = exc
+    for _ in range(8):
+        if isinstance(cause, (ssl.SSLError, PermissionError)):
+            return None
+        cause = cause.__cause__ or cause.__context__
+        if cause is None:
+            break
+    else:
+        return None
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return 'Истекло время ожидания ответа'
+    if isinstance(exc, (httpx.NetworkError, httpx.RemoteProtocolError, ConnectionError, socket.gaierror)):
+        return 'Ошибка соединения с моделью'
+    return None
 
 
 def check_response(response):
@@ -45,7 +117,8 @@ def stream_model_response(client, url, *, body, headers, retry_statuses=TRANSIEN
     for attempt in range(2):
         with client.stream('POST', url, json=body, headers=headers) as response:
             retry_after = response.headers.get('retry-after', '1')
-            if attempt or response.status_code not in retry_statuses or retry_after not in ('0', '1', '2', '3'):
+            if (attempt or not retry_same_model() or response.status_code not in retry_statuses
+                    or retry_after not in ('0', '1', '2', '3')):
                 check_response(response)
                 yield response
                 return

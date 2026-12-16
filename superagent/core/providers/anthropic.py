@@ -4,7 +4,7 @@ from uuid import uuid4
 import httpx
 
 from superagent.core.operations import token_count, token_usage
-from .base import ProviderError, stream_model_response
+from .base import ProviderError, stream_error, stream_model_response
 from .connection import model_connection
 from .openai import OpenAIProvider
 
@@ -58,7 +58,7 @@ class AnthropicProvider(OpenAIProvider):
                             continue
                         data = json.loads(line[5:])
                         if data["type"] == "error":
-                            raise ProviderError("Anthropic reported a streaming error")
+                            raise stream_error("Anthropic reported a streaming error", data.get("error"))
                         if data["type"] == "message_start":
                             usage.update(data["message"].get("usage") or {})
                         elif data["type"] == "message_delta":

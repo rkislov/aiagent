@@ -176,6 +176,10 @@ class Operations:
                                 frozen = dict(versions or {})
                                 frozen['guides'] = {**frozen.get('guides', {}), key: STARTERS[key].version}
                                 self.write('INSERT OR REPLACE INTO run_versions VALUES (?,?)', (run_id, json.dumps(frozen)))
+                    elif kind == 'model_switch':
+                        model = event['routing']['model']
+                        self.write('UPDATE runs SET model=?,updated=? WHERE id=?', (model, now().isoformat(), run_id))
+                        status, phase, detail = 'running', 'thinking', event['routing']['switches'][-1]['reason']
                     elif kind == 'confirmation':
                         status, phase = 'waiting', 'confirmation'
                         detail = event.get('tool_title') or event['skill']

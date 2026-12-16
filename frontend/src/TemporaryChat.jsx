@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
-import {priorities, RouteReceipt} from './AutoRouting';
+import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
 import Markdown from './Markdown';
 import TokenBudget, {useTokenBudget} from './TokenBudget';
 import {contextTokens, estimateTokens} from './token-budget';
@@ -16,9 +16,10 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   const [stage,setStage]=useState(''), [error,setError]=useState('');
   const [selection,setSelection]=useState(initialRouting?'auto/'+initialRouting.priority:initialModel);
   const [inheritedTrust]=useState(!!initialRouting?.trusted_only);
+  const [failover,setFailover]=useState(initialRouting?.failover!==false);
   const [privacy,setPrivacy]=useState(initialPrivate);
   const routing=selection?.startsWith('auto/')?{
-    priority:selection.slice(5),trusted_only:privacy||inheritedTrust
+    priority:selection.slice(5),trusted_only:privacy||inheritedTrust,failover
   }:null;
   const model=routing?initialModel:selection;
   const [connection,setConnection]=useState(null);
@@ -133,7 +134,10 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       {!history.length?<div className="temp-welcome"><Clock3 size={34}/><h2>Чат на один час</h2>
         <p>Переписка и текст файлов останутся во вкладке до закрытия чата, перезагрузки или истечения часа. В истории, поиске и библиотеке они не появятся.</p>
         <p>Модель получит текст из TXT или DOCX и до 20 последних пар сообщений. Выберите модель или приоритет «Авто» и режим обезличивания до первого сообщения.</p>
-        {routing&&<p>Для каждого сообщения модель выбирается заново.{routing.trusted_only&&' Только доверенные модели.'}</p>}
+        {routing&&<>
+          <p>Для каждого сообщения модель выбирается заново.{routing.trusted_only&&' Только доверенные модели.'}</p>
+          <FailoverOption checked={failover} busy={busy} onChange={setFailover}/>
+        </>}
       </div>:history.map((turn,i)=><div className="temp-turn" key={i}>
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
         {turn.routing&&<RouteReceipt route={turn.routing}/>}

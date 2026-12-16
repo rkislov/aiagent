@@ -1,4 +1,4 @@
-"""Resolve a chat route once. A queued job may only resume on that connection."""
+"""Pin eligible chat connections at admission. Revalidate each before use."""
 import hashlib
 import json
 import re
@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from superagent.core.budgets import estimate_tokens
+from superagent.core.cancellation import RunCancelled
 from superagent.core.model_routing import choose_model, model_rates
 from superagent.core.model_timings import read_timings
 from superagent.core.providers import factory
@@ -19,6 +20,7 @@ from superagent.gateway.models import StrictModel
 class RoutingPolicy(StrictModel):
     priority: Literal['balanced', 'quality', 'cost', 'speed'] = 'balanced'
     trusted_only: bool = Field(default=False, strict=True)
+    failover: bool = Field(default=True, strict=True)
 
 
 _VISION = re.compile(r'(?:^|[/:_-])(?:gpt-4o|gpt-4\.1|gpt-5|chat-latest|claude-(?:3|sonnet|opus|haiku)|'
@@ -79,7 +81,11 @@ def select_route(service, draft, agent, admin, masked, task):
     intent = ('contract_team' if draft.contract_team
               else 'word' if draft.word_report or draft.editor_rewrite else draft.artifact_kind or '')
     tokens = estimate_tokens([history, agent.instructions if agent else '', draft.message]) + 1024 * photos
-    return route_for_task(service, policy.model_copy(update={'trusted_only': trusted_only}), admin=admin,
+    policy = policy.model_copy(update={
+        'trusted_only': trusted_only,
+        'failover': policy.failover and not (draft.contract_team or draft.quick_action),
+    })
+    return route_for_task(service, policy, admin=admin,
                           task=task, tokens=tokens, files=len(draft.files), photos=photos,
                           needs_vision=bool(needs_vision), reasoning_toggle=draft.reasoning is not None, intent=intent)
 
@@ -108,19 +114,118 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
         _, model = ref.split(':', 1)
         candidates.append(dict(model=ref, rate=model_rates(endpoint, model), reasoning=reasoning,
                                quality=rule.quality, speed_ms=rule.speed_ms, **timings.get(ref, {})))
-    receipt = choose_model(candidates, text=task, input_tokens=tokens, priority=policy.priority,
-                           files=files, photos=photos, intent=intent)
-    ref = receipt['model']
-    endpoint, _, trusted, vision, reasoning = options[ref]
-    receipt.update(trusted_only=trusted_only, trusted=trusted)
-    return dict(receipt=receipt, binding=_binding(ref, endpoint, trusted, vision, reasoning))
+    # Freeze a bounded plan, including endpoint identity and the exact capability checks.
+    # An admin adding a connection later cannot silently add it to an in-flight turn.
+    ranked = []
+    while candidates and len(ranked) < (3 if policy.failover else 1):
+        receipt = choose_model(candidates, text=task, input_tokens=tokens, priority=policy.priority,
+                               files=files, photos=photos, intent=intent)
+        ref = receipt['model']
+        endpoint, _, trusted, vision, reasoning = options[ref]
+        receipt.update(trusted_only=trusted_only, trusted=trusted, failover=policy.failover,
+                       candidate_count=len(options), switches=[])
+        ranked.append(dict(receipt=receipt, binding=_binding(ref, endpoint, trusted, vision, reasoning)))
+        # Aliases of the same upstream model are not a second destination.
+        identity = _identity(ref, options)
+        candidates = [m for m in candidates if _identity(m['model'], options) != identity]
+    primary, *backups = ranked
+    primary['receipt']['fallback_count'] = len(backups)
+    return dict(**primary, backups=backups)
 
 
-def routed_provider(config, route, model, admin, trusted_only):
-    """Revalidate the pinned endpoint at dispatch. Never try another model on failure."""
+def _identity(ref, options):
+    endpoint = options[ref][0]
+    return endpoint.type, endpoint.base_url.rstrip('/'), ref.partition(':')[2]
+
+
+class RouteChanged(ValueError):
+    """An admitted route no longer has the binding or privileges it had at selection."""
+
+
+def _approved_endpoint(config, route, model, admin, trusted_only):
+    """Revalidate the pinned endpoint at dispatch without reranking the pool."""
     for ref, endpoint, _, trusted, vision, reasoning in _options(config, admin):
         if (ref == model == route['receipt']['model'] and (not trusted_only or trusted)
                 and route['binding'] == _binding(ref, endpoint, trusted, vision, reasoning)):
-            name, model_id = ref.split(':', 1)
-            return factory.configured_provider(name, endpoint, model_id, config)
-    raise ValueError('Настройки выбранной модели изменились. Проверьте подключение и повторите запрос.')
+            return endpoint
+    raise RouteChanged('Настройки выбранной модели изменились. Проверьте подключение и повторите запрос.')
+
+
+def routed_provider(config, route, model, admin, trusted_only):
+    endpoint = _approved_endpoint(config, route, model, admin, trusted_only)
+    name, model_id = model.split(':', 1)
+    return factory.configured_provider(name, endpoint, model_id, config)
+
+
+class ModelPlan:
+    def __init__(self, service, route, cancelled, *, auth, request, agent, trusted_only,
+                 reasoning=None, session_id=None, recovery=None):
+        self.service = service
+        self.route = route
+        self.cancelled = cancelled
+        self.auth = auth
+        self.request = request
+        self.agent = agent
+        self.trusted_only = trusted_only
+        self.reasoning = reasoning
+        self.session_id = session_id
+        self.recovery = recovery
+
+    def _refresh_access(self):
+        self.check_active()
+        admin = True
+        if self.auth:
+            # Always check the original user and refresh the admin pool. In particular
+            # never rely on the role stored when an earlier provider started waiting.
+            user = (self.auth.session_owner(self.recovery.recovery['session_hash']) if self.recovery
+                    else self.auth.user(self.request.cookies.get('session')))
+            if not user or user['id'] != self.request.state.user['id']:
+                self.cancelled.set()
+                raise RunCancelled()
+            admin = bool(user.get('admin'))
+            self.auth.service(user)
+        return admin
+
+    def check_dispatch(self):
+        # Consent or a tool call can take minutes. Keep the original destination
+        # and fail closed if permissions or the endpoint changed in the meantime.
+        admin = self._refresh_access()
+        _approved_endpoint(self.service.config, self.route, self.route['receipt']['model'],
+                           admin, self.trusted_only)
+
+    def _resolve(self, entry):
+        admin = self._refresh_access()
+        provider = routed_provider(self.service.config, entry, entry['receipt']['model'],
+                                   admin, self.trusted_only)
+        if self.reasoning is not None:
+            provider.reasoning = self.reasoning
+        return provider
+
+    def start(self):
+        self.provider = self._resolve(self.route)
+        return self.provider
+
+    def check_active(self):
+        if self.cancelled.is_set():
+            raise RunCancelled()
+
+    def advance(self, reason, duration_ms):
+        current = self.route['receipt']
+        backups = self.route.get('backups', [])
+        for i, entry in enumerate(backups):
+            try:
+                provider = self._resolve(entry)
+            except RouteChanged:
+                continue
+            self.check_active()
+            change = {'from': current['model'], 'to': entry['receipt']['model'], 'reason': reason}
+            remaining = backups[i+1:]
+            receipt = dict(entry['receipt'], switches=[*current['switches'], change],
+                           fallback_count=len(remaining))
+            self.route = dict(entry, receipt=receipt, backups=remaining)
+            self.provider = provider
+            self.cancelled.model_route = receipt
+            self.service.audit.record(agent=self.agent, kind='model_switch', output=change,
+                                      duration_ms=duration_ms, session_id=self.session_id)
+            return receipt
+        return None

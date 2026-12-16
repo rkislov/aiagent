@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
-import {ChevronDown, Gauge, Layers, Scale, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
+import {ArrowRightLeft, ChevronDown, Gauge, Layers, Scale, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
+import {routeSwitches} from './route-status';
 
 const modes = {
   balanced: ['Баланс', Scale, 'Учитывать сложность задачи, тариф и время ответа.'],
@@ -11,9 +12,16 @@ export const priorities = Object.fromEntries(Object.entries(modes).map(([id,[lab
 const difficulty = {simple:'Простая', standard:'Обычная', complex:'Сложная'};
 const tier = {light:'Базовый', standard:'Стандартный', advanced:'Продвинутый'};
 
-export function RouteLabel({policy}) {
-  const Icon = policy.trusted_only ? ShieldCheck : Sparkles;
-  return <><Icon size={15}/><span>Авто<span className="route-mode-name"> · {modes[policy.priority][0]}</span></span></>;
+export function RouteLabel({policy, switchedTo}) {
+  const Icon = policy.trusted_only ? ShieldCheck : switchedTo ? ArrowRightLeft : Sparkles;
+  return <><Icon size={15}/><span>{switchedTo || <>Авто<span className="route-mode-name"> · {modes[policy.priority][0]}</span></>}</span></>;
+}
+
+export function FailoverOption({checked, onChange, busy}) {
+  return <label className="route-failover">
+    <input type="checkbox" checked={checked} disabled={busy} onChange={event=>onChange(event.target.checked)}/>
+    Менять модель при сбое или таймауте
+  </label>;
 }
 
 export function RouteOptions({policy, setPolicy, candidates, privateMode, busy}) {
@@ -42,9 +50,15 @@ export function RouteOptions({policy, setPolicy, candidates, privateMode, busy})
         onChange={event => setPolicy({...policy, trusted_only:event.target.checked})}/>
       Только доверенные модели
     </label>
-    <small>{privateMode ? 'После обезличивания запрос получит только доверенная модель.' :
-      policy.trusted_only ? 'Фильтр действует на модель ответа. Для обезличивания включите «Приватно». Подключённые инструменты используют свои сервисы.' :
-      'Модель ответа выбирается для каждого сообщения. Подходящую модель и причину выбора вы увидите в чате.'}</small>
+    <FailoverOption checked={policy.failover!==false} busy={busy}
+      onChange={failover=>setPolicy({...policy, failover})}/>
+    <small>
+      {privateMode ? 'После обезличивания доступны только доверенные модели. ' :
+        policy.trusted_only && 'Фильтр касается модели ответа. У инструментов свои сервисы. Для обезличивания включите «Приватно». '}
+      {policy.failover===false ? 'Если модель недоступна, запрос остановится.' :
+        count<=1 ? (count ? 'Нет запасной модели с такими настройками.' : '') :
+        'До начала ответа и вызова инструментов возможно до двух замен. Каждая попытка может быть платной.'}
+    </small>
     {!count && <small role="alert">Нет подходящих моделей. Проверьте автовыбор в разделе «Подключения → Модели».</small>}
   </div>;
 }
@@ -57,18 +71,33 @@ function price(value) {
 
 export function RouteReceipt({route}) {
   if (!route || typeof route.model !== 'string' || !Object.hasOwn(modes, route.priority)) return null;
+  const changes = routeSwitches(route);
+  const switchHint = changes.length ? ' · Переключений модели · '+changes.length : '';
   const duration = route.latency_ms == null ? 'Нет данных' : route.latency_ms < 1000
     ? route.latency_ms + ' мс' : (route.latency_ms / 1000).toLocaleString('ru-RU', {maximumFractionDigits:2}) + ' с';
   return <details className="route-receipt" onToggle={event=>{
-    if (event.currentTarget.open) event.currentTarget.scrollIntoView({block:'nearest'});
+    const receipt = event.currentTarget;
+    if (!receipt.open) return;
+    const message = receipt.closest('.assistant-message');
+    const viewport = receipt.closest('.chat-scroll');
+    const fits = message && viewport && message.offsetHeight + 20 < viewport.clientHeight;
+    (fits ? message : receipt).scrollIntoView({block:'nearest'});
   }}>
-    <summary aria-label={'Почему выбрана модель ' + route.model} title={'Почему эта модель · ' + route.model}>
+    <summary aria-label={'Почему выбрана модель ' + route.model + switchHint} title={'Почему эта модель · ' + route.model + switchHint}>
       {route.trusted ? <ShieldCheck size={13} aria-label="Доверенная модель"/> : <Sparkles size={13}/>}
-      <span>Авто · {route.model}</span><ChevronDown size={13}/>
+      <span>Авто · {route.model}</span>
+      {changes.length>0&&<b className="route-switch-count"><ArrowRightLeft size={12}/>{changes.length}</b>}
+      <ChevronDown size={13}/>
     </summary>
     <div className="route-info">
       <strong>{modes[route.priority][0]} · {route.model}</strong>
-      <p>{route.reason}</p>
+      {changes.length>0&&<ol className="route-switches" aria-label="Переключения модели">
+        {changes.map(({from,to,reason},index)=><li key={index}>
+          <ArrowRightLeft size={14} aria-hidden="true"/>
+          <span>{from} → {to}</span><small>{reason}</small>
+        </li>)}
+      </ol>}
+      {!changes.length&&<p>{route.reason}</p>}
       <dl>
         <div><dt>Задача</dt><dd>{difficulty[route.complexity]}</dd></div>
         <div><dt>Уровень модели</dt><dd>{tier[route.quality]}</dd></div>
@@ -76,7 +105,9 @@ export function RouteReceipt({route}) {
         <div><dt>{route.samples ? 'Медиана' : 'Время ответа'}</dt><dd>{duration}</dd></div>
       </dl>
       <small>{route.trusted_only && 'Только доверенные. '}Подошло моделей · {route.candidate_count}.
-        {route.cost_usd != null && ' Оценка за один вызов на ' + route.input_tokens + ' входных и ' + route.output_tokens + ' выходных токенов.'}
+        {route.failover===false ? ' Переключение отключено.' :
+          !changes.length && Number.isInteger(route.fallback_count) && ' Запасных моделей · '+route.fallback_count+'.'}
+        {route.cost_usd != null && (changes.length ? ' Оценка последнего вызова на ' : ' Оценка за один вызов на ') + route.input_tokens + ' входных и ' + route.output_tokens + ' выходных токенов.'}
         {route.samples ? ' Замеров за 30 дней · ' + route.samples + '.' : route.latency_source === 'manual' && ' Время задано в настройках.'}</small>
     </div>
   </details>;

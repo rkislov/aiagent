@@ -186,3 +186,38 @@ test('auto routing receives the masked request alone and returns the selected mo
   assert.match(result.text,/ivan@example/);
   assert.deepEqual(result.routing,receipt);
 });
+
+test('failover of masked analysis updates the receipt without repeating redaction or resubmitting text',async()=>{
+  const {args,calls}=setup();
+  const routing={priority:'speed',trusted_only:true,failover:true};
+  const first={...routing,model:'secure:one',fallback_count:1,switches:[]};
+  const last={...first,model:'secure:two',fallback_count:0,
+    switches:[{from:first.model,to:'secure:two',reason:'Ошибка связи'}]};
+  const api=args.api;
+  const observed=[];
+  args.api=async(path,options)=>{
+    const data=await api(path,options);
+    return path==='/privacy/runs'?{...data,routing:first}:data;
+  };
+  args.poll=async(id,event)=>{
+    event({type:'model_switch',routing:last});
+    event({type:'snapshot',routing:first});
+    event({type:'done',content:calls[0].message});
+  };
+  const result=await privateChat({...args,routing,onRoute:receipt=>observed.push(receipt.model)});
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].routing,routing);
+  assert.doesNotMatch(JSON.stringify(calls),/ivan@example/);
+  assert.match(result.text,/ivan@example/);
+  assert.deepEqual(result.routing,last);
+  assert.deepEqual(observed,[first.model,last.model]);
+});
+
+test('a final routing receipt alone can announce the switch in masked chat',async()=>{
+  const {args,calls}=setup();
+  const receipt={model:'secure:second',switches:[{from:'secure:first',to:'secure:second',reason:'Сбой'}]};
+  args.poll=async(id,event)=>event({type:'done',content:calls[0].message,routing:receipt});
+  const result=await privateChat({...args,routing:{priority:'balanced',trusted_only:true,failover:true}});
+  assert.deepEqual(result.routing,receipt);
+  assert.equal(calls.length,1);
+});

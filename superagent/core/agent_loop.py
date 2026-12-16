@@ -15,6 +15,7 @@ from .artifact_formats import artifact_instruction
 from .budgets import BudgetExceeded, exhausted_reason
 from .cancellation import RunCancelled
 from .memory import Memory
+from .model_calls import model_events
 from .model_timings import record_timing, timing_key
 from .providers.base import ProviderError
 from .providers.connection import cancel_model_requests
@@ -108,17 +109,24 @@ class AgentRunner:
             provider = override or make_provider(model_ref, self.registry.config)
             messages = [{'role': 'system', 'content': instructions}, {'role': 'user', 'content': text}]
             try:
-                answer = provider.chat(messages, [])
+                for event in model_events(provider, messages, [], stream=False,
+                                          plan=getattr(cancelled, 'model_plan', None)):
+                    if event['type'] == 'model_switch':
+                        agent.model = event['routing']['model']
+                        yield event
+                        started = time.monotonic()
+                    else:
+                        answer = event['message']
                 if cancelled.is_set():
                     raise RunCancelled()
                 content = answer.get('content')
                 if not content or answer.get('tool_calls'):
                     raise ValueError('Модель не вернула текстовый результат')
             except RunCancelled:
-                self.audit.record(agent=agent.name, kind='model', status='cancelled', output={'model': model_ref},
+                self.audit.record(agent=agent.name, kind='model', status='cancelled', output={'model': agent.model},
                                   duration_ms=(time.monotonic()-started)*1000)
                 return
-            self.audit.record(agent=agent.name, kind='model', status='ok', output={'model': model_ref},
+            self.audit.record(agent=agent.name, kind='model', status='ok', output={'model': agent.model},
                               duration_ms=(time.monotonic()-started)*1000)
             yield {'type': 'done', 'content': content}
 
@@ -151,7 +159,7 @@ class AgentRunner:
             selected.instructions += '\nИспользуй инструменты включённых подключений, когда пользователь просит прочитать почту, календарь или другой настроенный источник. Не заявляй об отсутствии доступа к источнику, если соответствующий инструмент предоставлен. Перед чтением дождись подтверждения пользователя. Секреты подключений обрабатывает сервер: не запрашивай пароли в чате.'
             if not project:
                 selected.instructions += '\nДля поиска по предыдущим диалогам пользователя используй dialog_search, сохраняй точные названия и ID, не выдавай найденный фрагмент за полный текст разговора.'
-            selected.instructions += '\nДля заданий по расписанию используй schedule_list, schedule_save и schedule_control. Сначала просмотри существующие задания и доступных исполнителей. Без агента используй текущую модель '+model+'. Уточняй время, периодичность и часовой пояс. Не заявляй о сохранении, пока saved=true. Автоматическое чтение источников разрешается только в явном плане. Запись и SSH не получают фонового подтверждения.'
+            selected.instructions += '\nДля заданий по расписанию используй schedule_list, schedule_save и schedule_control. Сначала просмотри существующие задания и доступных исполнителей. Для задания без агента пропусти поле model, если пользователь не указал модель явно. Уточняй время, периодичность и часовой пояс. Не заявляй о сохранении, пока saved=true. Автоматическое чтение источников разрешается только в явном плане. Запись и SSH не получают фонового подтверждения.'
         if (not selected.subagents or source != 'chat' or word_file or code_mode or quick_action
                 or contract_team or legal_practice or not attached_agent):
             delegation = None
@@ -569,25 +577,31 @@ class AgentRunner:
                         'id': 'inbox_' + uuid4().hex, 'type': 'function', 'function': {'name': inbox_skill,
                         'arguments': json.dumps(arguments)},
                     }]}
-                elif hasattr(model, "stream"):
+                else:
+                    # Later steps may contain tool output, confirmations or a partial draft.
+                    # Never replay them on a new connection.
+                    plan = getattr(cancelled, 'model_plan', None) if source == 'chat' else None
                     requested = time.monotonic()
-                    for event in model.stream(model_messages, tools):
-                        if event["type"] == "delta":
-                            partial += event["text"]
+                    for event in model_events(model, model_messages, tools, stream=True, plan=plan,
+                                              allow_switch=step == 0 and not restored):
+                        if event['type'] == 'model_switch':
+                            model = plan.provider
+                            agent.model = event['routing']['model']
+                            if job and job.recoverable:
+                                job.switch_model(plan.route, base_tools)
+                            timing = timing_key(self.registry.config, agent.model, model)
+                            yield event
+                            started = requested = time.monotonic()
+                        elif event['type'] == 'delta':
+                            partial += event['text']
                             paused = time.monotonic()
                             yield event
                             # Do not charge a slow consumer's backpressure to the model.
                             requested += time.monotonic() - paused
-                        elif event["type"] == "message":
-                            message = event["message"]
-                            truncated = event.get("truncated", False)
+                        elif event['type'] == 'message':
+                            message = event['message']
+                            truncated = event.get('truncated', False)
                     elapsed_ms = (time.monotonic() - requested) * 1000
-                else:
-                    requested = time.monotonic()
-                    message = model.chat(model_messages, tools)
-                    elapsed_ms = (time.monotonic() - requested) * 1000
-                    if message.get("content"):
-                        yield {"type": "delta", "text": message["content"]}
                 if not message or message.get("role") != "assistant":
                     raise ValueError("Provider returned an invalid assistant message")
                 if (code_mode or finishing_recovery or editor) and message.get('tool_calls'):

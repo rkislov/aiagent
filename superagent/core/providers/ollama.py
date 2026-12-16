@@ -5,7 +5,7 @@ from uuid import uuid4
 import httpx
 
 from superagent.core.operations import token_usage
-from .base import ProviderError, check_response
+from .base import ProviderError, check_response, stream_error
 from .connection import model_connection
 from .openai import OpenAIProvider
 
@@ -40,7 +40,7 @@ class OllamaProvider(OpenAIProvider):
                             continue
                         data = json.loads(line)
                         if data.get("error"):
-                            raise ProviderError("Ollama reported a streaming error")
+                            raise stream_error("Ollama reported a streaming error", data["error"])
                         if data.get("done"):
                             truncated = data.get("done_reason") == "length"
                             counts = token_usage({"input_tokens": data.get("prompt_eval_count"),

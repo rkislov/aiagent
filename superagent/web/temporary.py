@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, model_validator
 
 from superagent.core.budgets import BudgetExceeded, estimate_tokens
+from superagent.core.model_calls import ModelsUnavailable, model_events
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.connection import cancel_model_requests
 from superagent.core.providers.factory import make_provider
@@ -77,6 +78,7 @@ def register_temporary(app, service, auth, lock, active, users):
             messages.extend(dict(role='assistant' if i%2 else 'user',content=t)
                             for i,t in enumerate(draft.messages))
             with cancel_model_requests(cancelled):
+                plan = None
                 if policy is None:
                     client = make_provider(draft.model, config)
                 else:
@@ -86,11 +88,16 @@ def register_temporary(app, service, auth, lock, active, users):
                     except ValueError as exc:
                         raise HTTPException(400, str(exc)) from None
                     receipt = route['receipt']
-                    client = model_routing.routed_provider(service.config, route, receipt['model'], admin,
-                                                          policy.trusted_only)
+                    plan = model_routing.ModelPlan(service, route, cancelled, auth=auth, request=request,
+                                                   agent='temporary_chat', trusted_only=policy.trusted_only)
+                    client = plan.start()
                 if cancelled.is_set():
                     raise HTTPException(409,'Запрос остановлен')
-                result = client.chat(messages, [])
+                for event in model_events(client, messages, [], stream=False, plan=plan):
+                    if event['type'] == 'model_switch':
+                        receipt = event['routing']
+                    else:
+                        result = event['message']
                 if not result.get('content') or result.get('tool_calls'):
                     raise ValueError('Ожидался текстовый ответ')
                 return result['content']
@@ -108,6 +115,8 @@ def register_temporary(app, service, auth, lock, active, users):
             return JSONResponse(payload, headers={'Cache-Control':'no-store'})
         except HTTPException:
             raise
+        except ModelsUnavailable as exc:
+            raise HTTPException(502, str(exc)) from None
         except BudgetExceeded as exc:
             raise HTTPException(409, str(exc)) from None
         except Exception:

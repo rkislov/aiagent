@@ -157,11 +157,21 @@ class ChatJob:
         self.turn, self.step = row['turn'], row['step']
         draft.message = first['content']
 
+    def _signature(self, model, tools):
+        return hashlib.sha256(json.dumps([model, tools, self.versions], sort_keys=True).encode()).hexdigest()
+
+    def switch_model(self, route, tools):
+        # Keep the new receipt, model and recovery signature atomic. A restarted
+        # worker resumes this exact connection with no more automatic handoffs.
+        model = route['receipt']['model']
+        self.update("request=json_set(request,'$.model',?,'$._auto_route',json(?)),signature=?",
+                    model, json.dumps(route, ensure_ascii=False), self._signature(model, tools))
+
     def before_model(self, step, tools, model, memory, session_id):
         if not self.turn:
             return
         # Reject changes to selected model, permissions and guide/agent revisions.
-        signature = hashlib.sha256(json.dumps([model, tools, self.versions], sort_keys=True).encode()).hexdigest()
+        signature = self._signature(model, tools)
         if self.recovery and self.restored and step == self.step and signature != self.recovery['signature']:
             raise ValueError('Изменились модель или инструменты. Проверьте задание.')
         with closing(memory.connect()) as db:

@@ -14,7 +14,7 @@ export default function ChatSettings({auto, reasoningModels=[], privateMode, ini
   const close = () => dialog.current.close();
   const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
   const items = [
-    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение авто приоритет скорость стоимость экономия доверенные качество'},
+    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение авто приоритет скорость стоимость экономия доверенные качество переключение сбой таймаут замена резервная'},
     {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
     {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
     ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
@@ -43,8 +43,9 @@ export default function ChatSettings({auto, reasoningModels=[], privateMode, ini
           {active?.id === 'assistant' && <>
             <div className="chat-settings-grid grid gap-3">
               <label>Модель чата<select aria-label="Модель чата" value={auto?.policy ? 'auto' : model} disabled={busy} onChange={event => {
-                if (event.target.value === 'auto') auto.setPolicy({priority:'balanced',trusted_only:privateMode});
-                else {auto?.setPolicy(null); setModel(event.target.value);}
+                const enabled=event.target.value==='auto';
+                auto?.setEnabled(enabled);
+                if (!enabled) setModel(event.target.value);
               }}>
                 {auto && <option value="auto">Авто · по задаче</option>}
                 {models.map(item => <option key={item} value={item}>{item}{reasoningModels.includes(item)?' · рассуждение':''}</option>)}

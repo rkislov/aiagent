@@ -56,6 +56,7 @@ import EmailNotifications from './EmailNotifications';
 import QuickActions from './QuickActions';
 import PrivateAnswer from './PrivateAnswer';
 import {RouteReceipt} from './AutoRouting';
+import {routeFromEvent} from './route-status';
 import {privateChat} from './private-chat';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -160,7 +161,8 @@ function App({accountMenu}) {
   const resetActivity = (steps=[]) => setActivity({steps});
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [temporary,setTemporary]=useState(false);
-  const [autoPolicy,setAutoPolicy] = useState(null);
+  const [autoEnabled,setAutoEnabled] = useState(false);
+  const [autoPolicy,setAutoPolicy] = useState({priority:'balanced',trusted_only:false,failover:true});
   const [privateMode, setPrivateMode] = useState(false);
   const budget = useTokenBudget(api, privateMode ? null : project, busy, page === 'chat' && !temporary);
   const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions) +
@@ -274,7 +276,7 @@ function App({accountMenu}) {
       (row.scope === 'folder' && chatMode && folderIds.includes(row.target))),
   };
   const autoAvailable=privateMode||(chatMode&&!usingDeveloper);
-  const routing=autoAvailable&&autoPolicy ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
+  const routing=autoAvailable&&autoEnabled ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
   const candidates=workspace.auto_models||[];
   const thinkingModel=routing?'auto':privateMode?plainModel:agent?.model;
   const switchable=routing ? candidates.some(m=>m.reasoning&&(!routing.trusted_only||m.trusted)) :
@@ -492,6 +494,7 @@ function App({accountMenu}) {
     setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);resetActivity([item.phase]);
     setActivityOutcome('');
     const onEvent=event=>{
+      run.routing=routeFromEvent(run.routing,event);
       setActivity(previous=>nextActivity(previous,event));
       if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
       if(event.type==='done')run.completed=!event.partial_detail;
@@ -511,7 +514,7 @@ function App({accountMenu}) {
         const prior=rows.at(-1)?.preview?rows.at(-1).text:'';
         const text=(event.type==='delta'?prior:'')+(event.text||'');
         const base=rows.at(-1)?.preview?rows.slice(0,-1):rows;
-        return text?[...base,{preview:true,role:'assistant',speaker:item.agent,text}]:base;
+        return text?[...base,{preview:true,role:'assistant',speaker:item.agent,text,routing:run.routing}]:base;
       });
     };
     try{
@@ -821,6 +824,10 @@ function App({accountMenu}) {
       const result = await privateChat({
         api, run, task, reasoning, routing, files: files.map(file => file.local), model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
+        onRoute: receipt => {
+          run.routing=receipt;
+          setActivity(previous=>nextActivity(previous,{type:'snapshot',routing:receipt}));
+        },
         stage: label => setActivity(({steps}) => ({steps:[...steps.filter(step => step[0] !== label[0]), label]})),
       });
       run.controller.signal.throwIfAborted();
@@ -894,6 +901,11 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
+      const receipt=routeFromEvent(run.routing,event);
+      if (receipt && receipt!==run.routing) {
+        run.routing=receipt;
+        setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,routing:receipt}:m));
+      }
       if(editor&&event.type==='done'&&!event.partial_detail)run.editorText=event.content;
       setActivity(previous=>nextActivity(previous,event));
       if(event.type==='done')run.completed=!event.partial_detail;
@@ -919,7 +931,7 @@ function App({accountMenu}) {
         if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
         if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
       if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, routing:event.routing||m.routing, artifactKind:event.artifact_kind, wordReport: event.word_report, wordLayout:event.word_layout, wordGuideTitle:event.word_guide_title, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, routing:receipt||m.routing, artifactKind:event.artifact_kind, wordReport: event.word_report, wordLayout:event.word_layout, wordGuideTitle:event.word_guide_title, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
         const keepReply = event.type === 'confirmation' && event.skill === 'contract_team';
@@ -1115,7 +1127,7 @@ function App({accountMenu}) {
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
-        <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
+        <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
           onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
           agents={availableAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
@@ -1182,7 +1194,8 @@ function App({accountMenu}) {
           <button type="button" onClick={()=>setReuseDraft({kind:'manage'})}>Пропустить в следующем запросе · {skippedRules.length}</button>
           <button type="button" onClick={()=>setSkippedRules([])}>Отменить</button>
         </div>}
-        <Composer routing={routing} allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
+        <Composer routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
+          allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
