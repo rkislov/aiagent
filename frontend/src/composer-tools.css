@@ -1,0 +1,98 @@
+.composer-tool.composer-tools-toggle {
+  position:relative;
+  font-size:12px;
+  font-weight:550;
+}
+.composer-tool.composer-tools-toggle:is(:enabled:hover,[aria-expanded=true]) {
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+}
+.composer-tools-toggle i {
+  position:absolute;
+  top:4px;
+  left:21px;
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:var(--accent);
+  outline:2px solid var(--surface);
+}
+@container chat (max-width:630px) {
+  .composer-tools-toggle > span { display:none }
+}
+.composer-tools-menu {
+  z-index:40;
+  width:264px;
+  max-width:var(--popup-width,calc(100vw - 20px));
+  max-height:min(310px,var(--popup-height,65dvh));
+  padding:6px;
+  border:1px solid var(--border);
+  border-radius:16px;
+  color:var(--text);
+  background:var(--surface);
+  box-shadow:var(--shadow),0 12px 36px #10192c15;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.composer-tools-menu [role=separator] {
+  height:1px;
+  margin:5px 9px;
+  background:var(--border);
+}
+.composer-tools-menu button {
+  display:grid;
+  grid-template-columns:17px minmax(0,1fr) auto;
+  align-items:center;
+  width:100%;
+  min-height:40px;
+  padding:8px 10px;
+  gap:10px;
+  border-radius:10px;
+  font-size:13px;
+  line-height:1.35;
+  font-weight:500;
+  text-align:left;
+}
+.composer-tools-menu button:enabled:is(:hover,:focus-visible) {
+  background:var(--surface-raised);
+  outline-offset:-2px;
+}
+.composer-tools-menu button:is(:hover,:focus-visible,[aria-checked=true]):enabled svg { color:var(--accent) }
+.composer-tools-menu svg, .composer-tools-menu small, .composer-tools-menu kbd { color:var(--muted) }
+.composer-tools-menu small {
+  display:block;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  margin-top:2px;
+  font-size:11px;
+  font-weight:400;
+}
+.composer-tools-menu kbd {
+  width:23px;
+  margin-right:3px;
+  text-align:center;
+  border:1px solid var(--border);
+  border-radius:6px;
+  font:inherit;
+  font-size:12px;
+  line-height:19px;
+}
+.composer-tools-menu i {
+  display:flex;
+  align-items:center;
+  padding:3px;
+  width:29px;
+  height:17px;
+  border-radius:20px;
+  background:color-mix(in srgb,var(--muted) 55%,var(--surface));
+}
+.composer-tools-menu i::before {
+  content:"";
+  width:11px;
+  height:11px;
+  border-radius:50%;
+  background:var(--surface);
+}
+.composer-tools-menu [aria-checked=true] i { background:var(--accent); justify-content:flex-end }

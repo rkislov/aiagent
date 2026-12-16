@@ -444,7 +444,6 @@ function App({accountMenu}) {
       }
       setChatMode(true);
       setConnected(name);
-      if (!clientDraft) setTrialFiles([]);
       navigate('chat');
       return true;
     } catch (error) {
@@ -1006,7 +1005,14 @@ function App({accountMenu}) {
   }
   const dialogTitle = sessions.find(item => item.id === session)?.title ||
     messages.find(message => message.role === 'user' && !message.private)?.text.split('\n')[0];
-  const chatAgents = workspace.agents.map(item => ({...item, display_name: display(item.name)}));
+  const chatAgents = useMemo(() => {
+    // Keep the runnable roster as the source of truth, even for an administrator.
+    const shared = new Map((workspace.shared_agents || []).map(row=>[row.id,row.original_name]));
+    return workspace.agents.map(item => ({...item, display_name:display(item.name), alias:shared.get(item.name)}));
+  }, [workspace.agents, workspace.shared_agents]);
+  const availableAgents = useMemo(() => developer
+    ? [developer, ...chatAgents.filter(item => item.name !== developer.name)] : chatAgents, [developer,chatAgents]);
+  const teamAgents = useMemo(() => chatAgents.filter(item => !item.model.startsWith('demo:')), [chatAgents]);
 
   if (openingDraft) return <div role="status" className="draft-loading">Открываем задание…</div>;
   return <div className="app-shell workspace-shell">
@@ -1055,7 +1061,7 @@ function App({accountMenu}) {
       {page === 'chat' && <>
         <ChatToolbar onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
-          agents={developer ? [developer, ...chatAgents.filter(a => a.name !== developer.name)] : chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
+          agents={availableAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
           memoryEnabled={memoryEnabled} memoryBusy={memoryBusy} onMemoryChange={changeMemory} onManageMemory={() => setReuseDraft({kind: 'manage'})}
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
@@ -1112,7 +1118,12 @@ function App({accountMenu}) {
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
           onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
-          web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy} input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit} busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent} allowTeam={!privateMode && chatMode && !usingDeveloper} agents={chatAgents.filter(item => !item.model.startsWith('demo:'))} send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+          web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy}
+          input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit}
+          busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent}
+          availableAgents={availableAgents} onAgent={chooseAgent} plainModel={plainModel}
+          allowTeam={!privateMode && chatMode && !usingDeveloper} agents={teamAgents}
+          send={privateMode ? (task, images, web, files) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
         {freshChat && !privateMode && !clientDraft && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
         </div>
         {resultPanel&&<ResultPanel key={resultPanel.file?.id||resultPanel.message.id||resultPanel.url}

@@ -1,11 +1,14 @@
 import {quoteResult} from './chat-artifacts';
+import ComposerAttachments from './ComposerAttachments';
+import ComposerTools from './ComposerTools';
+import {useAgentPicker} from './AgentPicker';
 import TokenBudget from './TokenBudget';
 import {estimateTokens} from './token-budget';
 import {slashQuery} from './PromptLibrary';
 import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
-import {FileText, Files, ListPlus, MessageSquarePlus, Brain, Library, FileAudio, Download} from 'lucide-react';
+import {FileText, Files, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,Plus,UsersRound,Upload,LockKeyhole} from 'lucide-react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
 import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
@@ -47,14 +50,17 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
- const [images,setImages]=useState([]),[files,setFiles]=useState(initialFiles),[loading,setLoading]=useState(false);
+export default function Composer({availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+ // A new chat remounts this component. Switching agents keeps the current draft.
+ const [images,setImages]=useState(()=>initialFiles.filter(isImageFile));
+ const [files,setFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
+ const [loading,setLoading]=useState(false);
  const [dragging,setDragging]=useState(false);
  const [wordReport,setWordReport]=useState(true);
- const [team,setTeam]=useState(false),[contractId,setContractId]=useState('');
+ const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
- const attachments=useRef(null),picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
+ const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const audioPicker=useRef(null), audioRun=useRef(null);
  const [audioProgress,setAudioProgress]=useState(null), [transcripts,setTranscripts]=useState([]);
  const dragDepth=useRef(0),uploading=useRef(false);
@@ -70,6 +76,14 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
  }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
+ const team=allowTeam&&teamEnabled;
+ const activeAgent=!privateMode&&availableAgents.find(item=>item.name===agent?.name);
+ const toolsDisabled=busy||loading||dictating||clarifying;
+ const assistant=useAgentPicker({
+  field:messageField,agents:availableAgents,current:activeAgent?.name,plainModel,
+  disabled:privateMode||toolsDisabled||webBusy,input,setInput,onAgent,
+ });
+ const locked=toolsDisabled||assistant.pending;
  React.useImperativeHandle(quoteRef,()=>({
   attachLibrary(selected){
     if(loading||busy||dictating||privateMode)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
@@ -117,7 +131,7 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
   setVoice('idle');
   setPreview('');
  }
- useEffect(()=>{if(!privateMode){setImages(initialFiles.filter(isImageFile));setFiles(initialFiles.filter(f=>!isImageFile(f)));setWordReport(true);cancelDictation();}},[agent?.name]);
+ useEffect(()=>{if(!allowTeam)setTeam(false);},[allowTeam]);
  useEffect(()=>{if(busy)cancelDictation();},[busy]);
  useEffect(()=>watchPromptWidth(messageField.current),[]);
  useLayoutEffect(()=>{
@@ -242,6 +256,7 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
  }
  async function submit(e){
   e?.preventDefault();
+  if(assistant.pending)return;
   if(busy){sendWhileBusy(enqueue);return;}
   const query=slashQuery(input);
   if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
@@ -311,9 +326,30 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
    </div>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
+  {!privateMode&&(activeAgent||web||team||assistant.pending)&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
+   {assistant.pending?<span role="status">Подключаю агента…</span>:activeAgent&&<span className="composer-agent">
+    <button type="button" disabled={locked||webBusy} title={activeAgent.display_name+' · Выбрать другого агента'}
+      aria-label={'Сменить агента · '+activeAgent.display_name} onClick={assistant.browse}>
+      <AtSign size={14}/><strong>{activeAgent.display_name}</strong>
+    </button>
+    <button type="button" disabled={locked||webBusy} title="Вернуться к обычному чату"
+      aria-label="Отключить агента" onClick={()=>assistant.choose('')}><X size={14}/></button>
+   </span>}
+   {web&&<button type="button" disabled={locked||webBusy} aria-label="Выключить веб-поиск" onClick={()=>setWeb(false)}>
+    <Globe size={14}/>Веб<X size={13}/></button>}
+   {team&&!enqueue&&<button type="button" disabled={locked} aria-label="Выключить командную проверку" onClick={()=>setTeam(false)}>
+    <UsersRound size={14}/>Команда<X size={13}/></button>}
+  </div>}
+  {assistant.content}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
-   value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined} readOnly={clarifying||dictating||(privateMode&&busy)} onChange={e=>setInput(e.target.value)}
-   placeholder={enqueue?"Напишите следующий запрос…":privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":"Напишите сообщение…"} rows={1} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit();}}}/>
+   value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
+   readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
+   placeholder={enqueue?"Напишите следующий запрос…":privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":
+    activeAgent?"Напишите сообщение…":"Напишите сообщение или выберите агента через @…"} rows={1}
+   onKeyDown={e=>{
+    if(e.nativeEvent.isComposing||assistant.keyDown(e))return;
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}
+   }}/>
   {enqueue&&<div className="queue-actions">
    {clarifying?<span role="status">Уточнение ожидает следующего шага…</span>:<>
     <button type="submit" disabled={!input.trim()} title="Отправить после успешного ответа · Enter"><ListPlus size={16}/>В очередь</button>
@@ -324,42 +360,35 @@ export default function Composer({budget,context,showFiles,enqueue,clarify,clari
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={audioPicker} type="file" accept={AUDIO_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
-   <button type="button" aria-label="Библиотека промптов" title="Библиотека промптов · /" className="composer-tool" disabled={busy||loading||dictating}
-     onClick={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}><Library size={17}/></button>
+   <ComposerAttachments disabled={locked}>
+     <button type="button" aria-label="Прикрепить документ" title={privateMode?'TXT или DOCX · до 30 МиБ':`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
+       disabled={busy||loading||files.length>=(privateMode?12:4)} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
+     {!privateMode&&<button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
+       <Files size={17}/>Из библиотеки</button>}
+     {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
+       disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
+     <button type="button" aria-label="Аудиофайл" title="Распознать русскую речь на устройстве · до 1 часа и 200 МиБ"
+       disabled={busy||loading||dictating} onClick={()=>{audioPicker.current?.click();}}>
+       <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
+     </button>
+   </ComposerAttachments>
+   <ComposerTools disabled={locked} privateMode={privateMode} allowTeam={allowTeam}
+     web={web} webBusy={webBusy} setWeb={setWeb} team={team} setTeam={setTeam}
+     activeAgent={activeAgent?.display_name} openAgents={assistant.browse}
+     openPrompts={()=>showPrompts(slashQuery(input)===null?{}:{query:slashQuery(input),replace:true})}/>
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
-     disabled={busy||loading||dictating} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
+     disabled={locked} onClick={togglePrivacy}><LockKeyhole size={17}/><span>Приватно</span></button>
    {switchable && <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
      aria-label="Рассуждение" aria-pressed={reasoning===null?'mixed':reasoning}
      title={reasoning?'Выключить рассуждение':'Включить рассуждение. Ответ может занять больше времени'}
      onClick={()=>setReasoning(reasoning!==true)}>
      <Brain size={17}/><span>Рассуждение</span><small>{reasoning===null?'Авто':reasoning?'Вкл':'Выкл'}</small>
    </button>}
-   <details ref={attachments} className="composer-attachments" onKeyDown={event=>{
-     if(event.key==='Escape'&&attachments.current.open){attachments.current.open=false;attachments.current.querySelector('summary').focus();}
-   }}>
-    <summary className="composer-tool" aria-label="Вложения" title="Вложения"><Plus size={19}/></summary>
-    <div className="composer-attachment-menu floating-tile">
-     <button type="button" aria-label="Прикрепить документ" title={privateMode?'TXT или DOCX · до 30 МиБ':`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
-       disabled={busy||loading||files.length>=(privateMode?12:4)} onClick={()=>{attachments.current.open=false;filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
-     {!privateMode&&<button type="button" disabled={busy||loading||dictating} onClick={()=>{attachments.current.open=false;showFiles();}}>
-       <Files size={17}/>Из библиотеки</button>}
-     {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
-       disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{attachments.current.open=false;picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
-     <button type="button" aria-label="Аудиофайл" title="Распознать русскую речь на устройстве · до 1 часа и 200 МиБ"
-       disabled={busy||loading||dictating} onClick={()=>{attachments.current.open=false;audioPicker.current?.click();}}>
-       <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
-     </button>
-    </div>
-   </details>
-   {!privateMode&&<>
-   <button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>
-   <button type="button" className={'composer-tool '+(web?'active':'')} title={web?'Выключить веб-поиск и чтение страниц':'Включить веб-поиск и чтение страниц'} aria-label="Веб-поиск и чтение страниц" aria-pressed={web} disabled={busy||webBusy} onClick={()=>setWeb(!web)}><Globe size={19}/>{web&&<span>Веб</span>}</button>
-   {allowTeam&&<button type="button" className={'composer-tool '+(team?'active':'')} title="Командная проверка договора" aria-label="Командная проверка договора"
-    aria-pressed={team} disabled={busy||loading} onClick={()=>setTeam(current=>!current)}><UsersRound size={19}/>{team&&<span>Команда</span>}</button>}</>}
+   {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
   </div><button type="button" className="composer-model" title={agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
-    aria-haspopup="dialog" disabled={busy} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
-   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={budget.blocked||privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+    aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
+   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={assistant.pending||budget.blocked||privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>

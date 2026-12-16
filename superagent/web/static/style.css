@@ -627,20 +627,16 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-stage-empty .suggestion-icon{grid-row:span 2;margin:0}
 .chat-stage-empty .suggestion small{margin:0;color:var(--muted);overflow-wrap:anywhere}
 .chat-workspace .composer-wrap{padding-bottom:8px}
-.chat-workspace .composer{padding:11px 12px 8px;border-radius:18px}
+.chat-workspace .composer{padding:11px 12px 8px;border-radius:18px;container:composer / inline-size}
 .chat-workspace .composer textarea{min-height:36px;padding:1px 3px}
 .chat-workspace .composer:focus-within{border-color:color-mix(in srgb,var(--accent) 70%,var(--border))}
 .composer-bottom{gap:7px}
 .composer-tools{gap:4px}
 .composer-model{display:flex;gap:6px;align-items:center;min-width:0;max-width:45%;margin-left:auto;padding:3px 8px;font-size:12px;color:var(--muted);border-radius:8px}
-.composer-model:hover,.composer-attachments[open]>summary{background:var(--surface-raised);color:var(--text)}
+.composer-model:hover{background:var(--surface-raised);color:var(--text)}
 .composer-model span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .composer-model svg,.chat-workspace .send-button{flex:none}
 .chat-workspace .send-button{width:36px;height:36px;border-radius:11px}
-.composer-attachments{position:relative}
-.composer-attachments>summary{list-style:none;cursor:pointer}
-.composer-attachments>summary::-webkit-details-marker{display:none}
-.composer-attachment-menu{position:absolute;z-index:11;bottom:calc(100% + 6px);left:0;min-width:180px;padding:5px}
 .composer-attachment-menu>button{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;text-align:left;border-radius:8px;white-space:nowrap}
 .composer-attachment-menu>button:hover{background:var(--surface-raised);color:var(--accent)}
 .sidebar-chat-actions .sidebar-new-chat{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--surface));font-weight:620}
@@ -797,11 +793,18 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .project-grid .studio-row>div{display:flex;align-items:center}
 .project-page .studio-grid .studio-card{align-content:start}
 .project-page .studio-grid label:not(.project-check){margin:0}
-@media(max-width:610px){
+@container composer (max-width:660px){
+  .chat-workspace .composer-tools{gap:1px;flex-wrap:nowrap;flex:none}
+  .chat-workspace .composer-tools .composer-tool>span{display:none}
+  .chat-workspace .composer-tool{padding:6px}
+  .chat-workspace .composer-bottom{gap:4px}
+  .chat-workspace .composer-model{padding-inline:3px;gap:3px}
+}
+@container composer (max-width:320px){
   .chat-workspace .composer-bottom{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px}
-  .chat-workspace .composer-tools{grid-column:1;grid-row:1;flex-wrap:wrap;gap:2px}
+  .chat-workspace .composer-tools{grid-column:1/-1;grid-row:1;justify-content:space-between}
   .chat-workspace .composer-model{grid-column:1;grid-row:2;margin:0;max-width:100%;justify-self:start}
-  .chat-workspace .send-button{grid-column:2;grid-row:1/3;align-self:center}
+  .chat-workspace .send-button{grid-column:2;grid-row:2;align-self:center}
 }
 .chat-continuations{flex:none;display:grid;gap:6px;margin:9px auto 0;width:min(960px,96%);max-height:19dvh;overflow:auto}
 .chat-continuations>div,.chat-continuations button,.chat-continuations b,.chat-detach{display:flex;align-items:center;gap:9px}
@@ -869,8 +872,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 
 @container chat (max-width:365px){
   .chat-header .navigation-toggle span{display:none}
-  .chat-workspace .composer-tools{grid-column:1/-1;justify-content:space-between;gap:0}
-  .chat-workspace .send-button{grid-row:2}
 }
 .composer-attachment-menu small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
 .audio-results{display:flex;flex-wrap:wrap;gap:6px;max-height:105px;overflow:auto;margin-bottom:8px}
@@ -882,9 +883,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .audio-results button,.audio-progress button,.audio-progress.voice-live .voice-wave{color:var(--accent);flex:none}
 .audio-progress div{min-width:0;flex:1}
 .audio-progress div>span{margin-top:3px}
-@container chat (max-width:460px){
-  .composer-attachment-menu{left:-84px}
-}
 .audio-progress pre{flex:0 0 100%;min-width:0;max-height:min(15dvh,110px);margin:0;padding:7px 10px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;scrollbar-width:thin;font:inherit;font-size:14px;line-height:1.55;border-radius:8px;color:var(--text);background:var(--surface)}
 .audio-progress footer{display:flex;flex:0 0 100%;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .audio-progress button:hover{color:var(--text)}
@@ -1142,7 +1140,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .vault-filters input{min-height:0}
 .project-shortcuts{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .project-shortcuts .studio-link{font-size:13px}
-.composer-attachment-menu.floating-tile{min-width:212px;max-height:min(65dvh,310px);overflow-y:auto;padding:7px;border-radius:16px}
+.composer-attachment-menu.floating-tile{width:218px;overflow-y:auto;padding:7px;border-radius:16px}
 .composer-attachment-menu>button{padding:9px 10px;gap:11px;min-height:40px;font-size:14px}
 .composer-attachment-menu>button>svg{color:var(--muted)}
 .composer-attachment-menu>button:hover>svg{color:var(--accent)}

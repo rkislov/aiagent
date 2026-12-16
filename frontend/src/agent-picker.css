@@ -1,0 +1,130 @@
+.agent-picker {
+  z-index:40;
+  display:flex;
+  flex-direction:column;
+  width:380px;
+  max-width:var(--popup-width,calc(100vw - 20px));
+  max-height:min(350px,var(--popup-height,65dvh));
+  padding:6px;
+  overflow:auto;
+  border-radius:17px;
+  background:var(--surface);
+  color:var(--text);
+  border:1px solid var(--border);
+  box-shadow:var(--shadow),0 12px 36px #10192c15;
+}
+.agent-picker-caption,.agent-picker-search {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:7px 10px 10px;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:550;
+}
+.agent-picker-caption span {
+  margin-left:auto;
+  font-size:11px;
+  font-weight:400;
+}
+.agent-picker-search {padding:2px 6px 6px 10px}
+.agent-picker-search input[type=search] {
+  flex:1;
+  background:none;
+  min-width:0;
+  padding:4px;
+  font-size:14px;
+  min-height:34px;
+  border:none;
+  box-shadow:none;
+  outline:none;
+  margin:0;
+}
+.agent-picker-search:focus-within {color:var(--accent)}
+.agent-picker-search button {display:grid;place-items:center;min-width:30px}
+.agent-picker-items {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.agent-picker-items [role=option] {
+  display:grid;
+  align-items:center;
+  grid-template-columns:32px minmax(0,1fr) 18px;
+  gap:10px;
+  padding:8px 10px;
+  border-radius:11px;
+  font-size:13px;
+  line-height:1.38;
+  cursor:pointer;
+}
+.agent-picker-items [role=option]:hover {background:var(--surface-raised)}
+.agent-picker-items [aria-selected=true] {background:color-mix(in srgb,var(--accent) 10%,var(--surface))}
+.agent-picker-items [role=option]>svg,.agent-picker-caption svg {color:var(--accent)}
+.agent-picker-icon {
+  display:grid;
+  place-items:center;
+  width:32px;
+  height:32px;
+  border-radius:10px;
+  background:var(--surface-raised);
+  color:var(--muted);
+}
+.agent-picker-items [aria-selected=true] .agent-picker-icon {background:var(--surface);color:var(--accent)}
+.agent-picker-items strong,.agent-picker-items small {
+  display:block;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.agent-picker-items strong {font-weight:600}
+.agent-picker-items small {font-size:11px;margin-top:1px;color:var(--muted)}
+.agent-picker p {font-size:13px;margin:6px 10px 10px;color:var(--muted)}
+.composer-selections {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  margin:0 2px 8px;
+  font-size:12px;
+}
+.composer-selections>span,.composer-selections button {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  min-height:28px;
+  min-width:0;
+  font-size:12px;
+  border-radius:9px;
+  font-weight:550;
+  padding:0 8px;
+}
+.composer-selections>span,.composer-selections>button {
+  background:color-mix(in srgb,var(--accent) 10%,var(--surface));
+  color:var(--accent);
+}
+.composer-selections .composer-agent {max-width:100%;padding:0;gap:0}
+.composer-selections .composer-agent button:last-child {flex:none;padding-inline:5px}
+.composer-selections button:hover {background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.composer-agent svg {flex:none}
+.composer-agent strong {font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body .composer-attachment-menu.floating-tile {
+  z-index:40;
+  max-height:min(310px,var(--popup-height,65dvh));
+  max-width:var(--popup-width,calc(100vw - 20px));
+  transform:none;
+  overscroll-behavior:contain;
+}
+.chat-workspace .composer-tool.attach-trigger[aria-expanded=true] {background:var(--surface-raised);color:var(--accent)}
+@media (pointer:coarse) {
+  .agent-picker-caption span {display:none}
+  .agent-picker-search input[type=search] {font-size:16px}
+  .composer-selections button {min-height:34px}
+}
+@media (max-height:420px) {
+  .composer-tools-menu button {min-height:34px;padding-block:5px}
+  .composer-tools-menu small,.agent-picker-caption span {display:none}
+  .composer-tools-menu [role=separator] {margin-block:2px}
+}
+@media (max-height:520px) {
+  .chat-workspace .chat-stage-empty::before {flex:0 0 6px}
+  .chat-workspace .chat-stage-empty .chat-brand-icon {display:none}
+  .chat-workspace .chat-stage-empty .chat-welcome {padding:4px 10px}
+  .chat-workspace .chat-stage-empty .chat-welcome h2 {font-size:23px}
+}
