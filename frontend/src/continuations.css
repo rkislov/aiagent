@@ -1,0 +1,103 @@
+.chat-workspace .bg-runs {
+  width:var(--chat-width);
+  margin:4px auto 0;
+  flex:none;
+  padding-inline:4px;
+}
+.bg-run-trigger,.bg-run-status,.bg-run-heading,.bg-run-actions,.bg-run-list header,
+.bg-run-list button,.bg-run-list a {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+.bg-run-trigger,.bg-run-list button,.bg-run-list a {
+  min-height:30px;
+  padding:0 7px;
+  font-size:12px;
+  font-weight:500;
+  border-radius:9px;
+  color:var(--muted);
+  white-space:nowrap;
+}
+.bg-run-trigger {
+  max-width:100%;
+  gap:12px;
+  padding-inline:10px;
+  background:color-mix(in srgb,var(--accent) 6%,var(--surface));
+}
+.bg-run-trigger:hover,.bg-run-trigger[aria-expanded=true],
+.bg-run-list button:enabled:hover,.bg-run-list a:hover {background:var(--surface-raised);color:var(--text)}
+.bg-run-trigger strong,.bg-run-list strong {font-weight:600;color:var(--text)}
+.bg-run-trigger strong span {color:var(--accent);margin-left:3px}
+.bg-run-trigger[aria-expanded=true]>svg {transform:rotate(180deg)}
+.bg-run-list svg,.bg-run-trigger svg,.bg-run-trigger strong {flex:none}
+.bg-run-trigger .bg-run-status>span,.bg-run-heading strong,.bg-run-list a span {
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bg-run-status {color:var(--accent);font-size:12px}
+.bg-run-status[data-state=cancelled] {color:var(--muted)}
+.bg-run-status[data-state=ready] {color:#15714c}
+.bg-run-status:is([data-state=waiting],[data-state=partial]) {color:#935414}
+.bg-run-status:is([data-state=error],[data-state=interrupted]),.bg-run-list [role=alert] {color:#a63f49}
+:root[data-theme=dark] .bg-run-status[data-state=ready] {color:#80d2a7}
+:root[data-theme=dark] .bg-run-status:is([data-state=waiting],[data-state=partial]) {color:#ffca88}
+:root[data-theme=dark] .bg-run-status:is([data-state=error],[data-state=interrupted]),
+:root[data-theme=dark] .bg-run-list [role=alert] {color:#ff9da7}
+@media (prefers-reduced-motion:no-preference) {
+  .bg-run-status[data-state=running] svg {animation:bg-run-spin 1.8s linear infinite}
+}
+@keyframes bg-run-spin {to {transform:rotate(360deg)}}
+.bg-run-status time,.bg-run-heading time {
+  flex:none;
+  font-size:11px;
+  font-weight:400;
+  font-variant-numeric:tabular-nums;
+  color:var(--muted);
+}
+.bg-run-list {
+  z-index:40;
+  display:flex;
+  flex-direction:column;
+  width:min(440px,var(--popup-width,90vw));
+  max-height:min(480px,var(--popup-height,55dvh));
+  border-radius:16px;
+  padding:8px;
+  color:var(--text);
+  background:var(--surface);
+  border:1px solid var(--border);
+  box-shadow:var(--shadow),0 10px 28px #10192c15;
+}
+.bg-run-list:focus {outline:none}
+.bg-run-list header,.bg-run-heading {font-size:13px;line-height:1.45}
+.bg-run-list header {padding-left:7px;justify-content:space-between}
+.bg-run-list small {display:block;margin:2px 6px 6px;color:var(--muted);font-size:12px;line-height:1.5}
+.bg-run-list button.bg-run-icon {padding:0;width:30px;justify-content:center;flex:none}
+.bg-run-list ul {
+  margin:2px 0 0;
+  padding:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  list-style:none;
+  scrollbar-width:thin;
+}
+.bg-run-item {padding:6px 0}
+.bg-run-item+.bg-run-item {border-top:1px solid var(--border)}
+.bg-run-heading {padding-left:7px;min-height:26px}
+.bg-run-heading strong {flex:1}
+.bg-run-heading time:last-child {margin-right:7px}
+.bg-run-actions {gap:2px}
+.bg-run-actions .bg-run-status {flex:1;padding:5px 7px;overflow-wrap:anywhere}
+.bg-run-actions .bg-run-status>span {min-width:0}
+.bg-run-actions button {flex:none;margin-left:auto}
+.bg-run-list .bg-run-open,.bg-run-list a {color:var(--accent)}
+.bg-run-list a {width:fit-content;max-width:100%}
+@container chat (max-width:480px) {
+  .bg-run-trigger {gap:6px;min-height:34px}
+}
+@media (max-width:480px) {
+  .bg-run-list button,.bg-run-list a {min-height:36px}
+  .bg-run-list .bg-run-actions:has(.bg-run-stop) {flex-wrap:wrap}
+  .bg-run-list .bg-run-actions:has(.bg-run-stop) .bg-run-status {flex-basis:100%}
+  .bg-run-actions .bg-run-stop {margin-left:0}
+}

@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from . import budgets
+from . import budgets, chat_jobs
 
 _current_run = ContextVar('operation_run', default=None)
 logger = logging.getLogger(__name__)
@@ -90,6 +90,7 @@ class Operations:
                 CREATE INDEX IF NOT EXISTS runs_started ON runs(started DESC);
             """)
             budgets.initialize(db)
+            chat_jobs.initialize(db)
         self.path.chmod(0o600)
 
     def connect(self):
@@ -124,15 +125,28 @@ class Operations:
             logger.exception('Could not persist run progress')
 
     def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None, versions=None, project_id=""):
+        job = getattr(cancelled, 'chat_job', None) if source == 'chat' else None
+        if job:
+            run_id = job.id
+            job.versions = versions or {}
         run_id = run_id or uuid4().hex
         started = now().isoformat()
         empty = ('running', 'starting', '', '[]', '[]', None)
-        self.write('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        self.write("""INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      ON CONFLICT(id) DO UPDATE SET pid=excluded.pid,updated=excluded.updated,
+                      title=excluded.title, agent=excluded.agent, model=excluded.model,
+                      status='running',phase='starting',detail=''""",
                    (run_id, started, started, os.getpid(), agent, model, source, session_id, conversation, *empty, title))
         if versions:
-            self.write('INSERT INTO run_versions VALUES (?,?)', (run_id, json.dumps(versions)))
+            self.write('INSERT OR REPLACE INTO run_versions VALUES (?,?)', (run_id, json.dumps(versions)))
         status, phase, detail, team, _, message_id = empty
         files, failed_tools = {}, {}
+        if job and job.restored:
+            with closing(self.connect()) as db:
+                row = db.execute('SELECT files,team FROM runs WHERE id=?', (run_id,)).fetchone()
+                if row:
+                    files = {f['id']: f for f in json.loads(row[0])}
+                    team = row[1]
         last = empty
 
         def update():
@@ -145,7 +159,7 @@ class Operations:
 
         if project_id:
             with closing(self.connect()) as db, db:
-                db.execute('INSERT INTO budget_projects VALUES(?,?)', (run_id, project_id))
+                db.execute('INSERT OR IGNORE INTO budget_projects VALUES(?,?)', (run_id, project_id))
         token = _current_run.set((self.path, run_id, project_id))
         try:
             with closing(run):

@@ -27,6 +27,8 @@ from starlette.requests import ClientDisconnect
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
 from superagent.core.chat_connections import CONNECTIONS
+from superagent.core import chat_jobs
+from superagent.web import background
 from superagent.gateway.chat_guides import instruction_info, starter_catalog
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.versions import VersionConflict, check_version
@@ -80,6 +82,7 @@ InstructionHash = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
 
 
 class ChatRequest(StrictModel):
+    editor_rewrite: bool = False
     developer_template: bool = False
     selected_guides: list[ChatGuideName] = Field(default_factory=list, max_length=3)
     selected_guide_hashes: dict[ChatGuideName, InstructionHash] = Field(default_factory=dict, max_length=3)
@@ -169,7 +172,8 @@ class Pending:
 class BrowserRunEvents:
     """Bounded event replay for the web chat. Older clients can still drain the queue."""
 
-    def __init__(self, *, clarify=False):
+    def __init__(self, *, clarify=False, job=None):
+        self.job = job
         self.can_clarify = clarify
         self.pending_text = None
         self.events = deque(maxlen=512)
@@ -187,6 +191,8 @@ class BrowserRunEvents:
                 raise HTTPException(409, 'Шаг уже завершён. Отправьте уточнение отдельным сообщением.')
             if self.pending_text:
                 raise HTTPException(409, 'Предыдущее уточнение ещё ожидает обработки.')
+            if self.job:
+                self.job.update("request=json_set(request,'$.pending_note',?)", text)
             self.pending_text = text
 
     def take_clarification(self, *, last=False, finishing=False):
@@ -278,6 +284,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     active_chat_sessions = set()
     stream_users = {}
     poll_runs = {}
+    waiting_runs = deque()
+    shutting_down = threading.Event()
 
     def revoke_streams(uid):
         with streams_lock:
@@ -308,8 +316,23 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     mcp, transport = build_mcp()
                     await stack.enter_async_context(mcp.session_manager.run())
                     state['mcp_transport'] = transport
+                shutting_down.clear()
+                await background.recover(owner, auth, ChatRequest, chat)
                 yield state
         finally:
+            shutting_down.set()
+            with streams_lock:
+                jobs = [r for r in poll_runs.values() if r.get('job') and not r['done'].is_set()]
+                for r in jobs:
+                    if not r['cancel'].is_set():
+                        r['suspend'] = True
+                        r['cancel'].set()
+                for r in poll_runs.values():
+                    r['expiry'].cancel()
+            # Let cancelled requests release model sockets and finish DB writes.
+            limit = time.monotonic() + 3
+            for r in jobs:
+                await asyncio.to_thread(r['done'].wait, max(0, limit - time.monotonic()))
             channel_manager.close()
             scheduler.close()
             folder_reviews.close()
@@ -1503,12 +1526,21 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for key, item in reversed(poll_runs.items())
                     if item.get('resume') and not item.get('seen') and item['owner'] == user.get('id')
                     and not user.get('token_id') and not user.get('word_device')]
+        if not user.get('token_id') and not user.get('word_device'):
+            saved = chat_jobs.receipts(service.operations.path)
+            handled = {item['run_id'] for item in saved}
+            rows = saved + [item for item in rows if item['run_id'] not in handled]
+            rows.sort(key=lambda r:r['started'], reverse=True)
         return JSONResponse(rows, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/chat/runs/{run_id}/seen')
     def mark_seen(run_id: str, request: Request):
+        durable = chat_jobs.seen(service.operations.path, run_id)
+        with streams_lock:
+            if durable and run_id not in poll_runs:
+                return {'ok': True}
         item = find_poll_run(run_id, request)
-        if not item.get('resume') or not item['done'].is_set():
+        if not item.get('resume') or not (durable or item['done'].is_set()):
             raise HTTPException(409, 'Запуск ещё не завершён или недоступен')
         with streams_lock:
             item['seen'] = True
@@ -1518,9 +1550,21 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/chat/runs/{run_id}')
     def poll_chat(run_id: str, request: Request, after: int | None = None):
         if after is not None:
-            item = find_poll_run(run_id, request)
+            try:
+                item = find_poll_run(run_id, request)
+            except HTTPException:
+                user = request.state.user if auth else {}
+                if after < -1 or user.get('word_device') or user.get('token_id'):
+                    raise
+                event = background.terminal(service, run_id)
+                if event is None:
+                    raise
+                return JSONResponse({'events':[event], 'cursor':max(after, 0)+1, 'done':True, 'gap':True},
+                                    headers={'Cache-Control':'no-store'})
             if not item.get('resume') or after < -1:
                 raise HTTPException(404, 'Восстановление этого запуска недоступно')
+            # A post-restart stream has a fresh event window, even if an old
+            # cursor coincides numerically. A new generation starts at 2**40.
             return JSONResponse(item['events'].read(after, item['done']), headers={'Cache-Control':'no-store'})
         return poll_response(run_id, request)
 
@@ -1534,6 +1578,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         done = item['done'].is_set() and item['events'].empty()
         if done:
             with streams_lock: poll_runs.pop(run_id, None)
+            if item.get('job'):
+                chat_jobs.seen(service.operations.path, run_id)
             if item.get('expiry'): item['expiry'].cancel()
         return JSONResponse({'events': out, 'done': done}, headers={'Cache-Control': 'no-store'})
 
@@ -1560,6 +1606,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         item = find_poll_run(run_id, request)
         if not item['done'].is_set():
             item['cancel'].set()
+            if item.get('job'):
+                item['job'].finish('cancelled')
         return {'ok': True}
 
     @app.get('/api/v1/word/runs/{run_id}')
@@ -1575,6 +1623,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post("/api/chat")
     async def chat(draft: ChatRequest, request: Request):
+        recovery = getattr(request.state, 'recovery', None)
+        original_message = draft.message
         if draft.selected_guides:
             if (draft.quick_action or draft.legal_practice or getattr(request.state, 'client_token', None)
                     or getattr(request.state, 'masked_document', False) or getattr(request.state, 'code_mode', None)
@@ -1617,7 +1667,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.files:
             store=OfficeFiles(service.root)
             attached=[store.info(file_id) for file_id in draft.files]
-            draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
+            if not recovery or not recovery.restored:
+                draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
         if draft.developer_template:
             # The bundled developer is available in VS Code even in a fresh
             # workspace. Use it for this chat without creating a personal agent.
@@ -1665,6 +1716,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         word_device = request.state.user.get('word_device') if auth else None
         cancellation = RevocableSessionEvent(auth, client_token or request.cookies.get('session'),
                                               external=bool(client_token), word_device=bool(word_device)) if auth else threading.Event()
+        if recovery and auth:
+            cancellation = background.RecoveredSession(auth, recovery, request.state.user['id'])
         if draft.project_id and (not draft.conversation or masked_document or source != 'chat'):
             raise ValueError('Проект доступен только в обычном веб-диалоге.')
         override = None
@@ -1683,10 +1736,27 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         check_project = draft.conversation and (draft.project_id or draft.session_id)
         draft.session_id = draft.session_id or uuid4().hex
         session_key = (service.root, '__conversation__' if draft.conversation else draft.agent, draft.session_id)
+        browser_poll = (source == 'chat' or masked_document) and draft.transport == 'poll'
+        durable = browser_poll and not masked_document and not word_device and not client_token
+        run_id = recovery.id if recovery else uuid4().hex
+        job = (recovery or chat_jobs.ChatJob(service.operations.path, run_id)) if durable else None
+        resume = None
+        if draft.editor_rewrite and (not job or draft.legal_practice or draft.quick_action or contract_team
+                                     or draft.word_report or draft.files or has_photos):
+            raise ValueError('Предложить замену можно только для текста в обычном чате.')
+        if job:
+            job.editor = draft.editor_rewrite
+            resume = {'id': draft.session_id, 'scope': 'conversation' if draft.conversation else 'agent',
+                      'agent': draft.agent or 'plain_chat',
+                      'started': recovery.recovery['started'] if recovery else chat_jobs.now_ms()}
+            cancellation.chat_job = job
+            job.recoverable = not (contract_team or draft.legal_practice or draft.quick_action
+                                   or has_photos or draft.developer_template)
         with streams_lock:
             if session_key in active_chat_sessions:
                 raise HTTPException(409, str(ActiveRunError()))
-            if len(active_streams) >= 4:
+            queued = bool(job and (waiting_runs or len(active_streams) >= 4))
+            if (not job and len(active_streams) >= 4) or (queued and len(waiting_runs) >= 12):
                 raise HTTPException(429, "Too many active runs")
             if draft.transport == 'poll' and len(poll_runs) >= 64:
                 # Retain short-lived replay for other tabs without consuming active run slots.
@@ -1697,43 +1767,53 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
                 poll_runs.pop(expired)['expiry'].cancel()
             project = bind_project(service, draft) if check_project else None
-            active_streams.add(cancellation)
+            if job and not recovery:
+                snapshot = draft.model_copy(update={'message':original_message}).model_dump_json(exclude_defaults=True)
+                job.enqueue(resume, snapshot, auth.digest(request.cookies['session']) if auth else None, queued=queued)
+            if queued:
+                waiting_runs.append(cancellation)
+            else:
+                active_streams.add(cancellation)
             active_chat_sessions.add(session_key)
             stream_users[cancellation] = request.state.user["id"] if auth else None
-        browser_poll = (source == 'chat' or masked_document) and draft.transport == 'poll'
         clarify = browser_poll and not any((masked_document, word_device, client_token, word_file,
                                              code_agent, draft.quick_action, contract_team, draft.legal_practice))
         delegation = None
         if clarify and draft.conversation and selected_agent and selected_agent.subagents:
             from superagent.core.subagents import SubagentTeam
             delegation = SubagentTeam(service.registry, service.audit, attached)
-        events = BrowserRunEvents(clarify=clarify) if browser_poll else queue.Queue(maxsize=512)
+        events = BrowserRunEvents(clarify=clarify, job=job) if browser_poll else queue.Queue(maxsize=512)
         ids = set()
         run_done = threading.Event()
-        run_id = uuid4().hex
+        if recovery:
+            events.position = 1 << 40
+            events.pending_text = getattr(request.state, 'pending_note', None)
+        if queued:
+            events.put({'type': 'phase', 'phase': 'queued'})
+        entry = None
         if draft.transport == 'poll':
             with streams_lock:
-                resume = None
-                if browser_poll and not masked_document and not word_device and not client_token:
-                    resume = {'id': draft.session_id, 'scope': 'conversation' if draft.conversation else 'agent',
-                              'agent': draft.agent or 'plain_chat', 'started': int(time.time()*1000)}
+                if job:
                     for previous in poll_runs.values():
                         old = previous.get('resume')
                         if (old and previous['owner'] == (request.state.user['id'] if auth else None)
                                 and old['id'] == resume['id'] and old['scope'] == resume['scope']
                                 and (draft.conversation or old['agent'] == resume['agent'])):
                             previous['seen'] = True
-                poll_runs[run_id] = {'resume': resume, 'owner': request.state.user['id'] if auth else None,
+                entry = poll_runs[run_id] = {'resume': resume, 'job':job, 'owner': request.state.user['id'] if auth else None,
                                     'token_id': request.state.user.get('token_id') if auth else None,
                                     'word_device': word_device, 'word_run': bool(word_file),
                                     'events': events, 'cancel': cancellation, 'done': run_done, 'delegation': delegation}
             def expire():
-                cancellation.set()
+                if not job:
+                    cancellation.set()
                 with streams_lock: poll_runs.pop(run_id, None)
             expiry = threading.Timer(900, expire)
             expiry.daemon = True
             with streams_lock: poll_runs[run_id]['expiry'] = expiry
-            expiry.start()
+            # For normal chat this is a replay cache TTL, never a task timeout.
+            if not job:
+                expiry.start()
 
         def emit(event):
             while not cancellation.is_set():
@@ -1765,6 +1845,28 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         def worker():
             terminal_delivered = False
             try:
+                if queued:
+                    while not cancellation.is_set():
+                        with streams_lock:
+                            if waiting_runs[0] is cancellation and len(active_streams) < 4:
+                                waiting_runs.popleft()
+                                active_streams.add(cancellation)
+                                break
+                        cancellation.wait(.2)
+                    if cancellation.is_set():
+                        return
+                    events.phase = 'thinking'
+                if job:
+                    if cancellation.is_set():
+                        return
+                    if queued:
+                        if draft.project_id:
+                            bind_project(service, draft)
+                        if draft.files:
+                            store = OfficeFiles(service.root)
+                            for file_id in draft.files:
+                                store.path(file_id)
+                    job.begin()
                 images = draft.images
                 if photo_store is not None:
                     images = []
@@ -1788,6 +1890,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for event in run:
                         if cancellation.is_set():
                             break
+                        if event['type'] == 'clarification' and job:
+                            # A new clarification may already have arrived. Don't erase it.
+                            job.update("request=CASE WHEN json_extract(request,'$.pending_note')=? "
+                                       "THEN json_remove(request,'$.pending_note') ELSE request END",event['text'])
                         if event['type'] == 'session' and not masked_document and (draft.files or draft.photo_ids):
                             service.operations.record_inputs([*(draft.files or []), *(draft.photo_ids or [])])
                         if event['type'] == 'confirmation':
@@ -1810,6 +1916,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for id_ in ids:
                         pending.pop(id_, None)
                 with streams_lock:
+                    if cancellation in waiting_runs:
+                        waiting_runs.remove(cancellation)
                     active_streams.discard(cancellation)
                     active_chat_sessions.discard(session_key)
                     stream_users.pop(cancellation, None)
@@ -1819,7 +1927,19 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     with streams_lock:
                         if run_id in poll_runs:
                             poll_runs[run_id].pop('delegation', None)
-                run_done.set()
+                if job:
+                    terminal = events.terminal or {}
+                    try:
+                        if entry.get('suspend') and not terminal_delivered:
+                            job.handoff()
+                        else:
+                            job.finish(terminal.get('type', 'error'), terminal.get('message_id'))
+                    finally:
+                        run_done.set()
+                    if not shutting_down.is_set():
+                        expiry.start()
+                else:
+                    run_done.set()
                 if draft.transport != 'poll':
                     emit(None)
 

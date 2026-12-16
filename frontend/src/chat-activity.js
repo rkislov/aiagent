@@ -1,7 +1,7 @@
 // Display only phases reported by the running task. A phase describes activity,
 // never a model's internal reasoning or the contents of a tool call.
 export const stageLabels = {
-  thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
+  queued:'В очереди', thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
   web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',
   legal_search:'Ищу акты в Верховном Суде и КАД', legal_verify:'Сверяю цитаты с решениями',
   legal_word:'Собираю подборку в Word', legal_practice_report:'Подбираю судебную практику',

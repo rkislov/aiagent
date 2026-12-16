@@ -5,16 +5,30 @@ from contextlib import closing
 import re
 
 from fastapi import HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from pydantic import Field
 
+from superagent.gateway.models import StrictModel
 from superagent.integrations.image_files import IMAGE_MIME
 from superagent.integrations.office_files import MIME, OfficeFiles
-from superagent.integrations.result_preview import revise_copy
+from superagent.integrations.result_preview import revise_copy, revise_selections
+from superagent.integrations.word_editor import MAX_PARAGRAPH
 from .projects import ID
 
 _MANUAL = 'manual_revision:'
 _DOCUMENTS = MIME.keys() - IMAGE_MIME.keys()
 _HEADERS = {'Cache-Control': 'private, no-store'}
+
+
+class EditorSelection(StrictModel):
+    path: str = Field(max_length=100, pattern=r'^(paragraph/[1-9]\d*|table/[1-9]\d*/[1-9]\d*/[1-9]\d*(/paragraph/[1-9]\d*)?)$')
+    start: int = Field(strict=True, ge=0, lt=MAX_PARAGRAPH)
+    old: str = Field(min_length=1, max_length=MAX_PARAGRAPH)
+    new: str = Field(max_length=MAX_PARAGRAPH, pattern=r'^[^\x00-\x08\x0B-\x1F\uFFFE\uFFFF]*$')
+
+
+class EditorBatch(StrictModel):
+    edits: list[EditorSelection] = Field(min_length=1)
 
 
 def version_source(source):
@@ -71,13 +85,16 @@ def _versions(store, file_id):
     return list(visible.values())
 
 
-def _save(store, file_id, edit):
+def _require_source(store, file_id):
     try:
         store.path(file_id)
     except ValueError:
         raise HTTPException(404, 'Документ недоступен') from None
-    data = revise_copy(store, file_id, edit.path, edit.old, edit.new)
+
+
+def _save(store, file_id, data):
     # Recheck access after generating the redline, before publishing a copy.
+    _require_source(store, file_id)
     stem = store.info(file_id)['name'].rsplit('.', 1)[0].removesuffix(' — правка')
     suffix = ' — правка.docx'
     name = stem[:180 - len(suffix)].rstrip() + suffix
@@ -94,5 +111,26 @@ def register_file_versions(app, service, edit_type):
 
     @app.post('/api/files/{file_id}/versions', status_code=201)
     def save_version(file_id: ID, edit: edit_type):
-        file = _save(OfficeFiles(service.root), file_id, edit)
+        store = OfficeFiles(service.root)
+        _require_source(store, file_id)
+        data = revise_copy(store, file_id, edit.path, edit.old, edit.new)
+        file = _save(store, file_id, data)
         return JSONResponse({'file': file}, status_code=201, headers=_HEADERS)
+
+    @app.post('/api/files/{file_id}/editor/versions', status_code=201)
+    def save_editor_version(file_id: ID, batch: EditorBatch):
+        store = OfficeFiles(service.root)
+        _require_source(store, file_id)
+        data = revise_selections(store, file_id, batch.edits)
+        file = _save(store, file_id, data)
+        return JSONResponse({'file': file}, status_code=201, headers=_HEADERS)
+
+    @app.post('/api/files/{file_id}/editor/download')
+    def download_editor_version(file_id: ID, batch: EditorBatch):
+        store = OfficeFiles(service.root)
+        _require_source(store, file_id)
+        data = revise_selections(store, file_id, batch.edits)
+        _require_source(store, file_id)
+        return Response(data, media_type=MIME['docx'], headers={
+            **_HEADERS, 'Content-Disposition': 'attachment; filename="revision.docx"',
+        })

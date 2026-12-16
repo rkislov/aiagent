@@ -242,8 +242,12 @@ class Auth:
 
     def user(self, token):
         if not token: return None
+        return self.session_owner(self.digest(token))
+
+    def session_owner(self, digest):
+        # Allows a queued job to recheck the original login without persisting its cookie.
         with self.connect() as db:
-            row=db.execute('SELECT u.id,u.username,u.admin FROM users u JOIN sessions s ON s.user=u.id WHERE s.token=? AND s.challenge=0 AND s.expires>? AND u.disabled=0',(self.digest(token),time.time())).fetchone()
+            row=db.execute('SELECT u.id,u.username,u.admin FROM users u JOIN sessions s ON s.user=u.id WHERE s.token=? AND s.challenge=0 AND s.expires>? AND u.disabled=0',(digest,time.time())).fetchone()
             if row and self.directory_active(db, row[0]):
                 return dict(zip(('id','username','admin'),row))
         return None

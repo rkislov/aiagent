@@ -57,7 +57,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
   const [expanded,setExpanded]=useState(''), [preview,setPreview]=useState(null), [move,setMove]=useState(null);
   const [chosen,setChosen]=useState([]), [limit,setLimit]=useState(30);
   const [comparison,setComparison]=useState(null);
-  const uploadRef=useRef(null);
+  const uploadRef=useRef(null),editorGuard=useRef(null);
   async function reload() {
     setRows(await api('/file-library',{cache:'no-store'}));
   }
@@ -191,11 +191,11 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
         <CompareFiles api={api} pair={comparison} onChange={setComparison}/>
       </section>
     </Modal>}
-    {preview&&<Modal title={preview.name} variant="vault-preview" close={()=>setPreview(null)}>
+    {preview&&<Modal title={preview.name} variant="vault-preview" close={()=>{if(!editorGuard.current||editorGuard.current())setPreview(null);}}>
       {isImageFile(preview)?<><div className="vault-photo">
         <header><strong>{preview.name}</strong><button type="button" className="vault-action" aria-label="Закрыть просмотр" onClick={()=>setPreview(null)}><X size={19}/></button></header>
         <img src={imagePreviewUrl(preview)} alt={preview.name}/></div>{attachPreview(preview)}</>:
-        <ResultPanel api={api} result={{file:preview}} onClose={()=>setPreview(null)} readOnly={picker}
+        <ResultPanel api={api} editorGuard={editorGuard} result={{file:preview}} onClose={()=>setPreview(null)} readOnly={picker}
           attachAction={attachPreview} onSaved={file=>{
             setPreview(file);
             reload().catch(e=>setError(e.message));

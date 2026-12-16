@@ -139,7 +139,10 @@ function App({accountMenu}) {
   const [branches,setBranches]=useState(null), [forkMessage,setForkMessage]=useState(null);
   const [resultPanel,setResultPanel]=useState(null);
   const quoteRef=useRef(null), previewTrigger=useRef(null);
+  const editorGuard=useRef(null);
+  const allowCloseEditor=()=>!editorGuard.current||editorGuard.current();
   function openPreview(result){
+    if(!allowCloseEditor())return;
     previewTrigger.current=document.activeElement;
     setResultPanel(result);
   }
@@ -158,7 +161,7 @@ function App({accountMenu}) {
   const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions) +
     (clientDraft?.context ? contextTokens([{role:'user',text:draftMessage('',clientDraft)}]) : 0),
     [messages, privateMode, busy, project, clientDraft]);
-  const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
+  const [continuations,markSeen,stopContinuation]=useContinuations(api,!temporary&&!privateMode,busy);
   const [reconnecting,setReconnecting]=useState(false);
   const [canDetach,setCanDetach]=useState(false);
   // The live line owns the current action. Keep completed results, errors,
@@ -183,6 +186,7 @@ function App({accountMenu}) {
       return;
     }
     if (!enabled && input.trim() && !window.confirm('Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
+    if(!allowCloseEditor())return;
     setError('');
     setResultPanel(null);
     pauseQueues();
@@ -396,6 +400,7 @@ function App({accountMenu}) {
   function navigate(value, preset = null) {
     if (activeRun.current?.private && value !== 'chat') return;
     if (busy && value !== 'operations' && value !== 'chat') return;
+    if(value!=='chat'&&!allowCloseEditor())return;
     setAutomationPreset(preset);
     setPage(value);
     if (value !== 'chat') {pauseQueues();setSettingsSection(null); finishCourtRequest();}
@@ -403,7 +408,7 @@ function App({accountMenu}) {
     if (!busy) setError('');
   }
   function newChat() {
-    if (!busy) clearChat();
+    if (!busy && allowCloseEditor()) clearChat();
   }
   function resetClientDraft() {
     setClientDraft(null);
@@ -464,6 +469,7 @@ function App({accountMenu}) {
     const run=activeRun.current;
     if(!run?.id||run.private||run.stopRequested)return;
     if(input.trim()&&!window.confirm('В поле ввода есть черновик. Очистить его и перейти в новый диалог?'))return;
+    if(!allowCloseEditor())return;
     run.detached=true;
     run.controller.abort();
     clearChat();
@@ -513,7 +519,7 @@ function App({accountMenu}) {
     }
   }
   async function openSession(item) {
-    if (busy||activeRun.current) return;
+    if (busy||activeRun.current||!allowCloseEditor()) return;
     pauseQueues();
     finishCourtRequest();
     const revision=++dialogLoad.current;
@@ -540,7 +546,12 @@ function App({accountMenu}) {
       setBranches(settings.branches||null);setForkMessage(null);
       setMessages(historyMessages(history,shared,item));setSession(item.id);
       setOpenedArchived(!!item.archived_at);setSettingsSection(null);navigate('chat');
-      if(existing)await followExisting(existing,path,shared);
+      if(existing?.done){
+        if(existing.outcome==='interrupted')setError('Запуск прерван. Проверьте уже выполненные действия в истории.');
+        else if(existing.outcome==='error')setError('Задание завершилось с ошибкой. Подробности в разделе «Запуски».');
+        else if(existing.outcome==='cancelled')setActivityOutcome('stopped');
+        await markSeen(existing.run_id);
+      }else if(existing)await followExisting(existing,path,shared);
     }catch(e){if(revision===dialogLoad.current)reportError(e);}
   }
   async function changeWeb(enabled) {
@@ -817,14 +828,14 @@ function App({accountMenu}) {
     }
   }
   async function send(text = input, {images=[], currentWeb=webEnabled, files=[], wordReport=false,
-    quickAction=null, team=null, legalPractice=null, queuedId=null, selectedGuides=[]} = {}) {
+    quickAction=null, team=null, legalPractice=null, queuedId=null, selectedGuides=[], editor=false} = {}) {
     if (privateMode || files.some(file => file.local)) return false;
     if (!text.trim() || busy || activeRun.current || memoryBusy || contextBusy || !agent) return false;
     if (budget.blocked) {
       reportError(Error('Лимит токенов исчерпан. Откройте бюджет под полем ввода, чтобы проверить остаток.'));
       return false;
     }
-    const imported = !queuedId && !legalPractice && !quickAction && clientDraft;
+    const imported = !editor && !queuedId && !legalPractice && !quickAction && clientDraft;
     const task = text;
     if (imported) {
       text = draftMessage(task, imported);
@@ -833,7 +844,7 @@ function App({accountMenu}) {
         return false;
       }
     }
-    if (!imported && !legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
+    if (!editor && !imported && !legalPractice && legalAgent && !images.length && !files.length && !quickAction && !team) {
       const request = legalChatRequest(text);
       if (request && selectedGuides.length) {
         reportError(Error('Подбор судебной практики выполняется отдельно. Уберите разовые навыки, чтобы запустить поиск.'));
@@ -850,7 +861,7 @@ function App({accountMenu}) {
         legalPractice = request;
       }
     }
-    if (!legalPractice && !queuedId) setInput('');
+    if (!editor && !legalPractice && !queuedId) setInput('');
     setBusy(true); setRunStarted(Date.now()); resetActivity(team ? [] : ['thinking']); setActivityOutcome(''); setError(''); setPage('chat');
     const replyId = crypto.randomUUID();
     const turnId = crypto.randomUUID();
@@ -871,6 +882,7 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
+      if(editor&&event.type==='done'&&!event.partial_detail)run.editorText=event.content;
       setActivity(previous=>nextActivity(previous,event));
       if(event.type==='done')run.completed=!event.partial_detail;
       if(event.type==='clarification'){
@@ -922,7 +934,7 @@ function App({accountMenu}) {
         developer_template:usingDeveloper && !quickAction,
         selected_guides:selectedGuides.map(g=>g.name),
         selected_guide_hashes:Object.fromEntries(selectedGuides.map(g=>[g.name,g.instruction_hash])),
-        connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
+        connections:chatConnections, model:usingDeveloper && !quickAction ? developer.model : plainModel, message:text, session_id:quickAction&&!chatMode?null:session, photo_ids:images.map(image=>image.id), files:files.map(f=>f.id), word_report:wordReport, web_enabled: currentWeb, knowledge_collections:selectedKnowledge, smart_folders:folderIds, memory_enabled:memoryEnabled, excluded_rules:memoryEnabled?skippedRules:[], editor_rewrite:editor, contract_team:team, quick_action:quickAction, legal_practice:legalPractice, garant_browser:true, transport:'poll'}), signal: run.controller.signal});
       if (!response.ok) {const body = await response.json(); throw new Error(body.detail || 'Не удалось запустить агента');}
       accepted = true;
       if (skippedRules.length) setSkippedRules([]);
@@ -933,7 +945,7 @@ function App({accountMenu}) {
         if (session_id) setSession(session_id);
         run.id = run_id;
         if (run.stopRequested) void requestStop(run);
-        setCanDetach(true);
+        setCanDetach(!editor);
         const gap=await readPollingEvents(run_id, update, run.controller.signal,{after:0,onReconnect:setReconnecting});
         if(gap&&!run.detached){
           const shared=chatMode||!!quickAction;
@@ -952,9 +964,10 @@ function App({accountMenu}) {
       finishQueueTurn(run);
       setReconnecting(false);setCanDetach(false);run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
     if (!accepted) {
-      if(!queuedId)setInput(current => current || task);
+      if(!queuedId&&!editor)setInput(current => current || task);
       setMessages(current => current.filter(message => ![turnId, replyId].includes(message.id)));
     }
+    if(editor)return run.editorText;
     if (accepted && !queuedId && !legalPractice) {
       setTrialFiles([]);
       if (imported) setClientDraft(null);
@@ -1076,7 +1089,11 @@ function App({accountMenu}) {
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
           onLegalPractice={!clientDraft && !privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, {legalPractice:draft}) : null}/>
-        {!clientDraft&&!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
+        {!clientDraft&&!privateMode&&!temporary&&<Continuations rows={continuations} sessions={sessions}
+          busy={busy} currentSession={session} onStop={stopContinuation} onSeen={markSeen} onOpen={item=>{
+            if((input.trim()||quoteRef.current?.hasDraft())&&!confirm('Заменить текущий черновик и открыть диалог?'))return;
+            openSession(item);
+          }}/>}
         {!privateMode&&session&&branches&&<BranchBar key={session} links={branches} title={dialogTitle} session={session}
           api={api} disabled={!canFork} onOpen={item=>branchAction(()=>openSession(item))}/>}
         {canFork&&forkMessage&&<ForkDialog message={forkMessage} session={session} agent={chatMode?null:agentName}
@@ -1137,7 +1154,10 @@ function App({accountMenu}) {
         </div>
         {resultPanel&&<ResultPanel key={resultPanel.file?.id||resultPanel.message.id||resultPanel.url}
           result={resultPanel} api={api} onClose={closePreview} busy={busy} privateMode={privateMode}
+          editorGuard={editorGuard}
+          onRewrite={!temporary&&!privateMode&&!openedArchived&&!clientDraft?text=>send(text,{editor:true}):undefined}
           notify={notify} reportError={reportError} onQuote={(text,file,page)=>{
+            if(!allowCloseEditor())return false;
             if(!quoteRef.current?.insert(text,file&&{...file,url:artifactUrl(file)},page))return false;
             setResultPanel(null);
             return true;

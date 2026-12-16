@@ -1,4 +1,4 @@
-"""Read-only chat previews. Return only plain text runs or a rasterised PDF page."""
+"""Chat previews and reversible edits to an independent Word copy."""
 import base64
 import re
 from pathlib import Path
@@ -9,18 +9,22 @@ from docx import Document
 from docx.oxml.ns import qn
 
 from .document_import import MAX_PDF_PAGES, _run, _stage_input
-from .word_redline import find_text, redline, targets
+from .word_editor import edit_paragraphs, editor_paths, read_only
+from .word_redline import find_text, redline, save_redline, targets
 
 _slots = BoundedSemaphore(2)
 _CHANGE = {qn('w:' + k): v for k, v in (
     ('ins', 'ins'), ('moveTo', 'ins'), ('del', 'del'), ('moveFrom', 'del'))}
 _TEXT = {qn('w:t'), qn('w:delText')}
 _SPACE = {qn('w:tab'): '\t', qn('w:br'): '\n', qn('w:cr'): '\n'}
+_RUN = qn('w:r')
 
 
 def _runs(paragraph):
     for node in paragraph.iterdescendants():
-        if node.tag not in _TEXT and node.tag not in _SPACE:
+        # A w:tab in pPr/tabs defines a tab stop. Only actual run content
+        # contributes to the text and the editor's Unicode offsets.
+        if (node.tag not in _TEXT and node.tag not in _SPACE) or node.getparent().tag != _RUN:
             continue
         kind = 'text'
         for parent in node.iterancestors():
@@ -35,6 +39,7 @@ def _runs(paragraph):
 def _word(stream):
     doc = Document(stream)
     paths = {node: path for path, node in targets(doc)}
+    editable = editor_paths(doc, paths)
     rows = []
     size = 0
     pieces = 0
@@ -52,6 +57,7 @@ def _word(stream):
             segments[-1][1].append(value)
         if segments:
             rows.append({'path': paths.get(paragraph, ''),
+                         'editorPath': editable.get(paragraph, ''),
                          'heading': (paragraph.style or '').lower().startswith(('heading', 'title')),
                          'runs': [[kind, ''.join(parts)] for kind, parts in segments]})
     if not rows:
@@ -102,9 +108,28 @@ def revise_copy(store, file_id, path, old, new):
     with _slots, store.open(file_id) as (info, stream):
         if info['extension'] != 'docx' or not old.strip() or old == new:
             raise ValueError('Выберите текст Word и измените его.')
-        paragraphs = list(dict.fromkeys(node for key, node in targets(Document(stream)) if key == path))
+        document = Document(stream)
+        if read_only(document):
+            raise ValueError('Документ защищён от изменений.')
+        paragraphs = list(dict.fromkeys(node for key, node in targets(document) if key == path))
         if not paragraphs or any(any(node.tag in _CHANGE for node in p.iter()) for p in paragraphs):
             raise ValueError('Выберите абзац без предыдущих исправлений.')
         find_text(paragraphs, old)
         stream.seek(0)
         return redline(stream, [{'path': path, 'old': old, 'new': new}])
+
+
+def revise_selections(store, file_id, edits):
+    with _slots, store.open(file_id) as (info, stream):
+        if info['extension'] != 'docx':
+            raise ValueError('Откройте документ DOCX для редактирования.')
+        if sum(len(edit.old) + len(edit.new) for edit in edits) > 500_000:
+            raise ValueError('Сохраните правки по частям. За один раз можно передать до 500 000 символов.')
+        document = Document(stream)
+        for paragraph, before, after in edit_paragraphs(document, edits):
+            # Compare exactly what the preview shows in both review modes.
+            runs = list(_runs(paragraph))
+            if (''.join(value for kind, value in runs if kind != 'ins') != before
+                    or ''.join(value for kind, value in runs if kind != 'del') != after):
+                raise ValueError('Не удалось точно сохранить исправления. Разделите правку на части.')
+        return save_redline(document)
