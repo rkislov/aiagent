@@ -1,0 +1,149 @@
+import React, {useEffect, useRef, useState} from 'react';
+import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
+import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import Markdown from './Markdown';
+
+const lifetime=60*60*1000;
+
+export default function TemporaryChat({api,models,initialModel,initialPrivate,onClose}){
+  const dialog=useRef(null), list=useRef(null), picker=useRef(null), active=useRef(null);
+  const [expires]=useState(()=>Date.now()+lifetime);
+  const [remaining,setRemaining]=useState(60);
+  const [text,setText]=useState(''), [files,setFiles]=useState([]), [history,setHistory]=useState([]);
+  const [stage,setStage]=useState(''), [error,setError]=useState('');
+  const [model,setModel]=useState(initialModel), [privacy,setPrivacy]=useState(initialPrivate);
+  const [connection,setConnection]=useState(null);
+  const target=connection?.localModel || connection?.model;
+  const close=useRef(onClose);
+  close.current=onClose;
+  function end(){
+    active.current?.controller.abort();
+    active.current=null;
+    close.current();
+  }
+  useEffect(()=>{
+    dialog.current.showModal();
+    const tick=()=>{
+      const left=expires-Date.now();
+      if(left<=0)end();
+      else setRemaining(Math.ceil(left/60000));
+    };
+    const timer=setInterval(tick,1000);
+    document.addEventListener('visibilitychange',tick);
+    window.addEventListener('pagehide',end);
+    return ()=>{
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',tick);
+      window.removeEventListener('pagehide',end);
+      active.current?.controller.abort();
+    };
+  },[]);
+  useEffect(()=>{
+    if(!privacy)return;
+    const controller=new AbortController();
+    api('/privacy/model',{cache:'no-store',signal:controller.signal}).then(setConnection)
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+    return ()=>controller.abort();
+  },[privacy]);
+  useEffect(()=>{
+    const el=list.current;
+    if(el)el.scrollTop=el.scrollHeight;
+  },[history]);
+  function add(incoming){
+    if(active.current)return;
+    try{
+      const next=[...files,...incoming];
+      validatePrivateFiles(next);
+      setFiles(next);setError('');
+    }catch(e){setError(e.message);}
+  }
+  async function send(e){
+    e.preventDefault();
+    if(active.current||!text.trim()||!model)return;
+    if(Date.now()>=expires)return end();
+    const run={controller:new AbortController()};
+    active.current=run;
+    const {signal}=run.controller;
+    const ask=async messages=>{
+      signal.throwIfAborted();
+      if(Date.now()>=expires){end();return;}
+      if(messages.join('').length>200000)throw Error('Слишком много текста. Откройте новый временный чат.');
+      const result=await api('/temporary-chat',{method:'POST',cache:'no-store',signal,body:JSON.stringify({model,messages})});
+      return result.text;
+    };
+    setError('');setStage('Читаю запрос…');
+    try{
+      const prior=history.slice(-20).flatMap(turn=>[turn.prompt,turn.answer]);
+      const docs=[],parts=[];
+      for(const file of files){
+        const part=await documentText(file);
+        parts.push(part);
+        const content=part.text;
+        signal.throwIfAborted();
+        if(!content.trim())throw Error('В одном из файлов нет текста.');
+        docs.push(content);
+        if(docs.join('').length>100000)throw Error('Документы превышают 100 000 знаков.');
+      }
+      const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
+      let answer;
+      if(privacy){
+        const result=await privateChat({api,run,task:text,files,parts,model,connection,onConnectionChange:setConnection,
+          context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),
+          stage:setStage,analyze:message=>ask([message])});
+        answer=result.text;
+      }else{
+        setStage('Модель готовит ответ…');
+        answer=await ask([...prior,prompt]);
+      }
+      signal.throwIfAborted();
+      if(Date.now()>=expires)return end();
+      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer}]);
+      setText('');setFiles([]);
+    }catch(e){if(!signal.aborted)setError(e.message);}
+    finally{if(active.current===run){active.current=null;setStage('');}}
+  }
+  const busy=!!stage;
+  const disabled=busy||!text.trim()||!model||(privacy&&!target);
+  return <dialog ref={dialog} className="temp-chat" aria-label="Временный чат" onCancel={e=>{e.preventDefault();end();}}
+    onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();add(e.dataTransfer.files);}}>
+    <header>
+      <Clock3 size={19}/><strong>Временный чат</strong>
+      <small role="timer">Осталось {remaining} мин</small>
+      <button className="quick-icon-button" aria-label="Закрыть и очистить" title="Закрыть и очистить" onClick={end}><X size={20}/></button>
+    </header>
+    <div className="temp-body" ref={list} tabIndex={0}>
+      {!history.length?<div className="temp-welcome"><Clock3 size={34}/><h2>Чат на один час</h2>
+        <p>Переписка и текст файлов останутся во вкладке до закрытия чата, перезагрузки или истечения часа. В истории, поиске и библиотеке они не появятся.</p>
+        <p>Модель получит текст из TXT или DOCX и до 20 последних пар сообщений. Выберите модель и режим обезличивания до первого сообщения.</p>
+      </div>:history.map((turn,i)=><div className="temp-turn" key={i}>
+        <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
+        <Markdown text={turn.answer}/>
+      </div>)}
+    </div>
+    <form onSubmit={send} autoComplete="off">
+      <small>В журнале останутся учётная запись, время, модель, статус и длительность. Расход токенов учитывается. У провайдера свои сроки хранения.</small>
+      {error&&<p role="alert" className="quick-action-error">{error}</p>}
+      {busy&&<p role="status">{stage}</p>}
+      {privacy&&<small>{connection?target?'Обезличивание · '+target+' · '+(connection.origin||connection.localAddress)+
+        (connection.verifyTLS===false?' · Проверка сертификата отключена':''):'Для обезличивания выберите доверенную модель в подключениях.':'Проверяю подключение для обезличивания…'}</small>}
+      <div className="temp-input">
+        {!!files.length&&<div className="temp-files">{files.map((f,i)=><button type="button" disabled={busy} key={i}
+          onClick={()=>setFiles(files.filter((_,k)=>k!==i))}>{f.name}<X size={14}/></button>)}</div>}
+        <textarea autoFocus spellCheck={false} aria-label="Временное сообщение" placeholder="Напишите сообщение или перетащите TXT, DOCX"
+          rows={2} maxLength={100000} disabled={busy} value={text} onChange={e=>setText(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!disabled)e.currentTarget.form.requestSubmit();}}}/>
+        <div className="temp-tools">
+          <input type="file" ref={picker} accept=".txt,.docx" multiple hidden onChange={e=>{add(e.target.files);e.target.value='';}}/>
+          <button type="button" aria-label="Прикрепить TXT или DOCX" className="quick-icon-button" disabled={busy} onClick={()=>picker.current.click()}><Paperclip size={18}/></button>
+          <button type="button" className="temp-mask" aria-pressed={privacy} disabled={busy||!!history.length}
+            title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
+            <LockKeyhole size={15}/>{privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
+          <select aria-label="Модель временного чата" value={model} disabled={busy||!!history.length} onChange={e=>setModel(e.target.value)}>
+            {models.map(m=><option key={m}>{m}</option>)}</select>
+          {busy?<button type="button" aria-label="Остановить" className="button primary" onClick={()=>active.current?.controller.abort()}><Square size={15}/></button>:
+            <button type="submit" className="button primary" aria-label="Отправить временное сообщение" disabled={disabled}><ArrowUp size={18}/></button>}
+        </div>
+      </div>
+    </form>
+  </dialog>;
+}

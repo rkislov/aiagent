@@ -13,7 +13,7 @@ from superagent.core.operations import readonly
 from superagent.gateway.models import StrictModel
 from superagent.integrations import folder_index, folder_review_queue
 from superagent.integrations.smart_folders import SmartFolders
-from .projects import ID, database
+from .projects import ID, database, shared_projects
 
 
 class Change(StrictModel):
@@ -130,6 +130,7 @@ def _catalog(service, username):
     dialogs, attachments = _dialogs(service, store)
     with database(service) as db:
         projects = {key:json.loads(data) for key,data in db.execute('SELECT id,data FROM projects')}
+        projects.update(shared_projects(service))
         linked = dict(db.execute('SELECT session_id,project_id FROM project_chats'))
 
     def connect(item, owner, sid):

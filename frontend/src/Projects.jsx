@@ -1,7 +1,9 @@
+import {useTeam} from './TeamAccess';
 import React, {useEffect, useState} from 'react';
 import {ArrowLeft, Files, FolderKanban, MessageSquare, Pencil, Plus, Trash2} from 'lucide-react';
 
 export default function Projects({api, agents, folders, reportError, onStart, onOpen, onFiles, onUpdate, onFolders}) {
+  const team=useTeam(api,'projects',reportError);
   const [list,setList]=useState(null), [edit,setEdit]=useState(null), [query,setQuery]=useState('');
   const [busy,setBusy]=useState(false);
   async function reload(){setList(await api('/projects'));}
@@ -21,18 +23,19 @@ export default function Projects({api, agents, folders, reportError, onStart, on
     } catch(e){reportError(e);}finally{setBusy(false);}
   }
   async function remove(row){
-    if(!confirm('Удалить проект «'+row.title+'»? Диалоги и документы сохранятся. Папки будут отключены от диалогов.'))return;
+    if(!confirm('Удалить проект «'+row.title+'»? Доступ групп закроется. Диалоги и документы сохранятся. Папки будут отключены от диалогов.'))return;
     setBusy(true);
     try {
       await api('/projects/'+row.id+'?revision='+row.revision,{method:'DELETE'});
       onUpdate(row.id,null);await reload();
     }catch(e){reportError(e);}finally{setBusy(false);}
   }
-  const visible=(list||[]).filter(row=>row.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible=(list||[]).filter(row=>(row.title+' '+(row.author||'')).toLowerCase().includes(query.trim().toLowerCase()));
   const available=new Set(agents.map(a=>a.name));
   const folderNames=new Map(folders.map(f=>[f.id,f.name]));
   const choices=edit?[...folders,...edit.folders.filter(id=>!folderNames.has(id)).map(id=>({id,name:'Недоступная папка · снимите отметку'}))]:[];
   return <section className="studio project-page">
+    {team.dialog}
     <div className="studio-row studio-heading">
       <div className="studio-id"><span><FolderKanban/></span><div>
         <h1>{edit?(edit.id?'Настройки проекта':'Новый проект'):'Мои проекты'}</h1>
@@ -61,7 +64,7 @@ export default function Projects({api, agents, folders, reportError, onStart, on
           onChange={e=>change({folders:e.target.checked?[...edit.folders,f.id]:edit.folders.filter(id=>id!==f.id)})}/>{f.name}</label>)}
       </section>
     </form>:<>
-      {!!list?.length&&<input className="project-search" type="search" aria-label="Найти проект" placeholder="Поиск по названию" value={query} onChange={e=>setQuery(e.target.value)}/>}
+      {!!list?.length&&<input className="project-search" type="search" aria-label="Найти проект" placeholder="Название или автор" value={query} onChange={e=>setQuery(e.target.value)}/>}
       {list&&!visible.length&&<div className="studio-card"><h2>{list.length?'Ничего не найдено':'Соберите материалы по одному делу'}</h2>
         {!list.length&&<><small>Создайте проект и выберите папки с документами. В каждом новом диалоге агент будет учитывать инструкцию проекта.</small>
           <button className="studio-link" onClick={onFolders}>Открыть умные папки</button></>}</div>}
@@ -69,14 +72,15 @@ export default function Projects({api, agents, folders, reportError, onStart, on
       <div className="project-grid">{visible.map(row=>{
         const invalid=(row.agent&&!available.has(row.agent))||row.folders.some(id=>!folderNames.has(id));
         return <article className="studio-card" key={row.id}>
-          <div className="studio-row"><h2><FolderKanban size={20}/>{row.title}</h2><div>
+          <div className="studio-row"><h2><FolderKanban size={20}/>{row.title}</h2>{row.author?<small className="team-author">От {row.author}</small>:<div>
             <button title="Настройки проекта" className="quick-icon-button" disabled={busy} onClick={()=>configure(row)}><Pencil size={16}/></button>
             <button title="Удалить проект" className="quick-icon-button" disabled={busy} onClick={()=>remove(row)}><Trash2 size={16}/></button>
-          </div></div>
+          </div>}</div>
           {invalid?<small>Агент или папка недоступны. Проверьте настройки проекта.</small>:<small>{[agents.find(a=>a.name===row.agent)?.display_name||'Обычный чат',...row.folders.map(id=>folderNames.get(id))].join(' · ')}</small>}
-          {row.instructions&&<p>{row.instructions}</p>}
+          {row.instructions&&<details className="team-instruction"><summary>Инструкция проекта</summary><p>{row.instructions}</p></details>}
           <div className="project-shortcuts">
             <button className="button secondary" onClick={()=>onStart(row)} disabled={busy||invalid}><Plus size={16}/>Новый диалог в проекте</button>
+            {!row.author&&team.access(row)}
             <button className="studio-link" onClick={()=>onFiles(row)}><Files size={16}/>Файлы проекта</button>
           </div>
           <details open={!!row.dialogs.length}><summary>Диалоги · {row.dialogs.length}</summary>

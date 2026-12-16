@@ -3,6 +3,8 @@ import {emptyQueue, nextMessage, updateQueues} from './message-queue';
 import ResultPanel from './ResultPanel';
 import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
+import TemporaryChat from './TemporaryChat';
+import {GuideCards} from './TeamAccess';
 import Projects from './Projects';
 import PromptLibrary from './PromptLibrary';
 import FileLibrary from './FileLibrary';
@@ -141,6 +143,7 @@ function App({accountMenu}) {
   const {filesByAnswer, movedToAnswer} = useMemo(() => answerArtifacts(messages), [messages]);
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [temporary,setTemporary]=useState(false);
   const [privateMode, setPrivateMode] = useState(false);
   const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
   const [reconnecting,setReconnecting]=useState(false);
@@ -929,6 +932,8 @@ function App({accountMenu}) {
       agents={chatAgents.map(item => ({name: item.name, label: item.display_name, icon: Bot}))} activeAgent={chatMode ? connected : agentName}
       onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
+    {temporary&&<TemporaryChat api={api} initialModel={plainModel} initialPrivate={privateMode}
+      models={usableModels.includes(plainModel)?usableModels:[plainModel,...usableModels]} onClose={()=>setTemporary(false)}/>}
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>
       {page !== 'chat' && <header className="topbar workspace-topbar floating-tile">
         <div className="breadcrumb"><NavigationToggle open={menuOpen} onToggle={toggleMenu}/><strong>{page === 'releases' ? 'Проверка подготовки релиза' : nav.find(item => item.id === page)?.text}</strong></div>
@@ -965,7 +970,7 @@ function App({accountMenu}) {
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
-        <ChatToolbar reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
+        <ChatToolbar onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
           agents={chatAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
@@ -1047,12 +1052,7 @@ function App({accountMenu}) {
           {skillDraft ? <button className="button secondary" onClick={()=>setSkillDraft(null)}>К списку навыков</button> :
           <div className="button-row"><button className="button secondary" onClick={()=>editSkill()}><Code2 size={16}/>Python-модуль</button>
             <button className="button primary" onClick={()=>editGuide()}><Plus size={16}/>Новый навык</button></div>}</div>
-          {!skillDraft && <><h2>Мои инструкции</h2><div className="entity-grid studio-guides">
-            {workspace.guides.map(g=><button key={g.name} className="entity-card" onClick={()=>editGuide(g.name)}>
-              <span className="agent-avatar"><FileText size={22}/></span><h2>{g.name}</h2><p>{g.description}</p>
-              <div className="card-footer">{g['always-apply']?'Всегда':'По запросу модели'}<ArrowRight size={15}/></div></button>)}
-            <button className="studio-empty" onClick={()=>editGuide()}><FileText size={24}/><strong>Создать без кода</strong><small>Написать инструкцию или загрузить SKILL.md</small></button>
-          </div><h2>Инструменты</h2></>}
+          {!skillDraft && <><GuideCards api={api} workspace={workspace} editGuide={editGuide} reportError={reportError}/><h2>Инструменты</h2></>}
           {skillDraft ? <><div className="editor-topline"><label>Имя навыка<input value={skillDraft.name} placeholder="new_skill" onChange={e => setSkillDraft({...skillDraft, name: e.target.value})}/></label><button className="button primary" disabled={saving || !skillDraft.name} onClick={saveSkill}><Check size={15}/>Сохранить навык</button></div><div className="editor-grid"><section className="editor-panel"><div className="editor-tabs"><button className={skillTab === 'python' ? 'active' : ''} onClick={() => setSkillTab('python')}><Code2 size={14}/>skill.py</button><button className={skillTab === 'metadata' ? 'active' : ''} onClick={() => setSkillTab('metadata')}><FileText size={14}/>SKILL.md</button><span>Python 3.11+</span></div>{skillTab === 'metadata' && <div className="metadata-form"><div className="metadata-form-row"><label>Имя в SKILL.md<input value={metadata.name || ''} onChange={e => changeMetadata({name: e.target.value})}/></label><label>Версия<input value={metadata.version || ''} onChange={e => changeMetadata({version: e.target.value})}/></label></div><label>Описание<textarea rows={2} value={metadata.description || ''} onChange={e => changeMetadata({description: e.target.value})}/></label><label>Разрешённые пути · через запятую<input value={(Array.isArray(metadata.permissions?.filesystem) ? metadata.permissions.filesystem : []).join(', ')} onChange={e => changeMetadata({permissions: {...metadata.permissions, filesystem: e.target.value.split(',').map(v => v.trim()).filter(Boolean)}})}/></label><label>Сетевые адреса · host:port<input value={(Array.isArray(metadata.permissions?.network) ? metadata.permissions.network : []).join(', ')} onChange={e => changeMetadata({permissions: {...metadata.permissions, network: e.target.value.split(',').map(v => v.trim()).filter(Boolean)}})}/></label><div className="metadata-form-row"><label className="checkbox-label"><input type="checkbox" checked={!!metadata.irreversible} onChange={e => changeMetadata({irreversible: e.target.checked})}/>Необратимое действие</label><label className="checkbox-label"><input type="checkbox" checked={!!metadata.permissions?.subprocess} onChange={e => changeMetadata({permissions: {...metadata.permissions, subprocess: e.target.checked}})}/>Подпроцессы</label></div></div>}<CodeEditor key={skillTab} value={skillTab === 'python' ? skillDraft.code : skillDraft.metadata} language={skillTab} onChange={v => setSkillDraft(d => ({...d, [skillTab === 'python' ? 'code' : 'metadata']: v}))}/></section><section className="panel test-panel"><div className="panel-heading"><Terminal size={17}/><h2>Проверка в песочнице</h2></div><label>Входные данные · JSON<textarea rows={8} className="mono" value={testInput} onChange={e => setTestInput(e.target.value)}/></label><button className="button secondary full" disabled={saving} onClick={testSkill}>{saving ? <Loader2 size={16} className="spin"/> : <ArrowRight size={16}/>}Запустить проверку</button><h3>Результат</h3><pre className="test-output">{testOutput ? pretty(testOutput) : 'Запустите навык с тестовыми данными.\nЗдесь появится результат выполнения.'}</pre></section></div></> : <div className="entity-grid">{workspace.skills.map(s => <button key={s.name} className="entity-card" onClick={() => editSkill(s.name)}><span className="skill-card-icon"><Code2 size={22}/></span><h2>{s.name}</h2><p>{s.description}</p><div className="card-meta"><code>v{s.version}</code><span><ShieldCheck size={13}/>{s.irreversible ? 'Подтверждение' : 'Изолирован'}</span></div><div className="card-footer">Открыть редактор<ArrowRight size={15}/></div></button>)}</div>}</>}</div>}
       {page === 'audit' && <Audit api={api} isAdmin={!!workspace.current_user?.admin} workspace={workspace} reportError={reportError}/>}
       {page === 'operations' && <Operations api={api} isAdmin={!!workspace.current_user?.admin} busy={busy} onOpen={openSession} display={display}/>}

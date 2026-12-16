@@ -39,9 +39,9 @@ def register_reuse(app, service, lock):
             if draft.enabled and draft.scope == 'folder':
                 SmartFolders(service.root).select([draft.target])
             if draft.enabled and draft.scope == 'project':
-                from .projects import database
+                from .projects import available_project, database
                 with database(service) as db:
-                    if not db.execute('SELECT 1 FROM projects WHERE id=?', (draft.target,)).fetchone():
+                    if not available_project(service, db, draft.target):
                         raise HTTPException(404, 'Проект не найден в вашем пространстве')
             rules = RememberedRules.read(service.root)
             if rule_id and not any(item.id == rule_id for item in rules.rules):

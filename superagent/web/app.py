@@ -541,6 +541,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.prompts import register_prompts
     register_projects(app, service, streams_lock, active_chat_sessions)
     register_prompts(app, service, auth)
+    from .team import register_team
+    register_team(app, service, auth, registry_lock)
+    from .temporary import register_temporary
+    register_temporary(app, service, auth, streams_lock, active_streams, stream_users)
     from superagent.web.reuse import register_reuse
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history
@@ -1125,7 +1129,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
-                    "guides": [g.model_dump(by_alias=True, exclude={'instructions'}) for g in service.registry.guides.values()],
+                    "guides": [g.model_dump(by_alias=True, exclude={'instructions'}) for g in service.registry.guides.values()] + [
+                        dict(name=key, title=row['name'], author=row['author'], description=row['description'],
+                             **{'always-apply':row['always-apply']}) for key,row in service.registry.team_guides().items()],
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),

@@ -35,7 +35,7 @@ function Library({workspace, draft, change, onClose, onNew}) {
   const rows = [...workspace.guides.map(item => ({...item, type:'Markdown'})), ...workspace.skills.map(item =>
     ({...item, type:workspace.builtin_skills.includes(item.name) ? 'Встроенные' : 'Python'}))];
   const visible = rows.filter(item => (tab === 'Все' || tab === item.type) &&
-    (item.name+' '+skillTitle(item.name)+' '+item.description).toLowerCase().includes(query.trim().toLowerCase()));
+    ((item.title||item.name)+' '+(item.author||'')+' '+skillTitle(item.name)+' '+item.description).toLowerCase().includes(query.trim().toLowerCase()));
   function toggle(field, name, checked) {
     const patch = {[field]:checked ? draft[field].filter(x => x !== name) : [...draft[field],name]};
     if (checked && field === 'skills') {
@@ -51,12 +51,12 @@ function Library({workspace, draft, change, onClose, onNew}) {
     <label className="template-search"><Search size={17}/><input autoFocus type="search" placeholder="Поиск по названию или описанию" value={query} onChange={e => search(e.target.value)}/></label>
     <Segments values={['Все','Markdown','Встроенные','Python']} value={tab} onChange={select}/>
     <div className="studio-results">
-      {visible.map(({name, type, description}) => {
+      {visible.map(({name, title, author, type, description}) => {
         const field = type === 'Markdown' ? 'guides' : 'skills';
         const checked = draft[field].includes(name);
         return <button type="button" key={field+name} aria-pressed={checked} className="studio-pick" onClick={() => toggle(field, name, checked)}>
-          <span><small>{type}{type!=='Markdown' && skillTitle(name)!==name ? ' · '+name:''}</small>
-            <strong>{type==='Markdown'?name:skillTitle(name)}</strong><small>{description}</small></span>
+          <span><small>{type}{author?' · '+author:''}{type!=='Markdown' && skillTitle(name)!==name ? ' · '+name:''}</small>
+            <strong>{type==='Markdown'?(title||name):skillTitle(name)}</strong><small>{description}</small></span>
           {checked ? <Check size={18}/> : <Plus size={18}/>}</button>;
       })}
       {!visible.length && <p className="muted">Ничего не найдено</p>}
@@ -80,7 +80,7 @@ function Attachments({draft, workspace, change, api, openLibrary, createGuide}) 
       <BookOpen size={24}/><strong>Открыть библиотеку</strong><small>Выберите готовые инструменты или инструкции</small></button>}
     {guides.map(name => {
       const guide = workspace.guides.find(g=>g.name===name);
-      return <div className="studio-item" key={name}><span><FileText size={16}/><strong>{name}</strong>
+      return <div className="studio-item" key={name}><span><FileText size={16}/><strong>{guide?.author?guide.title+' · '+guide.author:name}</strong>
         <button type="button" aria-label={'Отключить '+name} onClick={()=>change({guides:guides.filter(x=>x!==name)})}><X size={16}/></button></span>
         <small>{guide ? guide.description : 'Навык не найден'} · {guide?.['always-apply'] ? 'Всегда' : 'По запросу модели'}</small></div>;
     })}

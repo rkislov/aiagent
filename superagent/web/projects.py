@@ -55,11 +55,25 @@ def lookup(db, project_id, revision):
     return unpack(row)
 
 
+def shared_projects(service, key=None):
+    team = service.registry.team
+    if not team:
+        return {}
+    return {k:dict(**row, folders=[], agent=None, dialogs=[]) for k,row in team.visible('projects',key).items()}
+
+
+def available_project(service, db, key):
+    row = db.execute('SELECT * FROM projects WHERE id=?', (key,)).fetchone()
+    return unpack(row) if row else shared_projects(service,key).get(key)
+
+
 def current_project(service, session_id):
     with database(service) as db:
-        row = db.execute('''SELECT p.*, c.agent AS current_agent FROM projects p
-            JOIN project_chats c ON p.id=c.project_id WHERE session_id=?''', (session_id,)).fetchone()
-        return {**unpack(row), 'current_agent': row['current_agent']} if row else None
+        row = db.execute('SELECT project_id,agent FROM project_chats WHERE session_id=?', (session_id,)).fetchone()
+        if row:
+            project = available_project(service,db,row['project_id'])
+            if project:
+                return {**project,'current_agent':row['agent']}
 
 
 def bind_project(service, draft):
@@ -72,11 +86,19 @@ def bind_project(service, draft):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dialog_branches'").fetchone():
             if db.execute('SELECT 1 FROM dialog_branches WHERE child=?', (draft.session_id,)).fetchone():
                 draft.connections = []
+        if link and not draft.project_id and not available_project(service,db,link[0]):
+            # Only the recipient's own transcript remains after revocation.
+            db.execute('DELETE FROM project_chats WHERE session_id=?', (draft.session_id,))
+            link = None
         if link and link[0] != draft.project_id:
             raise HTTPException(409, 'Диалог принадлежит другому проекту. Откройте его заново.')
         if not draft.project_id:
             return None
-        project = lookup(db, draft.project_id, draft.project_revision)
+        project = available_project(service,db,draft.project_id)
+        if not project:
+            raise HTTPException(404, 'Проект недоступен. Обновите список.')
+        if project['revision'] != draft.project_revision:
+            raise HTTPException(409, 'Настройки проекта изменились. Откройте его заново.')
         if not link and db.execute('SELECT 1 FROM sessions WHERE id=?', (draft.session_id,)).fetchone():
             raise HTTPException(409, 'Начните новый диалог в проекте.')
         if draft.smart_folders is None:
@@ -107,9 +129,12 @@ def register_projects(app, service, streams_lock, active):
     def projects():
         with database(service) as db:
             items = {r['id']: {**unpack(r), 'dialogs': []} for r in db.execute('SELECT * FROM projects ORDER BY rowid DESC')}
+            items.update(shared_projects(service))
             for r in db.execute('''SELECT c.project_id, s.id, s.title, s.created, a.archived_at
                     FROM project_chats c JOIN sessions s ON s.id=c.session_id
                     LEFT JOIN session_archive a ON a.session_id=s.id ORDER BY s.created DESC'''):
+                if r['project_id'] not in items:
+                    continue
                 items[r['project_id']]['dialogs'].append({**dict(r), 'scope': 'conversation'})
             return list(items.values())
 
@@ -142,5 +167,7 @@ def register_projects(app, service, streams_lock, active):
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dialog_folders'").fetchone():
                 db.execute('DELETE FROM dialog_folders WHERE id IN (SELECT session_id FROM project_chats WHERE project_id=?)', (key,))
             db.execute('DELETE FROM project_chats WHERE project_id=?', (key,))
+            if service.registry.team:
+                service.registry.team.remove('projects',key)
             db.execute('DELETE FROM projects WHERE id=?', (key,))
         return {'ok': True}

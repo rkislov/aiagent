@@ -4,6 +4,8 @@ import json
 
 def prepare_guides(registry, agent, tools, *, allow_load, snapshot=None):
     inline, selectable = [], {}
+    if snapshot is None and agent.guides:
+        snapshot, _ = registry.resolve_guides(agent.guides)
     for name in agent.guides:
         guide = (snapshot if snapshot is not None else registry.guides)[name]
         if guide.always_apply or not allow_load:

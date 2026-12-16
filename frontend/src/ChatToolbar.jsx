@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import {Clock3, Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
 import ChatSettings from './ChatSettings';
 
 export function NavigationToggle({open, onToggle}) {
@@ -11,7 +11,7 @@ export function NavigationToggle({open, onToggle}) {
 }
 
 export default function ChatToolbar({
-  reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
+  onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
@@ -54,6 +54,8 @@ export default function ChatToolbar({
     </div>
     <div className="chat-header-actions flex flex-wrap items-center gap-1.5">
       {project&&!privateMode&&<button type="button" disabled={busy} className="chat-toolbar-button" aria-label="Новый диалог в проекте" title="Новый диалог в проекте" onClick={onNewProjectChat}><FolderPlus size={17}/><span>В проекте</span></button>}
+      <button type="button" disabled={busy} className="chat-toolbar-button" aria-label="Временный чат" title="Временный чат на один час"
+        onClick={()=>{setPanel(null);onTemporary();}}><Clock3 size={17}/><span>Временный чат</span></button>
       <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
         onClick={() => toggle('history')}><History size={17}/><span>История</span></button>

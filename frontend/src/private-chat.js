@@ -15,7 +15,7 @@ function parseWordXml(bytes) {
   return xml;
 }
 
-async function documentText(file) {
+export async function documentText(file) {
   if (/\.txt$/i.test(file.name)) return {text: new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()), links: []};
   if (!/\.docx$/i.test(file.name)) throw Error('Откройте TXT или DOCX.');
   let totalSize = 0;
@@ -74,7 +74,7 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, reasoning, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, model, reasoning, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
   if (!model || model.startsWith('demo:')) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
@@ -88,11 +88,11 @@ export async function privateChat({api, run, task, files, model, reasoning, stag
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
-  const texts = [];
+  const texts = context ? ['Предыдущие сообщения\n'+context] : [];
   const links = new Set();
-  for (const file of files) {
+  for (const [index,file] of files.entries()) {
     signal.throwIfAborted();
-    const part = await documentText(file);
+    const part = parts?.[index] ?? await documentText(file);
     if (!part.text.trim()) throw Error('Один из документов пуст.');
     texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());
     if (texts.join('\n\n').length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
@@ -111,19 +111,23 @@ export async function privateChat({api, run, task, files, model, reasoning, stag
   if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
   const {message} = draft.payload();
   stage('2/3 · Выполняю запрос с обезличенным текстом');
-  // Wait for the ID even on Stop so that an already accepted job can be cancelled.
-  const started = await api('/privacy/runs', post({model, message, ...(reasoning == null ? {} : {reasoning})}));
-  run.id = started.run_id;
-  if (signal.aborted) {
-    await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});
-    signal.throwIfAborted();
-  }
   let answer = '';
-  await poll(run.id, event => {
-    if (event.type === 'error') throw Error(event.error || 'Ошибка модели анализа.');
-    if (event.type === 'cancelled') throw Error('Операция остановлена.');
-    if (event.type === 'done') answer = event.content || '';
-  }, signal);
+  if (analyze) {
+    answer = await analyze(message);
+  } else {
+    // Wait for the ID even on Stop so that an already accepted job can be cancelled.
+    const started = await api('/privacy/runs', post({model, message, ...(reasoning == null ? {} : {reasoning})}));
+    run.id = started.run_id;
+    if (signal.aborted) {
+      await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});
+      signal.throwIfAborted();
+    }
+    await poll(run.id, event => {
+      if (event.type === 'error') throw Error(event.error || 'Ошибка модели анализа.');
+      if (event.type === 'cancelled') throw Error('Операция остановлена.');
+      if (event.type === 'done') answer = event.content || '';
+    }, signal);
+  }
   signal.throwIfAborted();
   if (!answer.trim()) throw Error('Модель завершила запуск без ответа.');
   stage('3/3 · Восстанавливаю данные в браузере');

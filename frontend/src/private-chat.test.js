@@ -155,3 +155,16 @@ test('server endpoint changes and redactor failures stop before analysis', async
   await assert.rejects(privateChat(args), /private API offline/);
   assert.deepEqual(calls, ['/privacy/redact']);
 });
+
+test('temporary mode masks prior turns, current request and document without starting a saved run', async () => {
+  const {args,calls}=setup();
+  let outgoing;
+  const result=await privateChat({...args,
+    context:'Вопрос\nОбратитесь по адресу first@example.org\nОтвет\nПонял',
+    files:[new File(['Контакт second@example.org'], 'personal.txt')],
+    analyze:async message=>{outgoing=message;return message;},
+  });
+  assert.equal(calls.length,0);
+  assert.doesNotMatch(outgoing,/example\.org|personal\.txt/);
+  for(const name of ['first','second','ivan'])assert.ok(result.text.includes(name+'@example.org'));
+});

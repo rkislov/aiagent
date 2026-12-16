@@ -51,6 +51,7 @@ class Registry:
         self.author = username or "Локально"
         self._lock = RLock()
         self.shared_store=shared_store
+        self.team = None
         self.root = root.resolve()
         self.config = config
         self.skills: dict[str, Skill] = {}
@@ -127,6 +128,24 @@ class Registry:
                 agents[agent.name]=agent
         self.skills, self.agents, self.errors = skills, agents, errors
 
+    def team_guides(self):
+        if not self.team:
+            return {}
+        return {'team_'+key:row for key,row in self.team.visible('guides').items()}
+
+    def resolve_guides(self, names):
+        result, numbers = {}, {}
+        missing = set(names) - self.guides.keys()
+        if missing:
+            shared = self.team_guides()
+            for name in missing:
+                if name not in shared:
+                    raise ValueError('Не найдены навыки Markdown: ' + name)
+                row = shared[name]
+                result[name] = Guide.model_validate({**{k: row[k] for k in ('description','always-apply','instructions')}, 'name':name})
+                numbers[name] = int(row['version'])
+        return {key:self.guides[key] if key in self.guides else result[key] for key in names}, numbers
+
     def build(self, name: str, candidate: Agent | None = None) -> Agent:
         if candidate is None and name.startswith('shared_') and self.shared_store:
             candidate=self.shared_store.get(name)
@@ -146,9 +165,7 @@ class Registry:
             raise ValueError('Некоторые помощники недоступны. Обновите список в конструкторе.')
         if agent.subagents and 'delegate_tasks' in agent.skills:
             raise ValueError('Имя delegate_tasks занято инструментом делегирования')
-        unknown = set(agent.guides) - self.guides.keys()
-        if unknown:
-            raise ValueError("Не найдены навыки Markdown: " + ", ".join(sorted(unknown)))
+        self.resolve_guides(agent.guides)
         missing = set(agent.skills) - self.skills.keys()
         if missing:
             raise ValueError(f"Missing or invalid skills: {', '.join(sorted(missing))}")
@@ -188,10 +205,11 @@ class Registry:
             agent, version = self.shared_store.versioned(name)
             return self.build(name, agent), {}, {'agent': version} if version else {}
         agent = self.build(name)
-        guides = {key: self.guides[key] for key in agent.guides}
+        guides, team_versions = self.resolve_guides(agent.guides)
         with history(self.root) as db:
             versions = {'agent': remember(db, 'agents', agent),
-                        'guides': {key: remember(db, 'guides', g) for key, g in guides.items()}}
+                        'guides': {key: team_versions[key] if key in team_versions else remember(db, 'guides', g)
+                                   for key, g in guides.items()}}
         return agent, guides, versions
 
     def _save_definition(self, kind, path, text, value, expected):
