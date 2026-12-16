@@ -27,7 +27,10 @@ def history(root):
 
 
 def remember(db, kind, value, author='Из файла'):
-    definition = json.dumps(value.model_dump(by_alias=True), ensure_ascii=False, sort_keys=True)
+    fields = value.model_dump(by_alias=True)
+    if not fields.get('subagents'):
+        fields.pop('subagents', None)  # Keep pre-delegation version numbers stable.
+    definition = json.dumps(fields, ensure_ascii=False, sort_keys=True)
     last = db.execute('SELECT number,definition FROM versions WHERE kind=? AND name=? ORDER BY number DESC LIMIT 1',
                       (kind, value.name)).fetchone()
     if last and last['definition'] == definition:

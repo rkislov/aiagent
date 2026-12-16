@@ -77,6 +77,7 @@ class Agent(StrictModel):
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$")
     instructions: str = Field(min_length=1)
     skills: list[str] = Field(default_factory=list)
+    subagents: dict[str, str] = Field(default_factory=dict, max_length=4)
     guides: list[str] = Field(default_factory=list, max_length=64)
     mcp_tools: list[str] = Field(default_factory=list, max_length=64)
     skill_models: dict[str, str] = Field(default_factory=dict)
@@ -90,6 +91,14 @@ class Agent(StrictModel):
         if len(values) != len(set(values)) or any(not re.fullmatch(NAME, v) for v in values):
             raise ValueError("Expected unique valid skill names")
         return values
+
+    @field_validator('subagents')
+    @classmethod
+    def valid_subagents(cls, values):
+        for name, description in values.items():
+            if not re.fullmatch(NAME, name) or not description.strip() or len(description) > 500:
+                raise ValueError('Укажите помощника и специализацию до 500 символов')
+        return {key: value.strip() for key, value in values.items()}
 
     @field_validator('guides')
     @classmethod

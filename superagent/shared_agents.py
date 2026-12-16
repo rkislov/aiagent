@@ -82,6 +82,8 @@ class SharedAgents:
     def publish(self, owner, agent, group_ids=None, *, keep_audience=False, version=None):
         if agent.name.startswith('shared_'):
             raise ValueError('Создайте личного агента для публикации')
+        if agent.subagents:
+            raise ValueError('Перед публикацией отключите личных помощников')
         if agent.guides:
             raise ValueError('Перед публикацией отключите личные навыки Markdown.')
         if set(agent.skills) - BUILTINS.keys():

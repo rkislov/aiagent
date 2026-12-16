@@ -18,7 +18,7 @@ const phases = {starting: 'Подготовка', thinking: 'Модель гот
   reading: 'Читает договор', reviewing: 'Проверяет условия', synthesizing: 'Собирает выводы', report: 'Сохраняет отчёт Word',
   tool: 'Выполняется навык', confirmation: 'Требуется решение пользователя'};
 const roles = {coordinator: 'Основной агент', contract: 'Проверка договора', annexes: 'Сверка приложений'};
-const stages = {queued: 'В очереди', approval: 'Ждёт согласования', reading: 'Читает документы',
+const stages = {working:'В работе', queued: 'В очереди', approval: 'Ждёт согласования', reading: 'Читает документы',
   reviewing: 'Проверяет', collecting: 'Собирает выводы', synthesizing: 'Готовит итог', done: 'Готово',
   partial: 'Частично готово', error: 'Ошибка', cancelled: 'Остановлен'};
 const origins = {chat: 'Диалог', schedule: 'По расписанию', folder_review: 'Автопроверка договора', word: 'Word', vscode: 'VS Code', api: 'API',
@@ -118,8 +118,8 @@ function RunRow({row, onOpen, showAccount, display, busy}) {
       {activity && <p><strong>{activity}</strong>{row.detail && ` · ${row.detail}`}</p>}
       {!activity && row.detail && <p role={row.status === 'error' ? 'alert' : undefined}>{row.detail}</p>}
       {row.team.length > 0 && <ul className="ops-team">
-        {row.team.map(member => <li key={member.role}><strong>{roles[member.role] || member.role}</strong>
-          {member.agent && <small>{display(member.agent)}</small>}<span>{stages[member.stage] || member.stage}</span>
+        {row.team.map(member => <li key={member.role}><strong>{roles[member.role] || 'Помощник'}</strong>
+          {member.agent && <small>{[display(member.agent),member.model, member.tokens!=null&&number.format(member.tokens)+' токенов'].filter(Boolean).join(' · ')}</small>}<span>{stages[member.stage] || member.stage}</span>
           {member.detail && <small>{member.detail}</small>}</li>)}
       </ul>}
       <p className="ops-run-tokens"><Coins size={15}/><strong>{number.format(row.total_tokens)} токенов</strong>

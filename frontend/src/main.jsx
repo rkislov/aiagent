@@ -398,7 +398,7 @@ function App({accountMenu}) {
       const team=event.team||event.members;
       if(team)setMessages(rows=>{
         const i=rows.findLastIndex(m=>m.role==='user');
-        return rows.map((m,j)=>j===i?{...m,team}:m);
+        return rows.map((m,j)=>j===i?{...m,team,teamRun:run.id}:m);
       });
       if(['delta','snapshot','skill_result'].includes(event.type))setMessages(rows=>{
         const prior=rows.at(-1)?.preview?rows.at(-1).text:'';
@@ -671,6 +671,12 @@ function App({accountMenu}) {
       reportError(error);
     }
   }
+  async function stopHelper(id,name){
+    if(!id||id!==activeRun.current?.id)return;
+    try{
+      await api('/chat/runs/'+id+'/helpers/'+encodeURIComponent(name)+'/cancel',post({}));
+    }catch(error){if(activeRun.current?.id===id)reportError(error);}
+  }
   function stopChat() {
     if (courtRequest) {finishCourtRequest(true); return;}
     const run = activeRun.current;
@@ -765,7 +771,7 @@ function App({accountMenu}) {
         setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,text:event.text,loading:!event.text}:m));
       }
       if(event.type==='team_progress') {
-        setMessages(current => current.map(message => message.id === turnId ? {...message, team: event.members} : message));
+        setMessages(current => current.map(message => message.id === turnId ? {...message, team: event.members,teamRun:run.id} : message));
       }
       if(event.type==='phase')stage(event.phase);
       if(event.type==='delta')stage('writing');
@@ -928,11 +934,11 @@ function App({accountMenu}) {
               <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
             </div>
           </details>}
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы{m.private && ' · Приватно'}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы{m.private && ' · Приватно'}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks onPreview={openPreview} files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
 {m.private && <PrivateAnswer onPreview={()=>openPreview({message:m})} result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
-{m.messageId && session && m.text && <AnswerActions onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
+{m.messageId && session && m.text && <AnswerActions onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
         </ChatScroll>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>

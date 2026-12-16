@@ -1,3 +1,4 @@
+import Subagents from './Subagents';
 import React, {useEffect, useRef, useState} from 'react';
 import StudioVersions from './StudioVersions';
 import {History, ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
@@ -93,6 +94,7 @@ function Attachments({draft, workspace, change, api, openLibrary, createGuide}) 
           onChange={e=>{const next={...models};if(e.target.value) next[name]=e.target.value;else delete next[name];change({skill_models:next});}}/></label>
       </details></div>)}
     <button type="button" className="studio-link" onClick={createGuide}><Plus size={15}/>Создать навык без кода</button>
+    <Subagents draft={draft} agents={workspace.agents} change={change}/>
     <MCPAgentTools api={api} selected={draft.mcp_tools} onChange={mcp_tools=>change({mcp_tools})}/>
     <small>Настройки агента не отменяют обязательные подтверждения доступа.</small>
   </section>;

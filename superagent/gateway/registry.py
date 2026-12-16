@@ -138,6 +138,14 @@ class Registry:
             raise ValueError("Memory must use a separate .db file inside data/")
         if memory_path.is_relative_to(self.root / "data/workspace"):
             raise ValueError("Memory cannot be stored in the skill-accessible workspace")
+        if agent.subagents and agent.max_steps < 2:
+            raise ValueError('Для поручений и сводки нужно минимум два шага')
+        if agent.name in agent.subagents:
+            raise ValueError('Агент не может быть собственным помощником')
+        if set(agent.subagents) - self.agents.keys():
+            raise ValueError('Некоторые помощники недоступны. Обновите список в конструкторе.')
+        if agent.subagents and 'delegate_tasks' in agent.skills:
+            raise ValueError('Имя delegate_tasks занято инструментом делегирования')
         unknown = set(agent.guides) - self.guides.keys()
         if unknown:
             raise ValueError("Не найдены навыки Markdown: " + ", ".join(sorted(unknown)))

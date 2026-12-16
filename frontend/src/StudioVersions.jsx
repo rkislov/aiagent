@@ -4,7 +4,7 @@ import {History, RotateCcw, X} from 'lucide-react';
 const labels={
   instructions:'Инструкции', model:'Модель', title:'Отображаемое имя', description:'Когда применять',
   name:'Имя', skills:'Инструменты', guides:'Навыки Markdown', confirmation_required:'Подтверждения',
-  skill_models:'Модели инструментов', mcp_tools:'Инструменты MCP', max_steps:'Лимит шагов',
+  subagents:'Помощники', skill_models:'Модели инструментов', mcp_tools:'Инструменты MCP', max_steps:'Лимит шагов',
   'always-apply':'Применять всегда', memory:'Память', template_id:'Шаблон',
 };
 
@@ -17,6 +17,7 @@ function format(value){
 
 function compare(previous, draft){
   return Object.keys(labels).filter(key=>{
+    if(key==='subagents')return format(previous[key]||{})!==format(draft[key]||{});
     const a=previous[key], b=draft[key];
     return typeof a==='object' && typeof b==='object' ? format(a)!==format(b) : a!==b;
   });

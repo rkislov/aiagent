@@ -3,6 +3,7 @@ import {skillLabel} from './SkillActivity';
 
 const actionLabels = {
   smart_folder_read: 'прочитать документы умной папки',
+  delegate_tasks: 'передать поручения помощникам',
   contract_team: 'проверить договор и сверить приложения командой',
   imap_read: 'прочитать письма из вашей почты', caldav_read: 'прочитать события календаря',
   rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',
@@ -21,6 +22,7 @@ const fields = {
   endpoint: 'Внешний сервер',
   contract: 'Договор', appendices: 'Приложения',
   folder: 'Папка', limit: 'Максимум записей', query: 'Запрос', start: 'Начало периода', end: 'Конец периода', calendar: 'Календарь',
+  agent: 'Помощник', assignments: 'Поручения', files: 'Вложения',
   file_id: 'Исходный файл', other_id: 'Файл для сравнения', name: 'Название', prompt: 'Описание', size: 'Размер',
   target: 'Цель', command: 'Команда', input: 'Параметры запроса', notice: 'Что произойдёт', model: 'Модель', provider: 'Провайдер',
   markdown: 'Текст публикации', title: 'Заголовок', page_id: 'Страница', parent_id: 'Родительская страница', space: 'Пространство',
@@ -52,6 +54,15 @@ function DataFields({data}) {
 
 export default function ApprovalDetails({row}) {
   const {notice, request_fields, current, ...values} = row.preview || row.input || {};
+  if (row.skill==='delegate_tasks' && Array.isArray(values.assignments)) return <>
+    <p className="approval-notice">{notice}</p>
+    <div className="helper-plan">{values.assignments.map(item=><div key={item.agent}>
+      <strong>{item.title||item.agent}</strong>
+      <small>{item.model}</small>
+      <p>{item.task}</p>
+      <small>{item.files.length ? item.files.join(' · ') : 'Без вложений'}</small>
+    </div>)}</div>
+  </>;
   const rights = Object.fromEntries(Object.entries(row.permissions || {}).filter(([, value]) => Array.isArray(value) ? value.length : value));
   return <>
     {notice && <p className="approval-notice">{notice}</p>}

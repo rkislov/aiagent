@@ -1492,6 +1492,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         item['events'].clarify(draft.text.strip())
         return {'ok': True}
 
+    @app.post('/api/chat/runs/{run_id}/helpers/{name}/cancel')
+    def cancel_helper(run_id: str, name: str, request: Request):
+        item = find_poll_run(run_id, request)
+        team = item.get('delegation')
+        if not item.get('resume') or not team or not team.cancel(name):
+            raise HTTPException(409, 'Помощник уже завершил работу или не запущен.')
+        return {'ok': True}
+
     @app.post('/api/chat/runs/{run_id}/cancel')
     def cancel_poll_chat(run_id: str, request: Request):
         item = find_poll_run(run_id, request)
@@ -1610,6 +1618,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         browser_poll = (source == 'chat' or masked_document) and draft.transport == 'poll'
         clarify = browser_poll and not any((masked_document, word_device, client_token, word_file,
                                              code_agent, draft.quick_action, contract_team, draft.legal_practice))
+        delegation = None
+        if clarify and draft.conversation and selected_agent and selected_agent.subagents:
+            from superagent.core.subagents import SubagentTeam
+            delegation = SubagentTeam(service.registry, service.audit, attached)
         events = BrowserRunEvents(clarify=clarify) if browser_poll else queue.Queue(maxsize=512)
         ids = set()
         run_done = threading.Event()
@@ -1629,7 +1641,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 poll_runs[run_id] = {'resume': resume, 'owner': request.state.user['id'] if auth else None,
                                     'token_id': request.state.user.get('token_id') if auth else None,
                                     'word_device': word_device, 'word_run': bool(word_file),
-                                    'events': events, 'cancel': cancellation, 'done': run_done}
+                                    'events': events, 'cancel': cancellation, 'done': run_done, 'delegation': delegation}
             def expire():
                 cancellation.set()
                 with streams_lock: poll_runs.pop(run_id, None)
@@ -1680,7 +1692,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 if masked_document:
                     run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser, take_clarification=take)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, source=source, garant_browser=garant_browser, take_clarification=take)
                 with closing(run):
@@ -1712,6 +1724,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     stream_users.pop(cancellation, None)
                 if browser_poll and not terminal_delivered and cancellation.is_set():
                     events.put({'type': 'cancelled'})
+                if delegation:
+                    with streams_lock:
+                        if run_id in poll_runs:
+                            poll_runs[run_id].pop('delegation', None)
                 run_done.set()
                 if draft.transport != 'poll':
                     emit(None)

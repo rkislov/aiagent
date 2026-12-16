@@ -280,6 +280,10 @@ def run_history(sources, account='', limit=100):
                     except PermissionError:
                         pass
                 row.update(team=json.loads(row['team']), files=json.loads(row['files']))
+                if row['status'] in ('cancelled', 'error', 'interrupted'):
+                    for member in row['team']:
+                        if member['stage'] not in ('done', 'error', 'partial', 'cancelled'):
+                            member['stage'] = 'cancelled' if row['status'] == 'cancelled' else 'error'
                 workspace_runs.append(row)
             if workspace_runs and db.execute("SELECT 1 FROM sqlite_master WHERE name='run_versions'").fetchone():
                 keys = [row['id'] for row in workspace_runs]

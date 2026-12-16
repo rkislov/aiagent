@@ -120,7 +120,7 @@ class AgentRunner:
             yield from self._observe(analyze(), agent, '', 'Обезличенный документ',
                                      conversation=False, source='api', cancelled=cancelled)
 
-    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None):
+    def run_conversation(self, text, model, attached_agent=None, session_id=None, confirm=None, provider=None, cancelled=None, images=None, web_enabled=None, connections=None,knowledge=None, *, word_file=None, word_report=False, code_agent=None, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, legal_practice=None, source='chat', garant_browser=False, project=None, take_clarification=None, delegation=None):
         from superagent.gateway.models import Agent
         guide_snapshot, versions = None, None
         if attached_agent and not code_agent:
@@ -140,6 +140,10 @@ class AgentRunner:
             if not project:
                 selected.instructions += '\nДля поиска по предыдущим диалогам пользователя используй dialog_search, сохраняй точные названия и ID, не выдавай найденный фрагмент за полный текст разговора.'
             selected.instructions += '\nДля заданий по расписанию используй schedule_list, schedule_save и schedule_control. Сначала просмотри существующие задания и доступных исполнителей. Без агента используй текущую модель '+model+'. Уточняй время, периодичность и часовой пояс. Не заявляй о сохранении, пока saved=true. Автоматическое чтение источников разрешается только в явном плане. Запись и SSH не получают фонового подтверждения.'
+        if (not selected.subagents or source != 'chat' or word_file or code_mode or quick_action
+                or contract_team or legal_practice or not attached_agent):
+            delegation = None
+        team = contract_team or delegation
         if project:
             selected = selected.model_copy(deep=True)
             selected.skills = [name for name in selected.skills if name != 'dialog_search']
@@ -158,15 +162,15 @@ class AgentRunner:
                     from .legal_practice import run_practice
                     run = run_practice(self, selected, session_id, text, legal_practice, cancelled, progress)
                 else:
-                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification)
-                if contract_team is not None:
-                    run = self._team_events(run, contract_team)
+                    run = self._run(selected, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, guide_snapshot=guide_snapshot, shared=True, chat_connections=connections, knowledge=knowledge, word_file=word_file, word_report=word_report, code_mode=code_mode, folders=folders, quick_action=quick_action, memory_enabled=memory_enabled, contract_team=contract_team, garant_browser=garant_browser, source=source, take_clarification=take_clarification, delegation=delegation)
+                if team is not None:
+                    run = self._team_events(run, team)
                 yield from self._observe(run, selected, session_id, text, conversation=True, source=source, cancelled=cancelled, versions=versions)
         finally:
             with self._guard: self._active.discard(key)
-            if contract_team:
+            if team:
                 stopping = cancelled is not None and cancelled.is_set()
-                contract_team.finish_open('cancelled' if stopping else 'error',
+                team.finish_open('cancelled' if stopping else 'error',
                                           'Запуск остановлен' if stopping else 'Запуск прерван')
 
     def _team_events(self, run, team):
@@ -180,7 +184,7 @@ class AgentRunner:
                         yield snapshot
                 yield event
 
-    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None):
+    def _run(self, agent, text, session_id, confirm, provider, cancelled, images, web_enabled, progress, shared=False, chat_connections=None,knowledge=None, *, guide_snapshot=None, word_file=None, word_report=False, code_mode=None, folders=None, quick_action=None, memory_enabled=None, contract_team=None, garant_browser=False, source='chat', take_clarification=None, delegation=None):
         name = agent.name
         if images and agent.model.startswith("demo:"):
             raise ValueError("Демо-модель не распознаёт фотографии. Выберите модель с поддержкой изображений.")
@@ -277,6 +281,8 @@ class AgentRunner:
         extra, guides = prepare_guides(self.registry, agent, tools, snapshot=guide_snapshot,
                                        allow_load=not (code_mode or word_file or 'load_guide' in skills))
         instructions = agent.instructions + extra
+        if delegation:
+            instructions += delegation.prepare(agent, tools)
         if mcp_tools:
             instructions += ('\nВнешние инструменты MCP доступны по выбранным пользователем разрешениям. '
                              'Параметры будут переданы внешнему серверу после подтверждения. '
@@ -402,6 +408,8 @@ class AgentRunner:
 
         content = ([{"type": "text", "text": text}, *[{"type": "image_url", "image_url": {"url": image}} for image in images]] if images else text)
         turn_id = append({"role": "user", "content": content})
+        if delegation:
+            delegation.bind(memory, turn_id, session_id)
         yield {"type": "session", "session_id": session_id, "web_enabled": web_enabled,'knowledge_collections':knowledge,
                'smart_folders': [row['id'] for row in selected_folders]}
         if contract_team:
@@ -522,6 +530,19 @@ class AgentRunner:
                 started = time.monotonic()
                 fn = call.get("function", {})
                 skill_name = fn.get("name", "")
+                if skill_name == 'delegate_tasks' and delegation:
+                    progress('confirmation', skill_name)
+                    if step + 1 >= agent.max_steps:
+                        status, output = 'denied', {'error': 'Недостаточно шагов для сводки'}
+                    else:
+                        status, output = yield from delegation.execute(fn.get('arguments'), citations, confirm, stopped)
+                    self.audit.record(agent=name, kind='skill', skill=skill_name, status=status,
+                                      output=output, duration_ms=(time.monotonic()-started)*1000, session_id=session_id)
+                    append({'role': 'tool', 'tool_call_id': call.get('id', ''), 'name': skill_name,
+                            'content': json.dumps(output, ensure_ascii=False)}, tool_title='Поручения помощникам')
+                    yield {'type': 'skill_result', 'skill': skill_name, 'tool_title': 'Поручения помощникам',
+                           'output': output, 'status': status}
+                    continue
                 if skill_name == 'load_guide' and guides:
                     guide = load_guide(guides, fn.get('arguments'))
                     status = 'ok' if guide else 'denied'

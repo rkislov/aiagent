@@ -37,7 +37,33 @@ class Specialist:
     provider: ModelProvider
 
 
-class ContractTeam:
+class TeamProgress:
+    memory = None
+
+    def bind(self, memory, turn_id, session_id):
+        self.memory, self.turn_id, self.session_id = memory, turn_id, session_id
+
+    def _snapshot(self):
+        members = [dict(member) for member in self.steps.values()]
+        self.memory.save_team_steps(self.session_id, self.turn_id, members)
+        return {'type': 'team_progress', 'members': members}
+
+    def update(self, role, stage, detail=None):
+        self.steps[role] = {**self.steps[role], 'stage': stage, 'detail': detail}
+        return self._snapshot()
+
+    def finish_open(self, stage, detail=None):
+        if self.memory is None:
+            return None
+        changed = False
+        for member in self.steps.values():
+            if member['stage'] not in TERMINAL_STAGES:
+                member.update(stage=stage, detail=detail)
+                changed = True
+        return self._snapshot() if changed else None
+
+
+class ContractTeam(TeamProgress):
     def __init__(self, selection, files, registry, audit, main_agent, main_model, chat_model):
         self.files = {row['id']: row['name'] for row in files}
         self.contract_id = selection.contract_file_id
@@ -66,28 +92,6 @@ class ContractTeam:
         self.memory = None
         self.approved = False
         self.partial = False
-
-    def bind(self, memory, turn_id, session_id):
-        self.memory, self.turn_id, self.session_id = memory, turn_id, session_id
-
-    def _snapshot(self):
-        members = [dict(member) for member in self.steps.values()]
-        self.memory.save_team_steps(self.session_id, self.turn_id, members)
-        return {'type': 'team_progress', 'members': members}
-
-    def update(self, role, stage, detail=None):
-        self.steps[role] = {**self.steps[role], 'stage': stage, 'detail': detail}
-        return self._snapshot()
-
-    def finish_open(self, stage, detail=None):
-        if self.memory is None:
-            return None
-        changed = False
-        for member in self.steps.values():
-            if member['stage'] not in TERMINAL_STAGES:
-                member.update(stage=stage, detail=detail)
-                changed = True
-        return self._snapshot() if changed else None
 
     def review(self, text, citations, confirm, stopped):
         yield self.update('coordinator', 'approval')

@@ -88,7 +88,7 @@ def as_markdown(value, *, local=False):
         fields.pop('memory', None)
         fields.pop('template_id', None)
     if isinstance(value, Agent):
-        for key in ('skills','guides','mcp_tools','confirmation_required','skill_models'):
+        for key in ('skills','guides','subagents','mcp_tools','confirmation_required','skill_models'):
             if not fields.get(key):
                 fields.pop(key, None)
     return '---\n' + yaml.safe_dump(fields, allow_unicode=True, sort_keys=False) + '---\n' + body

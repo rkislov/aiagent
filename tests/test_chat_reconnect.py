@@ -65,6 +65,7 @@ def test_continuations_are_personal_and_skip_private_workflows(platform):
         assert b.get('/api/chat/continuations').json()==[]
         assert b.get(path+'?after=-1').status_code==404
         assert b.post(path+'/seen',json={}).status_code==404
+        assert b.post(path+'/helpers/editor/cancel',json={}).status_code==404
         masked=a.post('/api/privacy/runs',json={'model':'demo:office','message':'[[AIA-0123456789AB-PERSON-1]]'})
         assert masked.is_success, masked.text
         private='/api/chat/runs/'+masked.json()['run_id']
