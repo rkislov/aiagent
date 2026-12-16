@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
+import StudioVersions from './StudioVersions';
+import {History, ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
 import Markdown from './Markdown';
 import MCPAgentTools from './MCPAgentTools';
 
@@ -97,7 +98,7 @@ function Attachments({draft, workspace, change, api, openLibrary, createGuide}) 
   </section>;
 }
 
-export default function AgentStudio({api, workspace, initial, model, guide=false, fromFile=false, onBack, onSave, refresh}) {
+export default function AgentStudio({api, workspace, initial, history, model, guide=false, fromFile=false, onBack, onSave, refresh}) {
   const [draft,setDraft] = useState(guide ? initial || emptyGuide : {name:'', model, instructions:'', title:null, skills:[], guides:[],
     mcp_tools:[], skill_models:{}, confirmation_required:[], max_steps:10, ...initial});
   const [raw,setRaw] = useState(fromFile ? '' : null);
@@ -111,6 +112,12 @@ export default function AgentStudio({api, workspace, initial, model, guide=false
   const file = useRef(null);
   const md = raw !== null;
   const isNew = !initial;
+  const [versions,showVersions]=useState(false);
+  const [previous,setPrevious]=useState(null);
+  function restore(value,number){
+    setPrevious(draft);setDraft(value);setPreview(false);showVersions(false);setError('');
+    setNotice('Версия '+number+' открыта в редакторе. Сохраните изменения, чтобы сделать её рабочей.');
+  }
   const change = patch => setDraft(current=>({...current, ...patch}));
   const openNew = () => {setLibrary(false);createGuide(true);};
   async function attempt(action) {
@@ -158,7 +165,8 @@ export default function AgentStudio({api, workspace, initial, model, guide=false
     if (fresh && (guide?workspace.guides:workspace.agents).some(item=>item.name===draft.name))
       throw Error('Это имя уже занято. Выберите другое имя или откройте существующую запись.');
     const path=(guide?'/guides/':'/agents/')+encodeURIComponent(draft.name);
-    await api(path+'?create_only='+fresh+'&markdown=true',{method:'PUT',body:JSON.stringify(draft)});
+    const expected=!fresh&&history?'&expected='+history.current:'';
+    await api(path+'?create_only='+fresh+'&markdown=true'+expected,{method:'PUT',body:JSON.stringify(draft)});
     await refresh();onSave(draft);
   }
   if (creating) return <AgentStudio key="new-guide" guide api={api} workspace={workspace} refresh={refresh} onBack={()=>createGuide(false)}
@@ -175,6 +183,11 @@ export default function AgentStudio({api, workspace, initial, model, guide=false
       <button className="button primary" form="studio-form" type="submit" disabled={busy}>
         {md?<ArrowRight size={16}/>:<Check size={16}/>}{md?'Проверить и открыть форму':guide?'Сохранить навык':'Проверить и сохранить'}</button>
     </div>
+    {previous&&!md&&<button type="button" className="studio-link" disabled={busy} onClick={()=>{
+      setDraft(previous);setPrevious(null);setNotice('Предыдущий черновик возвращён.');
+    }}>Вернуть черновик до восстановления</button>}
+    {versions&&<StudioVersions api={api} path={(guide?'/guides/':'/agents/')+initial.name}
+      history={history} initial={initial} draft={draft} onClose={()=>showVersions(false)} onRestore={restore}/>}
     <form id="studio-form" onSubmit={e=>{e.preventDefault();attempt(save);}}>
       <fieldset disabled={busy}>
         <div className="studio-row studio-actions">
@@ -182,6 +195,9 @@ export default function AgentStudio({api, workspace, initial, model, guide=false
             if ((tab==='Markdown')!==md) attempt(md?apply:async()=>setRaw(await source()));
           }}/>
           <div className="button-row">
+            {history&&<button type="button" className="button secondary" disabled={md}
+              title={md?'Сначала откройте форму':'Сравнить и восстановить'} onClick={()=>showVersions(true)}>
+              <History size={15}/>Версии · {history.current}</button>}
             <input ref={file} type="file" hidden accept=".md" onChange={e=>{const f=e.target.files[0];e.target.value='';attempt(()=>read(f));}}/>
             <button type="button" className="button secondary" onClick={()=>file.current.click()}><Upload size={15}/>Загрузить .md</button>
             <button type="button" className="button secondary" onClick={()=>attempt(download)}><Download size={15}/>Скачать .md</button>

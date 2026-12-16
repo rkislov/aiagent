@@ -4,12 +4,15 @@ import ast
 import os
 import re
 import tempfile
+from threading import RLock
+from functools import wraps
 from pathlib import Path
 
 import yaml
 
 from superagent.integrations.catalog import BUILTINS
 from .config import Config
+from .versions import check_version, history, remember, read_versions
 from .markdown import Guide, as_markdown, markdown_fields, read_agent
 from .models import NAME, Agent, Skill
 
@@ -35,8 +38,18 @@ def atomic_write(path: Path, text: str):
             os.unlink(tmp)
 
 
+def synchronized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class Registry:
-    def __init__(self, root: Path, config: Config, shared_store=None):
+    def __init__(self, root: Path, config: Config, shared_store=None, *, username=None):
+        self.author = username or "Локально"
+        self._lock = RLock()
         self.shared_store=shared_store
         self.root = root.resolve()
         self.config = config
@@ -78,6 +91,7 @@ class Registry:
             raise ValueError("skill.py must define run(input: dict) -> dict")
         return skill, text, code
 
+    @synchronized
     def scan(self):
         skills, agents, errors = {k: v.model_copy(deep=True) for k, v in BUILTINS.items()}, {}, {}
         guides = {}
@@ -152,7 +166,38 @@ class Registry:
         # in different tools do not denote shared state or require equal types.
         return agent
 
-    def save_guide(self, guide: Guide, *, create_only=False):
+    @synchronized
+    def versions(self, kind, name, number=None, before=None):
+        self.scan()
+        current = (self.agents if kind == 'agents' else self.guides).get(name)
+        if current is None or (kind == 'agents' and name.startswith('shared_')):
+            raise LookupError('Личная запись не найдена')
+        return read_versions(self.root, kind, current, number, before)
+
+    @synchronized
+    def snapshot(self, name):
+        if name.startswith('shared_') and self.shared_store:
+            agent, version = self.shared_store.versioned(name)
+            return self.build(name, agent), {}, {'agent': version} if version else {}
+        agent = self.build(name)
+        guides = {key: self.guides[key] for key in agent.guides}
+        with history(self.root) as db:
+            versions = {'agent': remember(db, 'agents', agent),
+                        'guides': {key: remember(db, 'guides', g) for key, g in guides.items()}}
+        return agent, guides, versions
+
+    def _save_definition(self, kind, path, text, value, expected):
+        with history(self.root) as db:
+            self.scan()
+            old = (self.agents if kind == 'agents' else self.guides).get(value.name)
+            previous = remember(db, kind, old) if old else None
+            check_version(previous, expected)
+            remember(db, kind, value, self.author)
+            atomic_write(path, text)
+        self.scan()
+
+    @synchronized
+    def save_guide(self, guide: Guide, *, create_only=False, expected=None):
         path = self.root / "skills" / guide.name
         target = path / "SKILL.md"
         code = path / "skill.py"
@@ -165,10 +210,10 @@ class Registry:
             raise ValueError("Укажите описание и инструкции навыка")
         text = as_markdown(guide)
         markdown_fields(text, guide=True)
-        atomic_write(target, text)
-        self.scan()
+        self._save_definition('guides', target, text, guide, expected)
 
-    def save_agent(self, agent: Agent, *, markdown=False, create_only=False):
+    @synchronized
+    def save_agent(self, agent: Agent, *, markdown=False, create_only=False, expected=None):
         path = self.path("agents", agent.name)
         if path.is_symlink() or (create_only and path.exists()):
             raise ValueError("Агент уже существует. Откройте его для редактирования или выберите другое имя.")
@@ -190,8 +235,7 @@ class Registry:
             markdown_fields(text, local=True)
         else:
             text = yaml.safe_dump(agent.model_dump(), allow_unicode=True, sort_keys=False)
-        atomic_write(path, text)
-        self.scan()
+        self._save_definition('agents', path, text, agent, expected)
 
     def save_skill(self, name: str, metadata: str, code: str):
         if name in self.guides:

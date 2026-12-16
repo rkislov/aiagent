@@ -107,12 +107,14 @@ function RunRow({row, onOpen, showAccount, display, busy}) {
     <summary className="ops-run-summary">
       <span className={`ops-run-icon ops-${row.status}`}><Icon size={18}/></span>
       <span className="ops-run-title"><strong>{row.title || display(row.agent)}</strong>
-        <small>{[origins[row.source] || row.source, row.title && display(row.agent), showAccount && row.account, row.model].filter(Boolean).join(' · ')}</small>
+        <small>{[origins[row.source] || row.source, row.title && display(row.agent), row.versions?.agent && 'Версия '+row.versions.agent, showAccount && row.account, row.model].filter(Boolean).join(' · ')}</small>
       </span>
       <span className={`ops-badge ops-${row.status}`}>{label}</span>
       <time dateTime={row.started}>{moment.format(new Date(row.started))}</time>
     </summary>
     <div className="ops-run-body">
+      {row.versions?.guides && Object.keys(row.versions.guides).length>0&&
+        <p>Инструкции Markdown · {Object.entries(row.versions.guides).map(([name,n])=>name+' v'+n).join(', ')}</p>}
       {activity && <p><strong>{activity}</strong>{row.detail && ` · ${row.detail}`}</p>}
       {!activity && row.detail && <p role={row.status === 'error' ? 'alert' : undefined}>{row.detail}</p>}
       {row.team.length > 0 && <ul className="ops-team">

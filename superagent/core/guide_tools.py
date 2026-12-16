@@ -2,10 +2,10 @@
 import json
 
 
-def prepare_guides(registry, agent, tools, *, allow_load):
+def prepare_guides(registry, agent, tools, *, allow_load, snapshot=None):
     inline, selectable = [], {}
     for name in agent.guides:
-        guide = registry.guides[name]
+        guide = (snapshot if snapshot is not None else registry.guides)[name]
         if guide.always_apply or not allow_load:
             inline.append(f'Навык {name}\n{guide.instructions}')
         else:

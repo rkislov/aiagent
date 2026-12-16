@@ -447,7 +447,8 @@ function App({accountMenu}) {
     if (await changeFolders([...folderIds, id])) navigate('chat');
   }
   async function trialAgent(item) {
-    const draft = await api('/agents/' + item.name + '/trial', post({}));
+    if (busy || (input.trim() && !window.confirm('Открыть новый диалог для проверки? Текущий черновик будет очищен.'))) return;
+    const draft = item.template_id ? await api('/agents/' + item.name + '/trial', post({})) : {files:[],message:''};
     setCatalogOpen(false);
     newChat();
     setConnected(item.name);
@@ -473,13 +474,19 @@ function App({accountMenu}) {
     navigate(kind === 'folder' ? 'folders' : 'schedules', {...automation, kind, folder});
   }
 
-  function editAgent(item = null, fromFile = false) {
+  async function editAgent(item = null, fromFile = false) {
     if (busy) return;
-    setAgentDraft({item, fromFile});
-    navigate('agents');
+    try {
+      const history=item?await api('/agents/'+item.name+'/versions'):null;
+      setAgentDraft({item:history?.definition, history, fromFile});
+      navigate('agents');
+    }catch(e){reportError(e);}
   }
   async function editGuide(name) {
-    try {setGuideDraft({item:name ? await api('/guides/'+name) : null});} catch (e) {reportError(e);}
+    try {
+      const history=name?await api('/guides/'+name+'/versions'):null;
+      setGuideDraft({item:history?.definition,history});
+    } catch (e) {reportError(e);}
   }
   async function editSkill(name) {
     if (busy) return;
@@ -862,17 +869,17 @@ function App({accountMenu}) {
         preset={automationPreset?.kind === 'schedule' ? automationPreset : null} reportError={reportError} notify={notify} openResult={(name,id,shared=false,model)=>{if(model)setChatModel(model);return openSession({id, agent:name, scope:shared?'conversation':'agent'});}}/>}
 
       {page === 'agents' && <div className="workspace-page">{agentDraft ?
-        <AgentStudio api={api} workspace={workspace} initial={agentDraft.item} fromFile={agentDraft.fromFile} model={plainModel} refresh={refresh}
+        <AgentStudio api={api} workspace={workspace} history={agentDraft.history} initial={agentDraft.item} fromFile={agentDraft.fromFile} model={plainModel} refresh={refresh}
           onBack={()=>setAgentDraft(null)} onSave={item=>{setAgentName(item.name);setAgentDraft(null);notify('Агент проверен и сохранён');}}/> :
         <><div className="page-heading"><div><div className="eyebrow">ВАША КОМАНДА</div><h1>Агенты</h1><p>Настройте помощника в форме или загрузите Markdown.</p></div>
           <AgentCreator onCreate={editAgent} onCatalog={()=>setCatalogOpen(true)}/></div>
         <h2>Личные агенты</h2><div className="entity-grid">{workspace.agents.filter(a=>!a.name.startsWith('shared_')).map(a => <div className="personal-agent-tile" key={a.name}><button className="entity-card" onClick={() => editAgent(a)}><span className="agent-avatar"><Bot size={22}/></span><h2>{display(a.name)}</h2><p>{a.instructions}</p><div className="card-meta"><code>{a.model}</code><span>Навыки · {a.skills.length+(a.guides?.length||0)}</span></div><div className="card-footer">Настроить агента<ArrowRight size={15}/></div></button>
-        {a.template_id && <div className="button-row">
-          <button type="button" className="button secondary" onClick={() => trialAgent(a).catch(reportError)}>Пробный запуск</button>
-          <button type="button" className="button secondary" onClick={() => configureAgentRun(a)}>Настроить запуск</button>
-        </div>}</div>)}</div><SharedAgents admin={Boolean(workspace.current_user?.admin)} api={api} refresh={refresh} notify={notify} reportError={reportError} agents={workspace.agents.filter(a=>!a.name.startsWith('shared_'))} onUse={chooseAgent}/></>}</div>}
+        <div className="button-row">
+          <button type="button" className="button secondary" disabled={busy} onClick={() => trialAgent(a).catch(reportError)}>{a.template_id?'Пробный запуск':'Проверить в чате'}</button>
+          {a.template_id && <button type="button" className="button secondary" onClick={() => configureAgentRun(a)}>Настроить запуск</button>}
+        </div></div>)}</div><SharedAgents admin={Boolean(workspace.current_user?.admin)} api={api} refresh={refresh} notify={notify} reportError={reportError} agents={workspace.agents.filter(a=>!a.name.startsWith('shared_'))} onUse={chooseAgent}/></>}</div>}
       {page === 'skills' && <div className="workspace-page">{guideDraft ?
-        <AgentStudio guide api={api} workspace={workspace} initial={guideDraft.item} refresh={refresh}
+        <AgentStudio guide api={api} workspace={workspace} history={guideDraft.history} initial={guideDraft.item} refresh={refresh}
           onBack={()=>setGuideDraft(null)} onSave={()=>{setGuideDraft(null);notify('Навык сохранён. Подключите его в конструкторе агента.');}}/> :
         <><div className="page-heading"><div><div className="eyebrow">БИБЛИОТЕКА</div><h1>{skillDraft ? 'Редактор Python' : 'Навыки'}</h1>
           <p>Инструкции Markdown и инструменты для агентов.</p></div>

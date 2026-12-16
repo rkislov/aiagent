@@ -3,7 +3,8 @@ from contextlib import closing
 from itertools import count
 from pathlib import Path
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from superagent.core.chat_connections import CONNECTIONS
@@ -70,6 +71,24 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
     def export(draft: Agent | Guide):
         return {'text': as_markdown(draft)}
 
+    def versions(kind, name, number, before):
+        try:
+            with registry_lock:
+                result = service.registry.versions(kind, name, number, before)
+        except LookupError:
+            raise HTTPException(404, 'Личная запись не найдена') from None
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
+    @app.get('/api/agents/{name}/versions')
+    def agent_versions(name: str, number: int | None = Query(None, ge=1, le=2**31),
+                       before: int | None = Query(None, ge=1, le=2**31)):
+        return versions('agents', name, number, before)
+
+    @app.get('/api/guides/{name}/versions')
+    def guide_versions(name: str, number: int | None = Query(None, ge=1, le=2**31),
+                       before: int | None = Query(None, ge=1, le=2**31)):
+        return versions('guides', name, number, before)
+
     @app.get('/api/guides/{name}')
     def get_guide(name: str):
         with registry_lock:
@@ -80,11 +99,12 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
             return guide.model_dump(by_alias=True)
 
     @app.put('/api/guides/{name}')
-    def save_guide(name: str, guide: Guide, create_only: bool = False):
+    def save_guide(name: str, guide: Guide, create_only: bool = False, expected: int | None = None):
         if name != guide.name:
             raise ValueError('Имя навыка изменилось')
         with registry_lock:
-            service.registry.save_guide(guide, create_only=create_only)
+            service.registry.scan()
+            service.registry.save_guide(guide, create_only=create_only, expected=expected)
         return {'ok': True}
 
     @app.get('/api/agent-templates')

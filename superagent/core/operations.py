@@ -78,6 +78,9 @@ class Operations:
                     detail TEXT NOT NULL, team TEXT NOT NULL, files TEXT NOT NULL, message_id INTEGER,
                     title TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS run_versions (
+                    run_id TEXT PRIMARY KEY, revisions TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS runs_started ON runs(started DESC);
             """)
         self.path.chmod(0o600)
@@ -106,12 +109,14 @@ class Operations:
         except (sqlite3.Error, OSError):
             logger.exception('Could not persist run progress')
 
-    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None):
+    def observe(self, run, *, agent, model, session_id, conversation, source, redact, cancelled, title='', run_id=None, versions=None):
         run_id = run_id or uuid4().hex
         started = now().isoformat()
         empty = ('running', 'starting', '', '[]', '[]', None)
         self.write('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                    (run_id, started, started, os.getpid(), agent, model, source, session_id, conversation, *empty, title))
+        if versions:
+            self.write('INSERT INTO run_versions VALUES (?,?)', (run_id, json.dumps(versions)))
         status, phase, detail, team, _, message_id = empty
         files, failed_tools = {}, {}
         last = empty
@@ -276,6 +281,14 @@ def run_history(sources, account='', limit=100):
                         pass
                 row.update(team=json.loads(row['team']), files=json.loads(row['files']))
                 workspace_runs.append(row)
+            if workspace_runs and db.execute("SELECT 1 FROM sqlite_master WHERE name='run_versions'").fetchone():
+                keys = [row['id'] for row in workspace_runs]
+                values = db.execute(f"SELECT run_id,revisions FROM run_versions WHERE run_id IN ({','.join('?' for _ in keys)})", keys)
+                recorded_versions = {key: json.loads(value) for key, value in values}
+                for row in workspace_runs:
+                    if row['id'] in recorded_versions:
+                        versions = recorded_versions[row['id']]
+                        row['versions'] = versions if own else {'agent': versions.get('agent')}
             office = readonly(path.parent / 'office/files.db')
             if office is not None:
                 with office as office_db:

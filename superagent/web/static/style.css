@@ -938,3 +938,29 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .result-panel>header{gap:3px;padding:8px}
   .result-panel>footer{padding:10px}
 }
+
+.studio-versions{width:min(980px,96vw);padding:24px}
+.studio-versions h2{display:flex;align-items:center;gap:9px;font-size:20px;margin:0 40px 5px 0}
+.studio-versions h3{margin:0 0 12px;font-size:15px}
+.studio-versions>.studio-row small{flex:1;min-width:min(100%,250px)}
+.version-grid{display:grid;grid-template-columns:205px minmax(0,1fr);gap:20px;height:min(50dvh,510px);margin:18px 0;border-block:1px solid var(--border);padding-block:14px}
+.version-grid nav,.version-grid section{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.version-grid nav{display:flex;flex-direction:column;gap:6px;padding-right:4px}
+.version-grid nav button{display:grid;gap:4px;flex-shrink:0;text-align:left;border-radius:13px;border:1px solid transparent;padding:12px;overflow-wrap:anywhere}
+.version-grid nav button:hover{background:var(--surface-raised)}
+.version-grid nav button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 10%,var(--surface));border-color:color-mix(in srgb,var(--accent) 37%,transparent);color:var(--accent)}
+.version-grid nav time,.version-grid nav small{color:var(--muted);font-size:12px}
+.version-grid section{padding:5px 6px}
+.version-grid pre{font:inherit;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:5px 0 0;color:var(--text);background:transparent;padding:0}
+.version-field{display:grid;gap:7px;margin:14px 0 22px}
+.version-field>div{background:var(--bg);padding:12px 15px;border-radius:11px;border-left:3px solid var(--border)}
+.version-field>div:last-child{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
+.version-field small{font-size:12px;font-weight:600}
+.version-field>div:last-child small{color:var(--accent)}
+@media(max-width:680px){
+  .studio-versions{padding:15px}
+  .version-grid{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr);gap:10px;height:53dvh;margin:12px 0}
+  .version-grid nav{flex-direction:row;overflow-x:auto;padding-bottom:5px}
+  .version-grid nav button{padding:8px;max-width:180px}
+  .studio-versions>.studio-row .button{width:100%}
+}

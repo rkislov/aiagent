@@ -24,6 +24,15 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
   const [shared, setShared] = useState([]);
   const [groups, setGroups] = useState(null);
   const [selected, setSelected] = useState('');
+  const [version,setVersion]=useState(null);
+  useEffect(()=>{
+    if(!selected)return;
+    const controller=new AbortController();
+    api('/agents/'+selected+'/versions',{signal:controller.signal})
+      .then(data=>{if(!controller.signal.aborted)setVersion(data.current);})
+      .catch(e=>{if(!controller.signal.aborted)reportError(e);});
+    return ()=>controller.abort();
+  },[selected]);
   const [draft, setDraft] = useState(null);
   const [mode, setMode] = useState('all');
   const [ids, setIds] = useState([]);
@@ -61,7 +70,7 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
     setBusy(true);
     try {
       const group_ids = mode === 'all' ? null : mode === 'off' ? [] : ids;
-      const body = row ? {group_ids} : {name: selected, ...(admin ? {group_ids} : {})};
+      const body = row ? {group_ids} : {name: selected, expected:version, ...(admin ? {group_ids} : {})};
       await api(row ? '/shared-agents/' + row.id + '/audience' : '/shared-agents',
         {method: row ? 'PUT' : 'POST', body: JSON.stringify(body)});
       if (row) closeAudience();
@@ -104,7 +113,7 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
         <span className="visibility-badge">{disabled ? <LockKeyhole size={14}/> : row.restricted ? <UsersRound size={14}/> : <Globe2 size={14}/>}
           {disabled ? 'Доступ отключён' : row.restricted ? names.join(' · ') || 'Доступ по группам' : 'Доступен всем'}
         </span>
-        <h3>{row.original_name.replaceAll('_', ' ')}</h3>
+        <h3>{row.original_name.replaceAll('_', ' ')}{row.version&&<small> · v{row.version}</small>}</h3>
         <p className="muted">{row.agent.instructions.slice(0, 180)}{row.agent.instructions.length > 180 && '…'}</p>
         <div className="button-row">
           {row.can_use && <button className="button primary" disabled={busy} onClick={async () => {
@@ -124,14 +133,14 @@ export default function SharedAgents({api, refresh, notify, reportError, agents,
         <select id="shared-agent-source" required value={selected} onChange={event => {
           const name = event.target.value;
           const previous = shared.find(row => row.original_name === name && row.is_owner);
-          setSelected(name);
+          setVersion(null);setSelected(name);
           setMode(audienceMode(previous?.group_ids));
           setIds(previous?.group_ids?.filter(id => groups?.some(group => group.id === id)) || []);
         }}><option value="">Выберите агента</option>
           {agents.map(agent => <option key={agent.name} value={agent.name}>{agent.name}</option>)}
         </select>
         {admin && !draft && <Audience mode={mode} ids={ids} groups={groups} onMode={setMode} onIds={setIds} busy={busy || !groups}/>}
-        <button className="button primary" disabled={busy || !selected || (admin && (!groups || mode === 'groups' && !ids.length))}>Опубликовать</button>
+        <button className="button primary" disabled={busy || !selected || !version || (admin && (!groups || mode === 'groups' && !ids.length))}>Опубликовать{selected&&version?' версию '+version:''}</button>
       </form>
     </details>}
     <dialog className="account-editor floating-tile" ref={dialog} aria-labelledby="access-title"

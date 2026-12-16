@@ -71,12 +71,10 @@ def checked_answer(provider, instructions, task, data, stop):
     return answer.strip()
 
 
-def review(service, store, job, stop, title):
+def review(service, store, job, stop, title, agent):
     memory = service.runner.conversation_memory()
     memory.ensure(job['id'], '__conversation__', title)
     memory.append(job['id'], {'role': 'user', 'content': title, '_web_enabled': False})
-    service.registry.scan()
-    agent = service.registry.build(job['agent'])
     config = service.config
     if review_model(config, job['model']) != job['endpoint']:
         raise ValueError('Адрес провайдера модели изменился. Сохраните правило заново')
@@ -152,7 +150,10 @@ def execute_review(service, stop, active=lambda: True):
     status, detail = 'interrupted', 'Проверка остановлена до сохранения отчёта'
     try:
         with service.audit.track(job['agent'], stage='model'):
-            events = service.operations.observe(review(service, store, job, cancel, title),
+            service.registry.scan()
+            agent, _, revisions = service.registry.snapshot(job['agent'])
+            events = service.operations.observe(review(service, store, job, cancel, title, agent),
+                                                versions={'agent': revisions['agent']} if revisions else None,
                                                 agent=job['agent'], model=job['model'], session_id=job['id'],
                                                 conversation=True, source=queue.SOURCE, cancelled=cancel,
                                                 redact=service.audit.redact, title=title[:110], run_id=job['id'])

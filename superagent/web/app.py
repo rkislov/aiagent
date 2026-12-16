@@ -28,6 +28,7 @@ from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.gateway.models import Agent, StrictModel
+from superagent.gateway.versions import VersionConflict, check_version
 from superagent.shared_agents import AudienceDraft, PublicationDraft
 from superagent.user_groups import GroupDraft
 from superagent.gateway.config import EmbeddingConfig
@@ -348,6 +349,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             media = "; media-src 'self' blob:" if path == '/' else ""
             response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {connect}; img-src 'self' data:{media}; frame-ancestors 'none'"
         return response
+
+    @app.exception_handler(VersionConflict)
+    async def version_conflict(request, exc):
+        return JSONResponse({'detail': str(exc)}, status_code=409)
 
     @app.exception_handler(ValueError)
     async def value_error(request, exc):
@@ -785,9 +790,15 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def publish_agent(request: Request, draft: PublicationDraft):
         validate_audience(request, draft.group_ids)
         has_audience = 'group_ids' in draft.model_fields_set
-        agent = service.registry.build(draft.name)
-        id_ = shared_store().publish(request.state.user['id'], agent, draft.group_ids, keep_audience=not has_audience)
-        service.registry.scan()
+        if draft.name.startswith('shared_'):
+            raise ValueError('Выберите личного агента для публикации')
+        with registry_lock:
+            service.registry.scan()
+            agent, _, revisions = service.registry.snapshot(draft.name)
+            check_version(revisions['agent'], draft.expected)
+            id_ = shared_store().publish(request.state.user['id'], agent, draft.group_ids,
+                                         keep_audience=not has_audience, version=revisions['agent'])
+            service.registry.scan()
         return {'id':id_}
 
     @app.put('/api/shared-agents/{id_}/audience')
@@ -1095,12 +1106,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 
     @app.put("/api/agents/{name}")
-    def save_agent(name: str, agent: Agent, markdown: bool = False, create_only: bool = False):
+    def save_agent(name: str, agent: Agent, markdown: bool = False, create_only: bool = False, expected: int | None = None):
         if name.startswith('shared_'):raise ValueError('Общего агента изменяет автор через публикацию личной версии. Для своей версии выберите другое имя.')
         if name != agent.name:
             raise ValueError("Agent name must match URL")
         with registry_lock:
-            service.registry.save_agent(agent, markdown=markdown, create_only=create_only)
+            service.registry.scan()
+            service.registry.save_agent(agent, markdown=markdown, create_only=create_only, expected=expected)
         return agent.model_dump()
 
     @app.post("/api/agents/{name}/build")
