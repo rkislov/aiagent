@@ -410,7 +410,7 @@ class AgentRunner:
         turn_id = append({"role": "user", "content": content})
         if delegation:
             delegation.bind(memory, turn_id, session_id)
-        yield {"type": "session", "session_id": session_id, "web_enabled": web_enabled,'knowledge_collections':knowledge,
+        yield {"type": "session", "session_id": session_id, "user_message_id": turn_id, "web_enabled": web_enabled,'knowledge_collections':knowledge,
                'smart_folders': [row['id'] for row in selected_folders]}
         if contract_team:
             contract_team.bind(memory, turn_id, session_id)

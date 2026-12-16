@@ -39,7 +39,9 @@ class Memory:
             for message_id, payload in rows:
                 message = json.loads(payload)
                 content = message.get('content')
-                if include_message_ids and message.get('role') == 'assistant' and isinstance(content, str) and content and not message.get('tool_calls'):
+                if include_message_ids and not message.get('tool_calls') and (
+                        message.get('role') == 'user' or
+                        (message.get('role') == 'assistant' and isinstance(content, str) and content)):
                     message['_message_id'] = message_id
                 messages.append(message)
         return messages

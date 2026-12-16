@@ -25,6 +25,8 @@ import AgentStudio from './AgentStudio';
 import ContractTeam, {stopTeamSteps} from './ContractTeam';
 import ArtifactLinks from './ArtifactLinks';
 import {answerArtifacts,artifactUrl} from './chat-artifacts';
+import {GitBranch} from 'lucide-react';
+import {ForkDialog,BranchBar} from './Branches';
 import AnswerActions from './AnswerActions';
 import ReuseDialog from './ReuseDialog';
 import ThemeToggle from './ThemeToggle';
@@ -121,6 +123,7 @@ function App({accountMenu}) {
   }
   useEffect(() => {if (['chat', 'folders','projects'].includes(page)) loadFolders().catch(reportError);}, [page]);
   const [messages, setMessages] = useState([]), [session, setSession] = useState(null), [sessions, setSessions] = useState([]);
+  const [branches,setBranches]=useState(null), [forkMessage,setForkMessage]=useState(null);
   const [resultPanel,setResultPanel]=useState(null);
   const quoteRef=useRef(null), previewTrigger=useRef(null);
   function openPreview(result){
@@ -338,7 +341,7 @@ function App({accountMenu}) {
     setSelectedKnowledge([]);
     setFolderIds([]);
     setSteps([]);
-    setSession(null);setProject(null);setThinking(null);
+    setBranches(null);setForkMessage(null);setSession(null);setProject(null);setThinking(null);
     setOpenedArchived(false);
     setSettingsSection(null);
     setMessages([]);
@@ -352,8 +355,10 @@ function App({accountMenu}) {
     try {
       if (!chatMode && session) {
         const result = await api('/conversations/import', post({agent: agentName, session_id: session}));
-        if (revision !== dialogLoad.current) return false;
-        setSession(result.session_id);
+        const history=await api('/conversations/'+result.session_id);
+        if (revision !== dialogLoad.current || activeRun.current) return false;
+        setMessages(historyMessages(history,true,result));
+        setBranches(null);setSession(result.session_id);
       }
       setChatMode(true);
       setConnected(name);
@@ -366,7 +371,7 @@ function App({accountMenu}) {
     }
   }
   function historyMessages(history,shared,item) {
-    return history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
+    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
   }
   function detachRun(){
     const run=activeRun.current;
@@ -391,7 +396,7 @@ function App({accountMenu}) {
       if(event.type==='clarification'){
         confirmNote(run,event);
         setMessages(rows=>[...rows.filter(m=>!m.preview),
-          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id}]);
+          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id,messageId:event.message_id}]);
       }
       if(event.type==='cancelled')setActivityOutcome('stopped');
       if(event.type==='error'){setActivityOutcome('error');reportError(Error(event.error));}
@@ -446,6 +451,7 @@ function App({accountMenu}) {
       setSelectedKnowledge(shared?(settings.knowledge_collections||[]):last?._knowledge_collections||[]);
       setChatConnections(last?._connections??null);
       if(!shared)setAgentName(item.agent);
+      setBranches(settings.branches||null);setForkMessage(null);
       setMessages(historyMessages(history,shared,item));setSession(item.id);
       setOpenedArchived(!!item.archived_at);setSettingsSection(null);navigate('chat');
       if(existing)await followExisting(existing,path,shared);
@@ -502,9 +508,13 @@ function App({accountMenu}) {
     try {
       let target = session;
       if (target && !chatMode) target = (await api('/conversations/import', post({agent: agentName, session_id: target}))).session_id;
+      const imported=target&&!chatMode?await api('/conversations/'+target):null;
       if (target) await api(`/conversations/${target}/settings`, put({smart_folders: ids}));
       if (revision !== dialogLoad.current) return false;
-      if (!chatMode) {setChatMode(true); setConnected(agentName); setSession(target);}
+      if (!chatMode) {
+        if(imported)setMessages(historyMessages(imported,true,{id:target}));
+        setChatMode(true);setConnected(agentName);setBranches(null);setSession(target);
+      }
       setFolderIds(ids);
       return true;
     } catch (error) {if (revision === dialogLoad.current) reportError(error); return false;}
@@ -763,7 +773,7 @@ function App({accountMenu}) {
         confirmNote(run,event);
         stage('analysis');
         setMessages(rows=>[...rows.filter(m=>m.id!==currentReply),
-          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id},
+          {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id,messageId:event.message_id},
           {role:'assistant',id:currentReply,text:'',speaker,loading:true}]);
       }
       if(event.type==='snapshot'){
@@ -785,7 +795,9 @@ function App({accountMenu}) {
         if (!event.approved) stage('analysis');
       }
       if(event.type==='skill_start')stage(event.skill);
-      if (event.type === 'session') {savedTurn = true;setSession(event.session_id);if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
+      if (event.type === 'session') {savedTurn = true;setSession(event.session_id);
+        if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
+        if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
       if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
       if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, wordReport: event.word_report, memoryRules: event.memory_rules, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
@@ -875,6 +887,20 @@ function App({accountMenu}) {
   }
   const toggleCurrentArchive = () => archiveConversation({id: session, scope: chatMode ? 'conversation' : 'agent', agent: agentName}, !openedArchived).catch(reportError);
   const freshChat = messages.length === 0 && !busy && !courtRequest;
+  const canFork=session&&!busy&&!courtRequest&&!privateMode&&!contextBusy&&!webBusy&&!knowledgeBusy&&!memoryBusy&&!foldersBusy;
+  function branchAction(action){
+    if(!canFork||activeRun.current)return;
+    if(input.trim()||quoteRef.current?.hasDraft()){
+      reportError(Error('В поле ввода есть черновик. Отправьте или уберите его перед переходом в другую ветку.'));
+      return;
+    }
+    action();
+  }
+  function forkOrigin(message){
+    if(!privateMode&&branches?.parent&&branches.parent.boundary===message.messageId)
+      return <span className="fork-origin"><GitBranch size={13}/>Начало ветки</span>;
+    return null;
+  }
   const dialogTitle = sessions.find(item => item.id === session)?.title ||
     messages.find(message => message.role === 'user' && !message.private)?.text.split('\n')[0];
   const chatAgents = workspace.agents.map(item => ({...item, display_name: display(item.name)}));
@@ -921,6 +947,11 @@ function App({accountMenu}) {
           onLegalPractice={!privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
         {!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
+        {!privateMode&&session&&branches&&<BranchBar key={session} links={branches} title={dialogTitle} session={session}
+          api={api} disabled={!canFork} onOpen={item=>branchAction(()=>openSession(item))}/>}
+        {canFork&&forkMessage&&<ForkDialog message={forkMessage} session={session} agent={chatMode?null:agentName}
+          title={dialogTitle} create={body=>api('/dialog-history/fork',post(body))} onClose={()=>setForkMessage(null)}
+          onCreated={async item=>{await attachHistory(item);requestAnimationFrame(()=>messageField.current?.focus());}}/>}
         <div className={'chat-split'+(resultPanel?' has-result':'')}>
         <div className={freshChat ? 'chat-stage chat-stage-empty' : 'chat-stage'}>
         <ChatScroll session={session} empty={freshChat}>
@@ -934,11 +965,11 @@ function App({accountMenu}) {
               <button type="button" className="button secondary" disabled={busy || contextBusy} onClick={detachHistory}>Отключить контекст</button>
             </div>
           </details>}
-          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">Вы{m.private && ' · Приватно'}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
+          {!messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) => m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}{m.text}</div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> : <Markdown text={m.text} files={filesByAnswer.get(i)}/>}
 {filesByAnswer.has(i) && <ArtifactLinks onPreview={openPreview} files={filesByAnswer.get(i)}/>}
 {m.memoryRules?.length > 0 && <details className="mt-2 text-sm muted"><summary>Правила из памяти · {m.memoryRules.length}</summary><ul className="list-disc pl-5">{m.memoryRules.map((rule, index) => <li key={index}>{rule}</li>)}</ul></details>}
 {m.private && <PrivateAnswer onPreview={()=>openPreview({message:m})} result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
-{m.messageId && session && m.text && <AnswerActions onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
+{m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
         </ChatScroll>
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}
           reconnecting={reconnecting} onDetach={canDetach && !privateMode ? detachRun : null}/>

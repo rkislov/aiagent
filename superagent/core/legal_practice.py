@@ -17,9 +17,9 @@ def run_practice(runner, agent, session_id, question, draft, cancelled, progress
     if draft.quote:
         question += '\n\nЦитата для сверки\n' + draft.quote
     memory.ensure(session_id, '__conversation__', draft.query)
-    memory.append(session_id, {'role': 'user', 'content': question})
+    turn_id = memory.append(session_id, {'role': 'user', 'content': question})
     # This operation searches only the entered topic. It leaves web and folder settings of the chat intact.
-    yield {'type': 'session', 'session_id': session_id}
+    yield {'type': 'session', 'session_id': session_id, 'user_message_id': turn_id}
     started = time.monotonic()
     stop = cancelled.is_set if cancelled is not None else lambda: False
     def stage(phase, detail):

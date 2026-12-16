@@ -68,7 +68,9 @@ export default function Composer({enqueue,clarify,clarifying,quoteRef,showPrompt
  }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
- React.useImperativeHandle(quoteRef,()=>({insert(text,file,page){
+ React.useImperativeHandle(quoteRef,()=>({
+  hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length),
+  insert(text,file,page){
    if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
    if(file&&privateMode){reportError(Error('В приватный запрос можно добавить только локальный документ.'));return false;}
    if(file&&!files.some(item=>item.id===file.id)){

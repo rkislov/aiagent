@@ -542,6 +542,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history
     register_dialog_history(app, service)
+    from superagent.web.branches import register_branches, relationships
+    register_branches(app, service, streams_lock, active_chat_sessions)
     from superagent.web.mcp_connections import register_mcp_connections
     register_mcp_connections(app, service, registry_lock)
     from superagent.web.google_cloud import register_google_cloud
@@ -1263,7 +1265,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         folders = memory.folders(session_id)
         if project:
             folders = [key for key in folders if key in project['folders']]
-        return {**({'project': project} if project else {}), 'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
+        return {**relationships(service, session_id), **({'project': project} if project else {}), 'web_enabled': memory.web(session_id), 'memory_enabled': memory.memory_enabled(session_id),
                 'knowledge_collections':[id_ for id_ in memory.knowledge(session_id) if id_ in available],
                 'smart_folders': [row['id'] for row in SmartFolders(service.root).select(folders, strict=False)] if folders else [],
                 'context': memory.attached_context(session_id)}
@@ -1345,7 +1347,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.get('/api/sessions/{agent}/{session_id}/memory')
     def get_agent_memory_settings(agent: str, session_id: str):
-        return agent_memory_settings(agent, session_id)
+        return {**agent_memory_settings(agent, session_id), **relationships(service, session_id, agent)}
 
     @app.put('/api/sessions/{agent}/{session_id}/memory')
     def update_agent_memory_settings(agent: str, session_id: str, draft: WebSetting):

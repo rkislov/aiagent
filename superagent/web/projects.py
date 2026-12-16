@@ -67,6 +67,11 @@ def bind_project(service, draft):
     with database(service) as db:
         db.execute('BEGIN IMMEDIATE')
         link = db.execute('SELECT project_id FROM project_chats WHERE session_id=?', (draft.session_id,)).fetchone()
+        # A fork must not implicitly enable every configured source on its first API turn.
+        if draft.connections is None and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dialog_branches'").fetchone():
+            if db.execute('SELECT 1 FROM dialog_branches WHERE child=?', (draft.session_id,)).fetchone():
+                draft.connections = []
         if link and link[0] != draft.project_id:
             raise HTTPException(409, 'Диалог принадлежит другому проекту. Откройте его заново.')
         if not draft.project_id:

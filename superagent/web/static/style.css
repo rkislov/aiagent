@@ -1000,3 +1000,53 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
  .contract-team-row .contract-team-status{grid-column:2/-1;grid-row:2;font-size:12px}
  .contract-team-row+.contract-team-row{border-top:1px solid var(--border);padding-top:8px}
 }
+
+/* Conversation branches */
+.user-message .fork-user,.fork-dialog header button,.fork-bar>button {
+ display:inline-flex;align-items:center;justify-content:center;gap:6px;
+ color:var(--muted);background:transparent;border:none;border-radius:9px;min-height:28px;padding:5px 8px;
+}
+.user-message .fork-user {vertical-align:middle;margin-right:4px}
+.fork-bar {display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;
+ flex:none;padding:4px 8px;color:var(--accent);font-size:13px}
+.fork-bar>select,.fork-column select {min-width:0;max-width:100%;border:1px solid var(--border);
+ background:var(--input);color:var(--text);border-radius:9px;font-size:13px;padding:6px 9px}
+.fork-bar>select {width:118px}
+.fork-bar>button:last-of-type {color:var(--accent)}
+.user-message .fork-user:hover,.fork-bar>button:hover,.fork-dialog header button:hover {background:var(--surface-raised);color:var(--accent)}
+.fork-dialog {position:fixed;inset:0;margin:auto;padding:22px;border-radius:22px;
+ border:1px solid var(--border);background:var(--surface);color:var(--text);text-align:left;
+ box-shadow:var(--shadow);width:min(460px,94vw);max-height:92dvh;overflow:auto;font-size:14px;line-height:1.55}
+.fork-dialog::backdrop {background:rgba(6,10,19,.58);backdrop-filter:blur(4px)}
+.fork-dialog header,.fork-dialog footer {display:flex;align-items:center;gap:10px}
+.fork-dialog header {margin-bottom:18px}
+.fork-dialog header>svg {color:var(--accent)}
+.fork-dialog h2 {margin:0;font-size:18px;font-weight:650;flex:1}
+.fork-dialog footer {justify-content:flex-end;margin-top:22px}
+.fork-dialog p {color:var(--muted)}
+.fork-dialog [role=alert] {color:var(--error,#d35959)}
+.fork-dialog blockquote {margin:0 0 14px;padding:10px 14px;border-left:3px solid var(--accent);
+ background:var(--input);overflow-wrap:anywhere}
+.fork-dialog blockquote span {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.fork-dialog label {display:grid;gap:6px;margin-top:18px}
+.fork-dialog input {padding:10px 12px;border:1px solid var(--border);border-radius:10px;color:var(--text);background:var(--input);width:100%;min-width:0}
+.fork-dialog.fork-wide {width:min(1180px,95vw)}
+.fork-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.fork-columns section {display:flex;flex-direction:column;min-height:0;border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.fork-column {display:grid;gap:5px;grid-template-columns:minmax(0,1fr);background:var(--surface-raised);padding:14px 18px}
+.fork-column strong {font-weight:600;color:var(--accent)}
+.fork-column span {color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.fork-text {padding:18px;overflow:auto;overscroll-behavior:contain;max-height:calc(88dvh - 230px);min-height:110px}
+.fork-text .markdown-body p {color:var(--text)}
+@media(max-width:720px) {
+ .fork-bar {font-size:12px;gap:2px}
+ .fork-dialog {padding:14px}
+ .fork-dialog header {margin-bottom:10px}
+ .fork-columns {grid-template-columns:minmax(0,1fr);gap:10px}
+ .fork-column,.fork-text {padding:10px 12px}
+ .fork-text {max-height:calc(43dvh - 142px)}
+}
+
+.fork-dialog form label,.fork-dialog form input,.fork-dialog form button {font-size:14px}
+.fork-origin {display:inline-flex;align-items:center;gap:4px;vertical-align:middle;margin-left:8px;
+ font-size:12px;color:var(--accent);font-weight:500}
