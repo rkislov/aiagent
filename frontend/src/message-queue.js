@@ -1,7 +1,7 @@
 // Only the open conversation can run automatically. No storage or replay on reload.
 export const emptyQueue = {items: [], paused: false, edit: null};
 
-export function updateQueues(queues, {key, type, id, text}) {
+export function updateQueues(queues, {key, type, id, text, routing}) {
   if (type === 'pause') {
     return Object.fromEntries(Object.entries(queues).map(([k,q])=>[k,{...q,paused:true}]));
   }
@@ -11,7 +11,7 @@ export function updateQueues(queues, {key, type, id, text}) {
   switch (type) {
     case 'add':
       if (!text.trim() || text.trim().length > 100000) return queues;
-      next.items = [...current.items, {id, text:text.trim()}];
+      next.items = [...current.items, {id, text:text.trim(), ...(routing ? {routing} : {})}];
       break;
     case 'edit':
       next.edit = current.items.find(item=>item.id===id) || null;

@@ -1,0 +1,22 @@
+.auto-model-settings{margin:14px 0;border:1px solid var(--border);border-radius:13px;background:var(--input);min-width:0}
+.auto-model-settings summary,.auto-model-actions,.auto-model-actions button{display:flex;align-items:center;gap:8px}
+.auto-model-settings summary{cursor:pointer;list-style:none;padding:12px 14px;font-size:13px;font-weight:600;line-height:1.4}
+.auto-model-settings summary::-webkit-details-marker{display:none}
+.auto-model-settings summary span{margin-left:auto;font-size:12px;font-weight:500;white-space:nowrap;color:var(--muted)}
+.auto-model-settings svg{flex:none;color:var(--accent)}
+.auto-model-settings summary svg:last-child{color:var(--muted)}
+.auto-model-settings[open] summary svg:last-child{transform:rotate(180deg)}
+.auto-model-fields,.auto-model-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.auto-model-fields{border-top:1px solid var(--border);padding:14px}
+.auto-model-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.auto-model-settings .auto-model-fields label{margin:0;min-width:0;font-size:12px}
+.auto-model-settings .auto-model-fields select,.auto-model-settings .auto-model-fields input:not([type=checkbox]){min-width:0;max-width:100%;margin-top:5px;background:var(--surface);font-size:13px;min-height:37px;padding-block:7px}
+.auto-model-actions{flex-wrap:wrap;justify-content:space-between}
+.auto-model-actions button{font-size:12px;color:var(--muted);gap:5px;padding:4px 0}
+.auto-model-actions button:hover{color:var(--text)}
+.auto-model-settings .auto-model-fields .checkbox-label{gap:7px;cursor:pointer;line-height:18px;font-size:13px}
+.auto-model-settings .auto-model-fields input[type=checkbox]{width:15px;height:15px;margin-top:1px;accent-color:var(--accent)}
+.auto-model-settings .auto-model-fields .auto-model-trust{border-top:1px solid var(--border);margin-top:4px;padding-top:12px}
+.auto-model-fields small{font-size:12px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.auto-model-fields small[role=alert]{color:#b42318}
+[data-theme=dark] .auto-model-fields small[role=alert]{color:#ffa89a}

@@ -65,6 +65,7 @@ async def recover(owner, auth, request_type, launch):
                 token = current_service.set(tenant)
             payload = json.loads(row['request'])
             # After admission the request text lives only in the conversation.
+            request.state.auto_route = payload.pop('_auto_route', None)
             request.state.pending_note = payload.pop('pending_note', None)
             payload.setdefault('message', '…')
             draft = request_type.model_validate(payload)

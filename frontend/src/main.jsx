@@ -55,6 +55,7 @@ import SmartFolders, {FolderSelector} from './SmartFolders';
 import EmailNotifications from './EmailNotifications';
 import QuickActions from './QuickActions';
 import PrivateAnswer from './PrivateAnswer';
+import {RouteReceipt} from './AutoRouting';
 import {privateChat} from './private-chat';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -159,6 +160,7 @@ function App({accountMenu}) {
   const resetActivity = (steps=[]) => setActivity({steps});
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [temporary,setTemporary]=useState(false);
+  const [autoPolicy,setAutoPolicy] = useState(null);
   const [privateMode, setPrivateMode] = useState(false);
   const budget = useTokenBudget(api, privateMode ? null : project, busy, page === 'chat' && !temporary);
   const context = useMemo(() => privateMode || busy ? 0 : contextTokens(messages, project?.instructions) +
@@ -271,8 +273,12 @@ function App({accountMenu}) {
       (row.scope === 'agent' && row.target === agent?.name) ||
       (row.scope === 'folder' && chatMode && folderIds.includes(row.target))),
   };
-  const thinkingModel=privateMode?plainModel:agent?.model;
-  const switchable=(workspace.reasoning_models||[]).includes(thinkingModel)&&(chatMode||privateMode);
+  const autoAvailable=privateMode||(chatMode&&!usingDeveloper);
+  const routing=autoAvailable&&autoPolicy ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
+  const candidates=workspace.auto_models||[];
+  const thinkingModel=routing?'auto':privateMode?plainModel:agent?.model;
+  const switchable=routing ? candidates.some(m=>m.reasoning&&(!routing.trusted_only||m.trusted)) :
+    (workspace.reasoning_models||[]).includes(thinkingModel)&&(chatMode||privateMode);
   const reasoning=switchable&&thinking?.model===thinkingModel?thinking.value:null;
   const [queues,dispatchQueue]=React.useReducer(updateQueues,{});
   const [clarifying,setClarifying]=useState(false);
@@ -302,7 +308,7 @@ function App({accountMenu}) {
   function enqueue(text){
     const run=activeRun.current;
     if(!queueKey||!run?.id||run.private||run.stopRequested||run.note||run.detached)return;
-    changeQueue({type:'add',id:crypto.randomUUID(),text});
+    changeQueue({type:'add',id:crypto.randomUUID(),text,routing});
     setInput('');
     messageField.current?.focus();
   }
@@ -468,7 +474,7 @@ function App({accountMenu}) {
     }
   }
   function historyMessages(history,shared,item) {
-    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, artifactKind:m._artifact_kind, wordReport:m._word_report, wordLayout:m._word_layout, wordGuideTitle:m._word_guide_title, mcpSelection:m._mcp_selection, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
+    return history.flatMap(m => m.role === 'user' ? [{role: 'user', messageId:m._message_id, text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, routing:m._routing, artifactKind:m._artifact_kind, wordReport:m._word_report, wordLayout:m._word_layout, wordGuideTitle:m._word_guide_title, mcpSelection:m._mcp_selection, memoryRules:m._memory_rules, memorySources:m._memory_rule_sources, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
   }
   function detachRun(){
     const run=activeRun.current;
@@ -746,7 +752,7 @@ function App({accountMenu}) {
   }
   function reuseAnswer(message, kind) {
     const speaker = workspace.agents.find(item => item.name === message.speaker)?.name;
-    const model = speaker && !speaker.startsWith('shared_') ? workspace.agents.find(item => item.name === speaker).model : plainModel;
+    const model = message.routing?.model || (speaker && !speaker.startsWith('shared_') ? workspace.agents.find(item => item.name === speaker).model : plainModel);
     setReuseDraft({kind, speaker, source: {
       model, session_id: session, message_id: message.messageId, agent: chatMode ? null : agentName,
     }});
@@ -813,12 +819,12 @@ function App({accountMenu}) {
       text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
     try {
       const result = await privateChat({
-        api, run, task, reasoning, files: files.map(file => file.local), model: plainModel,
+        api, run, task, reasoning, routing, files: files.map(file => file.local), model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         stage: label => setActivity(({steps}) => ({steps:[...steps.filter(step => step[0] !== label[0]), label]})),
       });
       run.controller.signal.throwIfAborted();
-      setMessages(current => [...current, {id: crypto.randomUUID(), role: 'assistant', private: true, speaker: plainModel, ...result}]);
+      setMessages(current => [...current, {id: crypto.randomUUID(), role: 'assistant', private: true, speaker: result.routing?.model || plainModel, ...result}]);
       setInput('');
       return true;
     } catch (error) {
@@ -840,6 +846,7 @@ function App({accountMenu}) {
       reportError(Error('Лимит токенов исчерпан. Откройте бюджет под полем ввода, чтобы проверить остаток.'));
       return false;
     }
+    const turnRoute=queuedId ? outbox.items.find(item=>item.id===queuedId)?.routing : routing;
     const imported = !editor && !queuedId && !legalPractice && !quickAction && clientDraft;
     const task = text;
     if (imported) {
@@ -894,7 +901,7 @@ function App({accountMenu}) {
         confirmNote(run,event);
         setMessages(rows=>[...rows.filter(m=>m.id!==currentReply),
           {role:'user',text:'Уточнение к текущему заданию: '+event.text,id:event.message_id,messageId:event.message_id},
-          {role:'assistant',id:currentReply,text:'',speaker,loading:true}]);
+          {role:'assistant',id:currentReply,text:'',speaker,loading:true,routing:run.routing}]);
       }
       if(event.type==='snapshot'){
         setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,text:event.text,loading:!event.text}:m));
@@ -912,7 +919,7 @@ function App({accountMenu}) {
         if(event.user_message_id)setMessages(rows=>rows.map(m=>m.id===turnId?{...m,messageId:event.user_message_id}:m));
         if(event.knowledge_collections)setSelectedKnowledge(event.knowledge_collections);if(event.smart_folders)setFolderIds(event.smart_folders);if(typeof event.web_enabled==='boolean')setWebEnabled(event.web_enabled);}
       if (event.type === 'cancelled') {if (!savedTurn) accepted = false; markStopped();}
-      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, artifactKind:event.artifact_kind, wordReport: event.word_report, wordLayout:event.word_layout, wordGuideTitle:event.word_guide_title, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
+      if (event.type === 'done') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: event.content || m.text, loading: false, messageId: event.message_id, routing:event.routing||m.routing, artifactKind:event.artifact_kind, wordReport: event.word_report, wordLayout:event.word_layout, wordGuideTitle:event.word_guide_title, mcpSelection: event.mcp_selection, memoryRules: event.memory_rules, memorySources: event.memory_rule_sources, files: event.files} : m));
       if (event.type === 'delta') setMessages(current => current.map(m => m.id === currentReply ? {...m, text: m.text + event.text, loading: false} : m));
       if (event.type === 'confirmation' || event.type === 'skill_start') {
         const keepReply = event.type === 'confirmation' && event.skill === 'contract_team';
@@ -925,7 +932,7 @@ function App({accountMenu}) {
           const index = current.findLastIndex(m => m.role === 'tool' && m.skill === event.skill && m.status === 'running');
           const next = current.filter(m => m.text !== '' || m.role !== 'assistant');
           if (index >= 0) {const target = current[index]; const j = next.indexOf(target); next[j] = {...target, ...event};} else next.push({role: 'tool', ...event});
-          return [...next, {role:'assistant',text:'',id:nextReply,loading:true,speaker}];
+          return [...next, {role:'assistant',text:'',id:nextReply,loading:true,speaker,routing:run.routing}];
         });
       }
       if (event.type === 'error') {
@@ -936,6 +943,7 @@ function App({accountMenu}) {
     try {
       const response = await fetch('/api/chat', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
         project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
+        ...(turnRoute&&!legalPractice ? {routing:turnRoute} : {}),
         developer_template:usingDeveloper && !quickAction,
         selected_guides:selectedGuides.map(g=>g.name),
         selected_guide_hashes:Object.fromEntries(selectedGuides.map(g=>[g.name,g.instruction_hash])),
@@ -944,7 +952,11 @@ function App({accountMenu}) {
       accepted = true;
       if (skippedRules.length) setSkippedRules([]);
       if(response.headers.get('content-type')?.includes('application/json')){
-        const {run_id, session_id, can_clarify}=await response.json();
+        const {run_id, session_id, can_clarify, routing:chosen}=await response.json();
+        if(chosen){
+          run.routing=chosen;
+          setMessages(rows=>rows.map(m=>m.id===replyId ? {...m,routing:chosen} : m));
+        }
         run.canClarify=can_clarify;
         if(queuedId)changeQueue({type:'remove',id:queuedId});
         if (session_id) setSession(session_id);
@@ -1065,7 +1077,7 @@ function App({accountMenu}) {
       agents={chatAgents.map(item => ({name: item.name, label: item.display_name, icon: Bot}))} activeAgent={chatMode ? connected : agentName}
       onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
-    {temporary&&<TemporaryChat api={api} initialModel={plainModel} initialPrivate={privateMode}
+    {temporary&&<TemporaryChat api={api} initialRouting={routing} initialModel={plainModel} initialPrivate={privateMode}
       models={usableModels.includes(plainModel)?usableModels:[plainModel,...usableModels]} onClose={()=>setTemporary(false)}/>}
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>
       {page !== 'chat' && <header className="topbar workspace-topbar floating-tile">
@@ -1103,7 +1115,7 @@ function App({accountMenu}) {
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
-        <ChatToolbar artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
+        <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
           onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           models={usableModels.includes(plainModel) ? usableModels : [plainModel, ...usableModels]} model={plainModel} setModel={setChatModel}
           agents={availableAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
@@ -1145,7 +1157,7 @@ function App({accountMenu}) {
             onEdit={context => setClientDraft(current => ({...current, context}))}/> :
             !messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) =>
             showActivity&&(m===currentTool||(m.role==='assistant'&&m.loading&&!m.text&&!filesByAnswer.has(i)))?null:
-            m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? 'Приватно · ' + m.speaker : display(m.speaker||agent?.name)}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> :
+            m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? (m.routing?'Приватно':'Приватно · ' + m.speaker) : display(m.speaker||agent?.name)}{m.routing&&<RouteReceipt route={m.routing}/>}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> :
   artifacts.compact.has(m.messageId)?<details className="art-original"><summary>Исходный ответ</summary><Markdown text={m.text}/></details>:
     <Markdown text={m.text} files={filesByAnswer.get(i)} compactArtifacts={artifacts.byMessage.has(m.messageId)}/>}
 {artifacts.byMessage.has(m.messageId)&&<ArtifactButtons items={artifacts.byMessage.get(m.messageId)} onOpen={openArtifact}/>}
@@ -1170,7 +1182,7 @@ function App({accountMenu}) {
           <button type="button" onClick={()=>setReuseDraft({kind:'manage'})}>Пропустить в следующем запросе · {skippedRules.length}</button>
           <button type="button" onClick={()=>setSkippedRules([])}>Отменить</button>
         </div>}
-        <Composer allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
+        <Composer routing={routing} allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}

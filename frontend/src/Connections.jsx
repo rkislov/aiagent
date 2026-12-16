@@ -1,3 +1,5 @@
+import AutoModelSettings from './AutoModelSettings';
+import {changeProvider, providersForSave} from './auto-model-settings.js';
 import PrivacyConnection from './PrivacyConnection';
 import Progress from './Progress';
 import ModelToolsSettings from './ModelToolsSettings';
@@ -28,7 +30,9 @@ function Field({name,value,onChange,present,onInvalid}) {
  </label>;
  function commit() {
   try {
-   onChange(list ? text.split('\n').map(line => line.trim()).filter(Boolean) : JSON.parse(text));
+   const values = list ? text.split('\n').map(line => line.trim()).filter(Boolean) : JSON.parse(text);
+   if (name === 'models' && (!Array.isArray(values) || values.some(m => typeof m !== 'string' || !m.trim()))) throw Error();
+   onChange(values);
   } catch {
    onInvalid?.(Error('Проверьте список моделей в формате JSON'));
    setText(display);
@@ -79,6 +83,7 @@ export default function Connections({api,currentUser,refresh,notify,reportError,
   setBusy(true);
   try {
    const {connections, ...editable} = settings;
+   if (isAdmin && editable.providers) editable.providers = providersForSave(editable.providers);
    setSettings(await api(settingsPath,{method:'PUT',body:JSON.stringify(editable)}));
    await refresh();
    notify('Подключения сохранены');
@@ -98,8 +103,17 @@ export default function Connections({api,currentUser,refresh,notify,reportError,
   } catch (error) {reportError(error);}
   finally {setActiveTest('');}
  }
+ function changeField(group, name, key, value) {
+  setSettings(current => {
+   const previous = current[group][name];
+   const next = group === 'providers' ? changeProvider(previous, key, value) : {...previous, [key]: value};
+   return {...current, [group]: {...current[group], [name]: next}};
+  });
+ }
  function section(group,title){return <section><h2>{title}</h2><label>Выберите подключение<select value={selected[group]||Object.keys(settings[group])[0]||''} onChange={e=>setSelected(v=>({...v,[group]:e.target.value}))}>{Object.keys(settings[group]).map(name=><option key={name} value={name}>{presets[name]?.title||name}</option>)}</select></label><div className="settings-card">{Object.entries(settings[group]).filter(([name])=>name===(selected[group]||Object.keys(settings[group])[0])).map(([name,entry])=><div className="panel" key={name} id={group+'-'+name}><h2>{group==='providers'?(presets[name]?.title||name):name}</h2>{group==='channels'&&<><p className="muted">{({running:'Бот подключён',connecting:'Подключение…',stopped:'Остановлен',error:'Ошибка'})[channelStates.find(c=>c.name===name)?.status]||'Остановлен'} · {channelStates.find(c=>c.name===name)?.error||'После включения бот запускается автоматически'}</p><button className="button secondary" disabled={busy||!!activeTest} onClick={()=>test(name,true)}>Сохранить и проверить бота</button>{results['channel:'+name]&&<pre className="test-output">{results['channel:'+name]}</pre>}</>}{group==='providers'&&presets[name]&&<p className="muted"><a href={presets[name].key_url} target="_blank" rel="noreferrer">Создать API-ключ ↗</a></p>}{group==='providers'&&<PrivacyConnection name={name} entry={entry} models={chatModels(entry)} setSettings={setSettings}/>}
- {Object.entries(group==='providers' ? {verify_tls:true,...entry} : entry).filter(([k])=>!k.endsWith('_present')&&!k.endsWith('_env')&&!['api_key','password','secret','privacy_model','privacy_server'].includes(k)).map(([key,value])=><Field key={key} name={key} value={value} present={entry[key+'_present']} onInvalid={reportError} onChange={v=>setSettings(d=>({...d,[group]:{...d[group],[name]:{...d[group][name],...(group==='providers' && ['type','base_url'].includes(key) && v!==d[group][name][key] ? {privacy_model:null,privacy_server:false}:{}),...(group==='providers' && key==='base_url' && v!==d[group][name].base_url ? {verify_tls:true}:{}),[key]:v}}}))}/>)}{['api_key','password','secret'].filter(k=>(k+'_present' in entry) || (k in entry)).map(k=><Field key={k} name={k} value={entry[k]??''} present={entry[k+'_present']} onChange={v=>setSettings(d=>({...d,[group]:{...d[group],[name]:{...d[group][name],[k]:v}}}))}/>)}{group==='providers' && <>{entry.verify_tls===false&&<p className="muted">Сертификат по этому адресу проверяться не будет. Отключайте проверку только для доверенного сервера.</p>}<ModelDiscovery name={name} entry={entry} onModels={models=>{const suitable=chatModels({...entry,models});refresh().catch(reportError);setSettings(d=>({...d,providers:{...d.providers,[name]:{...d.providers[name],models}}}));setTestModels(current=>({...current,[name]:suitable.includes(current[name])?current[name]:suitable[0]}));}}/><label>Модель для проверки<select value={testModels[name]||chatModels(entry)[0]||''} onChange={e=>setTestModels({...testModels,[name]:e.target.value})}>{chatModels(entry).map(m=><option key={m} value={m}>{m}</option>)}</select></label><button className="button secondary" disabled={busy||!!activeTest||!chatModels(entry).length} onClick={()=>test(name+':'+(testModels[name]||chatModels(entry)[0]))}>Сохранить и проверить модель</button></>}{group==='providers' && results[name+':'+(testModels[name]||chatModels(entry)[0])] && <pre>{results[name+':'+(testModels[name]||chatModels(entry)[0])]}</pre>}</div>)}</div></section>}
+ {Object.entries(group==='providers' ? {verify_tls:true,...entry} : entry).filter(([k])=>!k.endsWith('_present')&&!k.endsWith('_env')&&!['api_key','password','secret','privacy_model','privacy_server','routing'].includes(k)).map(([key,value])=><Field key={key} name={key} value={value} present={entry[key+'_present']} onInvalid={reportError} onChange={v=>changeField(group, name, key, v)}/>)}{['api_key','password','secret'].filter(k=>(k+'_present' in entry) || (k in entry)).map(k=><Field key={k} name={k} value={entry[k]??''} present={entry[k+'_present']} onChange={v=>setSettings(d=>({...d,[group]:{...d[group],[name]:{...d[group][name],[k]:v}}}))}/>)}{group==='providers' && <>{entry.verify_tls===false&&<p className="muted">Сертификат по этому адресу проверяться не будет. Отключайте проверку только для доверенного сервера.</p>}<ModelDiscovery name={name} entry={entry} onModels={models=>{const suitable=chatModels({...entry,models});refresh().catch(reportError);changeField(group,name,'models',models);setTestModels(current=>({...current,[name]:suitable.includes(current[name])?current[name]:suitable[0]}));}}/>
+  {isAdmin && <AutoModelSettings entry={entry} models={chatModels(entry)} onChange={routing=>changeField(group,name,'routing',routing)}/>}
+  <label>Модель для проверки<select value={testModels[name]||chatModels(entry)[0]||''} onChange={e=>setTestModels({...testModels,[name]:e.target.value})}>{chatModels(entry).map(m=><option key={m} value={m}>{m}</option>)}</select></label><button className="button secondary" disabled={busy||!!activeTest||!chatModels(entry).length} onClick={()=>test(name+':'+(testModels[name]||chatModels(entry)[0]))}>Сохранить и проверить модель</button></>}{group==='providers' && results[name+':'+(testModels[name]||chatModels(entry)[0])] && <pre>{results[name+':'+(testModels[name]||chatModels(entry)[0])]}</pre>}</div>)}</div></section>}
  return <div className="workspace-page"><div className="page-heading"><div><h1>Подключения</h1><p>{isAdmin ? 'Модели, источники и мессенджеры.' : 'Ваши личные источники данных и мессенджеры.'}</p></div>{!['connections', 'users', 'tests', 'mcp', 'cloud', 'exchange'].includes(activeTab) && <button className="button primary" disabled={busy||!!activeTest} onClick={save}>Сохранить настройки</button>}</div><nav className="settings-tabs" aria-label="Разделы настроек">{[['connections','Источники'],['cloud','Google, Яндекс и Mail'],['exchange','Exchange'],['mcp','MCP'],...(isAdmin?[['providers','Модели']]:[]),['channels','Мессенджеры'],...(isAdmin?[['tests','Проверка'],['tools','Изображения и база знаний'],['users','Пользователи']]:[])].map(([id,label])=><button type="button" key={id} className={activeTab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</nav>{activeTab==='mcp'&&<MCPConnections api={api}/>}
  {activeTab==='exchange'&&<ExchangeConnection api={api} sources={settings.connections}
    onSaved={(name, entry) => {setSettings(current => ({...current, connections: {...current.connections, [name]: entry}})); refresh().catch(reportError);}}/>}

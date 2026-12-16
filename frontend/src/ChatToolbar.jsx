@@ -11,7 +11,7 @@ export function NavigationToggle({open, onToggle}) {
 }
 
 export default function ChatToolbar({
-  artifacts, onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
+  auto, artifacts, onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
@@ -84,7 +84,7 @@ export default function ChatToolbar({
       </div>
     </section>}
     {settingsSection && <ChatSettings privateMode={privateMode} initialSection={settingsSection} onClose={onCloseSettings}
-      {...{reasoningModels, models, model, setModel, agents, connected, onAgent, busy, sources, selectedSources, onSources, onSettings,
+      {...{auto, reasoningModels, models, model, setModel, agents, connected, onAgent, busy, sources, selectedSources, onSources, onSettings,
         knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory, accountMenu, onLegalPractice}}/>}
   </header>;
 }

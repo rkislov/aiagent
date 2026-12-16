@@ -1,0 +1,49 @@
+.route-options,.route-info{
+  display:grid;gap:9px;min-width:0;background:color-mix(in srgb,var(--accent) 4%,var(--surface));
+  border:1px solid var(--border);border-radius:14px;padding:14px;margin-top:12px;color:var(--text);font-size:13px;
+}
+.route-cap,.route-modes button,.route-options .route-trust,.route-receipt summary{
+  display:flex;align-items:center;gap:7px;line-height:1.4;
+}
+.route-cap,.route-options .route-trust{font-size:13px;font-weight:550;margin:0;color:var(--text)}
+.route-cap button{display:flex;align-items:center;gap:4px;font-size:12px;margin-left:auto;color:var(--muted);font-weight:400}
+.route-cap button:hover{color:var(--accent)}
+.route-cap button[aria-expanded=true] svg{transform:rotate(180deg)}
+.route-list{display:grid;gap:5px;margin:0;padding:8px 10px;background:var(--surface);border-radius:8px;max-height:140px;overflow:auto}
+.route-list li,.route-list small{display:flex;align-items:center;gap:5px;font-size:12px}
+.route-list li{justify-content:space-between;overflow-wrap:anywhere;flex-wrap:wrap}
+.route-list small svg{color:var(--accent)}
+.route-cap svg,.composer-model.is-auto,.route-receipt summary{color:var(--accent)}
+.route-options .route-trust{padding-top:10px;border-top:1px solid var(--border)}
+.route-trust input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+.route-options small,.route-info small{color:var(--muted);font-size:12px;line-height:1.5}
+.route-options small[role=alert]{color:var(--text);font-weight:600}
+.route-modes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--surface-raised);border-radius:12px}
+.route-modes button{justify-content:center;min-height:35px;font-size:12px;color:var(--muted);border-radius:9px;gap:5px}
+.route-modes button[aria-pressed=true]{color:var(--accent);background:var(--surface);box-shadow:0 1px 5px #1424501f;font-weight:600}
+.route-modes button:hover:not(:disabled){color:var(--text)}
+.route-modes button:focus-visible,.route-receipt summary:focus-visible{outline:2px solid var(--accent)}
+.assistant-message .message-label:has(.route-receipt){flex-wrap:wrap}
+.route-receipt{scroll-margin-block:12px 58px;min-width:0;max-width:100%;font-size:12px}
+.route-receipt summary{list-style:none;cursor:pointer;width:fit-content;max-width:100%;padding:3px 7px;gap:4px;border-radius:8px;
+  background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.route-receipt summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(40vw,360px)}
+.route-receipt summary svg{flex:none}
+.route-receipt summary::-webkit-details-marker{display:none}
+.route-receipt[open] summary svg:last-child{transform:rotate(180deg)}
+.route-receipt[open]{flex-basis:100%}
+.route-info{scroll-margin-block:12px 60px;max-width:560px;line-height:1.5;overflow-wrap:anywhere;margin-top:7px;gap:6px}
+.route-info p,.route-info dl,.route-info dd{margin:0}
+.route-info dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:8px 0;border-block:1px solid var(--border)}
+.route-info dt{font-size:11px;color:var(--muted)}
+.route-info dd{font-weight:600}
+.route-options,.route-info{container-type:inline-size}
+@container(max-width:445px){
+  .route-modes,.route-info dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .route-cap{flex-wrap:wrap}
+}
+@container composer (min-width:321px) and (max-width:435px){
+  .composer-model.is-auto .route-mode-name{display:none}
+  .chat-workspace .composer-model.is-auto{flex:none}
+  .composer-bottom:has(.is-auto) .thinking-toggle[aria-pressed=mixed] small{display:none}
+}

@@ -1,19 +1,26 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import {priorities, RouteReceipt} from './AutoRouting';
 import Markdown from './Markdown';
 import TokenBudget, {useTokenBudget} from './TokenBudget';
 import {contextTokens, estimateTokens} from './token-budget';
 
 const lifetime=60*60*1000;
 
-export default function TemporaryChat({api,models,initialModel,initialPrivate,onClose}){
+export default function TemporaryChat({api,models,initialModel,initialPrivate,initialRouting,onClose}){
   const dialog=useRef(null), list=useRef(null), picker=useRef(null), active=useRef(null);
   const [expires]=useState(()=>Date.now()+lifetime);
   const [remaining,setRemaining]=useState(60);
   const [text,setText]=useState(''), [files,setFiles]=useState([]), [history,setHistory]=useState([]);
   const [stage,setStage]=useState(''), [error,setError]=useState('');
-  const [model,setModel]=useState(initialModel), [privacy,setPrivacy]=useState(initialPrivate);
+  const [selection,setSelection]=useState(initialRouting?'auto/'+initialRouting.priority:initialModel);
+  const [inheritedTrust]=useState(!!initialRouting?.trusted_only);
+  const [privacy,setPrivacy]=useState(initialPrivate);
+  const routing=selection?.startsWith('auto/')?{
+    priority:selection.slice(5),trusted_only:privacy||inheritedTrust
+  }:null;
+  const model=routing?initialModel:selection;
   const [connection,setConnection]=useState(null);
   const busy=!!stage;
   const budget=useTokenBudget(api,null,busy);
@@ -73,11 +80,14 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
     const run={controller:new AbortController()};
     active.current=run;
     const {signal}=run.controller;
+    let receipt;
     const ask=async messages=>{
       signal.throwIfAborted();
       if(Date.now()>=expires){end();return;}
       if(messages.join('').length>200000)throw Error('Слишком много текста. Откройте новый временный чат.');
-      const result=await api('/temporary-chat',{method:'POST',cache:'no-store',signal,body:JSON.stringify({model,messages})});
+      const body=JSON.stringify({model,messages,...(routing?{routing,masked:privacy}:{})});
+      const result=await api('/temporary-chat',{method:'POST',cache:'no-store',signal,body});
+      receipt=result.routing;
       return result.text;
     };
     setError('');setStage('Читаю запрос…');
@@ -96,7 +106,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
       const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
       let answer;
       if(privacy){
-        const result=await privateChat({api,run,task:text,files,parts,model,connection,onConnectionChange:setConnection,
+        const result=await privateChat({api,run,task:text,files,parts,model,routing,connection,onConnectionChange:setConnection,
           context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
@@ -106,7 +116,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
       }
       signal.throwIfAborted();
       if(Date.now()>=expires)return end();
-      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer}]);
+      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,routing:receipt}]);
       setText('');setFiles([]);
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
@@ -122,9 +132,11 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
     <div className="temp-body" ref={list} tabIndex={0}>
       {!history.length?<div className="temp-welcome"><Clock3 size={34}/><h2>Чат на один час</h2>
         <p>Переписка и текст файлов останутся во вкладке до закрытия чата, перезагрузки или истечения часа. В истории, поиске и библиотеке они не появятся.</p>
-        <p>Модель получит текст из TXT или DOCX и до 20 последних пар сообщений. Выберите модель и режим обезличивания до первого сообщения.</p>
+        <p>Модель получит текст из TXT или DOCX и до 20 последних пар сообщений. Выберите модель или приоритет «Авто» и режим обезличивания до первого сообщения.</p>
+        {routing&&<p>Для каждого сообщения модель выбирается заново.{routing.trusted_only&&' Только доверенные модели.'}</p>}
       </div>:history.map((turn,i)=><div className="temp-turn" key={i}>
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
+        {turn.routing&&<RouteReceipt route={turn.routing}/>}
         <Markdown text={turn.answer}/>
       </div>)}
     </div>
@@ -146,8 +158,13 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,on
           <button type="button" className="temp-mask" aria-pressed={privacy} disabled={busy||!!history.length}
             title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
             <LockKeyhole size={15}/>{privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
-          <select aria-label="Модель временного чата" value={model} disabled={busy||!!history.length} onChange={e=>setModel(e.target.value)}>
-            {models.map(m=><option key={m}>{m}</option>)}</select>
+          <select aria-label="Модель временного чата" value={selection} disabled={busy||!!history.length}
+            onChange={e=>{setSelection(e.target.value);setError('');}}>
+            <optgroup label="Автоматический выбор">
+              {Object.entries(priorities).map(([id,label])=><option key={id} value={'auto/'+id}>Авто · {label}</option>)}
+            </optgroup>
+            <optgroup label="Выбрать вручную">{models.map(m=><option key={m}>{m}</option>)}</optgroup>
+          </select>
           {busy?<button type="button" aria-label="Остановить" className="button primary" onClick={()=>active.current?.controller.abort()}><Square size={15}/></button>:
             <button type="submit" className="button primary" aria-label="Отправить временное сообщение" disabled={disabled}><ArrowUp size={18}/></button>}
         </div>

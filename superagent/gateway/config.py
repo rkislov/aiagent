@@ -6,7 +6,7 @@ from ipaddress import ip_address
 from pathlib import Path
 
 import yaml
-from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
+from pydantic import ConfigDict, Field, PrivateAttr, SecretStr, field_validator, model_validator
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -21,7 +21,29 @@ def endpoint_url(value: str) -> str:
     return value.rstrip("/")
 
 
+TokenRate = Annotated[float, Field(strict=True, ge=0, le=1_000_000_000, allow_inf_nan=False)]
+
+
+class ModelRoutingSettings(StrictModel):
+    """Overrides for one exact model ID. Costs are USD per million tokens."""
+
+    enabled: bool = Field(default=True, strict=True)
+    quality: Literal["auto", "light", "standard", "advanced"] = "auto"
+    speed_ms: int | None = Field(default=None, strict=True, ge=1, le=3_600_000)
+    input_usd: TokenRate | None = None
+    output_usd: TokenRate | None = None
+    vision: bool | None = Field(default=None, strict=True)
+    trusted: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def paired_rates(self):
+        if (self.input_usd is None) != (self.output_usd is None):
+            raise ValueError("Укажите обе цены за входные и выходные токены или оставьте обе пустыми.")
+        return self
+
+
 class ProviderConfig(StrictModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
     type: Literal["openai", "anthropic", "ollama", "demo"] = "openai"
     base_url: str = "https://api.openai.com/v1"
     api_key_env: str | None = "OPENAI_API_KEY"
@@ -30,6 +52,31 @@ class ProviderConfig(StrictModel):
     verify_tls: bool = True
     privacy_model: str | None = Field(default=None, min_length=1, max_length=256)
     privacy_server: bool = False
+    routing: dict[str, ModelRoutingSettings] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_routing(self):
+        if not self.routing:
+            return self
+        from superagent.core.providers.capabilities import supports_autoroute
+        available = set(self.models)
+        if self.type == "demo" or not self.base_url or any(
+            name not in available or not supports_autoroute(self, name)
+            for name in self.routing
+        ):
+            raise ValueError("Для автовыбора укажите текстовую модель из списка этого подключения.")
+        return self
+
+    def keyless_routing(self, model: str) -> bool:
+        # A local OpenAI-compatible server may intentionally use no API key.
+        return (self.type == "openai" and model in self.routing and self.routing[model].enabled
+                and urlsplit(self.base_url).hostname not in ("api.openai.com", "api.deepseek.com"))
+
+    def refresh_models(self, models: list[str]) -> None:
+        # A model that disappears must not regain its old trust if it returns later.
+        self.models = models
+        available = set(models)
+        self.routing = {name: entry for name, entry in self.routing.items() if name in available}
 
     def browser_ollama(self):
         # Preserve direct browser access for existing loopback Ollama connections.
@@ -347,6 +394,8 @@ class ImageGenerationConfig(StrictModel):
 
 
 class Config(StrictModel):
+    # Provider validators receive a dict that can include credentials restored at save time.
+    model_config = ConfigDict(hide_input_in_errors=True)
     _model_pool: dict = PrivateAttr(default_factory=dict)
     _shared_privacy_models: tuple[tuple[str, ProviderConfig], ...] | None = PrivateAttr(default=None)
 

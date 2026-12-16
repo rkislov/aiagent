@@ -168,3 +168,21 @@ test('temporary mode masks prior turns, current request and document without sta
   assert.doesNotMatch(outgoing,/example\.org|personal\.txt/);
   for(const name of ['first','second','ivan'])assert.ok(result.text.includes(name+'@example.org'));
 });
+
+test('auto routing receives the masked request alone and returns the selected model', async () => {
+  const {args,calls}=setup();
+  const routing={priority:'cost',trusted_only:true};
+  const receipt={...routing,model:'secure:analysis'};
+  const api=args.api;
+  args.api=async(path,options)=>{
+    const result=await api(path,options);
+    return path==='/privacy/runs'?{...result,routing:receipt}:result;
+  };
+  const result=await privateChat({...args,model:'demo:office',routing});
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].routing,routing);
+  assert.equal(calls[0].path,'/privacy/runs');
+  assert.doesNotMatch(JSON.stringify(calls),/ivan@example/);
+  assert.match(result.text,/ivan@example/);
+  assert.deepEqual(result.routing,receipt);
+});

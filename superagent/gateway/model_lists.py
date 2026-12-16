@@ -17,7 +17,7 @@ def save_models(service, name, base, models, expected, key=None):
         raise ValueError('Сначала сохраните новый адрес подключения, затем обновите модели.')
     candidate = service.config.model_copy(deep=True)
     if stored:
-        candidate.providers[name].models = models
+        candidate.providers[name].refresh_models(models)
     else:
         candidate.providers[name] = ProviderConfig(type='openai', base_url=base, api_key_env=None, models=models)
     if key:

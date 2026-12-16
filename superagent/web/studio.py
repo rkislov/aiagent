@@ -14,6 +14,8 @@ from superagent.core import budgets
 from superagent.core.cancellation import RunCancelled
 from superagent.core.chat_connections import agent_tool_names
 from superagent.core.guide_tools import prepare_guides
+from superagent.core.model_routing import PUBLIC_RATES, model_rates
+from superagent.core.model_timings import record_timing, timing_key
 from superagent.core.providers.base import ProviderError
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.connection import cancel_model_requests
@@ -25,21 +27,6 @@ from superagent.gateway.models import Agent, StrictModel
 from superagent.integrations.external_mcp import granted_tools
 from superagent.integrations.mcp_selection import MAX_TOOLS, SEARCH_NAME, SEARCH_SCHEMA, rank_tools
 from .temporary import run_one_shot
-
-
-# Standard uncached text input / output in USD per million, not a provider bill.
-# https://developers.openai.com/api/docs/models/ and https://platform.claude.com/docs/en/about-claude/pricing
-# For https://api-docs.deepseek.com/quick_start/pricing use the peak rate as a conservative reference.
-_PUBLIC_RATES = {
-    ('openai', 'https://api.openai.com/v1'): {
-        'chat-latest': (5, 30),
-        'gpt-4o-mini': (0.15, 0.60), 'gpt-4o': (2.50, 10), 'gpt-4.1': (2, 8),
-        'gpt-4.1-mini': (0.40, 1.60), 'gpt-5-mini': (0.25, 2),
-        'gpt-5.4': (2.50, 15), 'gpt-5.4-mini': (0.75, 4.50),
-    },
-    ('openai', 'https://api.deepseek.com'): {'deepseek-flash': (0.30, 1.20), 'deepseek-v4-pro': (1.32, 3.96)},
-    ('anthropic', 'https://api.anthropic.com'): {'claude-sonnet-4-5': (3, 15)},
-}
 
 
 class Trial(StrictModel):
@@ -102,17 +89,19 @@ def _prepare(service, draft, *, state=None):
     left = min((state[k]['remaining'] for k in ('user', 'run') if state[k]['remaining'] is not None),
                default=None) if not demo else None
     output = draft.max_output if left is None else min(draft.max_output, max(0, left - incoming))
+    rates = model_rates(endpoint, model)
+    custom = endpoint.routing.get(model)
     # Rebuild at dispatch: even a change in the effective output cap needs a new quote.
     binding = [agent.model_dump(), endpoint.type, endpoint.base_url, endpoint.verify_tls,
-               messages, tools, permissions, draft.max_output, output]
+               messages, tools, permissions, draft.max_output, output, rates]
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     base = endpoint.base_url.rstrip('/')
-    rates = _PUBLIC_RATES.get((endpoint.type, base), {}).get(model)
     rate = dict(input=rates[0], output=rates[1], currency='USD') if rates else None
-    missing_key = (endpoint.type == 'anthropic' or (endpoint.type, base) in _PUBLIC_RATES) and not endpoint.key()
+    missing_key = (endpoint.type == 'anthropic' or (endpoint.type, base) in PUBLIC_RATES) and not endpoint.key()
     rate_scope = hashlib.sha256(base.encode()).hexdigest()
     preview = dict(fingerprint=digest, demo=demo, permissions=permissions, remaining=left, rate=rate,
-                   rate_scope=rate_scope, peak_rate=bool(rates and base == 'https://api.deepseek.com'),
+                   rate_scope=rate_scope, peak_rate=bool(rates and base == 'https://api.deepseek.com'
+                                                        and not (custom and custom.input_usd is not None)),
                    missing_key=missing_key,
                    estimate=dict(input_tokens=incoming, output_tokens=output, total_tokens=incoming + output))
     return preview, messages, tools
@@ -120,6 +109,7 @@ def _prepare(service, draft, *, state=None):
 
 def _generate(service, draft, preview, messages, tools, provider, cancelled):
     agent, demo = draft.agent, preview['demo']
+    timing = timing_key(service.config, agent.model, provider)
     started = time.monotonic()
     status = 'error'
     result = {}
@@ -155,6 +145,8 @@ def _generate(service, draft, preview, messages, tools, provider, cancelled):
                 raise ValueError
             usage = _usage(counts, preview, response)
             result.update(answer=answer, calls=calls, usage=usage, demo=demo, duration_ms=duration)
+            if not cancelled.is_set():
+                record_timing(service.root, timing, duration)
         except (budgets.BudgetExceeded, RunCancelled):
             raise
         except ProviderError as exc:

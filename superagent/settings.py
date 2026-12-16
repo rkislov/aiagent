@@ -37,6 +37,12 @@ def update(service, draft):
             if exchange_fields:
                 entry.update(enabled=False, refresh_token=None)
     candidate = Config.model_validate({**previous, **draft})
+    for name, provider in candidate.providers.items():
+        old = service.config.providers.get(name)
+        if old and (old.type, old.base_url, old.verify_tls) != (provider.type, provider.base_url, provider.verify_tls):
+            if any(rule.trusted and model in old.routing and old.routing[model].trusted
+                   for model, rule in provider.routing.items()):
+                raise ValueError("Сохраните новое подключение и затем заново разрешите ему конфиденциальные запросы.")
     candidate._model_pool=service.config._model_pool.copy()
     candidate._shared_privacy_models=service.config._shared_privacy_models
     candidate._budget_operations = service.config._budget_operations

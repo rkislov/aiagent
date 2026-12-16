@@ -1,9 +1,10 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Bookmark, Bot, Plug, Scale, Search, SlidersHorizontal, X} from 'lucide-react';
+import {RouteOptions} from './AutoRouting';
 import ThemeToggle from './ThemeToggle';
 import LegalPractice from './LegalPractice';
 
-export default function ChatSettings({reasoningModels=[], privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
+export default function ChatSettings({auto, reasoningModels=[], privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
   busy, sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
   onManageMemory, accountMenu, onLegalPractice}) {
   const dialog = useRef(null);
@@ -13,7 +14,7 @@ export default function ChatSettings({reasoningModels=[], privateMode, initialSe
   const close = () => dialog.current.close();
   const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
   const items = [
-    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение'},
+    {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение авто приоритет скорость стоимость экономия доверенные качество'},
     {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
     {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
     ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
@@ -41,7 +42,11 @@ export default function ChatSettings({reasoningModels=[], privateMode, initialSe
           {active ? <h3>{active.title}</h3> : <p className="muted">Настройки не найдены.</p>}
           {active?.id === 'assistant' && <>
             <div className="chat-settings-grid grid gap-3">
-              <label>Модель чата<select aria-label="Модель чата" value={model} disabled={busy} onChange={event => setModel(event.target.value)}>
+              <label>Модель чата<select aria-label="Модель чата" value={auto?.policy ? 'auto' : model} disabled={busy} onChange={event => {
+                if (event.target.value === 'auto') auto.setPolicy({priority:'balanced',trusted_only:privateMode});
+                else {auto?.setPolicy(null); setModel(event.target.value);}
+              }}>
+                {auto && <option value="auto">Авто · по задаче</option>}
                 {models.map(item => <option key={item} value={item}>{item}{reasoningModels.includes(item)?' · рассуждение':''}</option>)}
               </select></label>
               {!privateMode && <label>Агент<select aria-label="Подключить агента" value={connected || ''} disabled={busy} onChange={event => onAgent(event.target.value)}>
@@ -49,11 +54,12 @@ export default function ChatSettings({reasoningModels=[], privateMode, initialSe
                 {agents.map(item => <option key={item.name} value={item.name}>{item.display_name || item.name}</option>)}
               </select></label>}
             </div>
+            {auto?.policy ? <RouteOptions {...auto} privateMode={privateMode} busy={busy}/> :
             <small className="muted">{models.some(item=>reasoningModels.includes(item))
               ? 'Переключатель у поля ввода появляется для моделей с отметкой «рассуждение». Включение может увеличить расход токенов и время ответа.'
-              : 'Для доступных моделей ручное переключение рассуждения пока недоступно.'}</small>
+              : 'Для доступных моделей ручное переключение рассуждения пока недоступно.'}</small>}
             {privateMode && <p className="muted">Модель получит только обработанный текст текущего запроса. Агент, источники и история отключены.</p>}
-            {!privateMode && connected && <p className="muted">Агент использует свою модель и навыки. При его отключении история сохраняется.</p>}
+            {!privateMode && connected && <p className="muted">{auto?.policy ? 'Автовыбор меняет модель ответа только на время задания. Настройки и навыки агента сохраняются.' : 'Агент использует свою модель и навыки. При его отключении история сохраняется.'}</p>}
           </>}
           {active?.id === 'sources' && <div className="chat-context-options grid gap-2">
             {knowledgePicker}

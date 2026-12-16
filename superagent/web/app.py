@@ -32,6 +32,7 @@ from superagent.core import chat_jobs
 from superagent.web import background
 from superagent.gateway.chat_guides import instruction_info, starter_catalog
 from superagent.gateway.models import Agent, StrictModel
+from superagent.web import routing as model_routing
 from superagent.gateway.versions import VersionConflict, check_version
 from superagent.shared_agents import AudienceDraft, PublicationDraft
 from superagent.user_groups import GroupDraft
@@ -83,6 +84,7 @@ InstructionHash = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
 
 
 class ChatRequest(StrictModel):
+    routing: model_routing.RoutingPolicy | None = None
     editor_rewrite: bool = False
     artifact_kind: ArtifactKind | None = None
     developer_template: bool = False
@@ -135,6 +137,7 @@ class ChatRequest(StrictModel):
 
 
 class MaskedDocumentRequest(StrictModel):
+    routing: model_routing.RoutingPolicy | None = None
     reasoning: bool | None = None
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$", max_length=256)
     message: str = Field(min_length=1, max_length=100_000)
@@ -940,7 +943,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.settings import update
         providers = draft.get('providers')
         if auth and isinstance(providers, dict) and any(
-            isinstance(p, dict) and p.get('privacy_model') is not None for p in providers.values()
+            isinstance(p, dict) and (p.get('privacy_model') is not None or p.get('routing')) for p in providers.values()
         ):
             require_admin(request)
         with registry_lock:
@@ -1190,6 +1193,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             shared = service.registry.shared_store
             return {"current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "chat_photo_limit": CHAT_PHOTO_LIMIT,
+                    "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "starter_guides": starter_catalog(),
                     "guides": [dict(g.model_dump(by_alias=True, exclude={'instructions'}),
@@ -1695,9 +1699,6 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 if copy['extension'] != 'pdf' or copy['size'] > MAX_RESPONSE:
                     raise ValueError('Для сверки по копии нужен PDF до 12 МиБ')
         if not selected_agent and not draft.conversation: raise ValueError('Выберите агента или обычный чат')
-        if draft.conversation and not draft.agent:
-            from superagent.core.providers.factory import make_provider
-            make_provider(draft.model, service.config)
         from superagent.auth import RevocableSessionEvent
         client_token = getattr(request.state, 'client_token', None)
         word_file = getattr(request.state, 'word_file', None)
@@ -1709,6 +1710,25 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         chat_attachments = ({f['id']: f['extension'] for f in attached}
                             if source == 'chat' and not draft.quick_action else {})
         masked_document = source in ('api', 'chat') and getattr(request.state, 'masked_document', False)
+        route = None
+        admin = not auth or bool(request.state.user.get('admin'))
+        if draft.routing:
+            if source != 'chat' or not draft.conversation or code_agent or draft.legal_practice:
+                raise ValueError('Автовыбор модели доступен только в веб-чате.')
+            if recovery:
+                route = request.state.auto_route
+                if not route or route['receipt']['model'] != draft.model:
+                    raise ValueError('Не удалось восстановить выбор модели.')
+            else:
+                route = await run_in_threadpool(model_routing.select_route, service, draft, selected_agent,
+                                                admin, masked_document, original_message)
+                draft.model = route['receipt']['model']
+            if selected_agent:
+                selected_agent = selected_agent.model_copy(update={'model': draft.model})
+        elif draft.conversation and not draft.agent:
+            from superagent.core.providers.factory import make_provider
+            make_provider(draft.model, service.config)
+        trusted_only = bool(route and (masked_document or draft.routing.trusted_only))
         garant_browser = source == 'chat' and draft.garant_browser
         contract_team = None
         if draft.contract_team:
@@ -1725,6 +1745,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.project_id and (not draft.conversation or masked_document or source != 'chat'):
             raise ValueError('Проект доступен только в обычном веб-диалоге.')
         override = None
+        if route:
+            cancellation.model_route = route['receipt']
         if draft.reasoning is not None:
             from superagent.core.providers.capabilities import supports_reasoning_toggle
             from superagent.core.providers.factory import make_provider
@@ -1735,8 +1757,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             if (source != 'chat' or not draft.conversation or draft.legal_practice or not endpoint
                     or not supports_reasoning_toggle(endpoint, model_id)):
                 raise ValueError('Модель не поддерживает переключение рассуждения. Выберите автоматический режим.')
-            override = make_provider(ref, service.config)
-            override.reasoning = draft.reasoning
+            if not route:
+                override = make_provider(ref, service.config)
+                override.reasoning = draft.reasoning
         check_project = draft.conversation and (draft.project_id or draft.session_id)
         draft.session_id = draft.session_id or uuid4().hex
         session_key = (service.root, '__conversation__' if draft.conversation else draft.agent, draft.session_id)
@@ -1777,6 +1800,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             project = bind_project(service, draft) if check_project else None
             if job and not recovery:
                 snapshot = draft.model_copy(update={'message':original_message}).model_dump_json(exclude_defaults=True)
+                if route:
+                    snapshot = json.dumps({**json.loads(snapshot), '_auto_route': route}, ensure_ascii=False)
                 job.enqueue(resume, snapshot, auth.digest(request.cookies['session']) if auth else None, queued=queued)
             if queued:
                 waiting_runs.append(cancellation)
@@ -1787,7 +1812,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         clarify = browser_poll and not any((masked_document, word_device, client_token, word_file,
                                              code_agent, draft.quick_action, contract_team, draft.legal_practice))
         delegation = None
-        if clarify and draft.conversation and selected_agent and selected_agent.subagents:
+        if clarify and not trusted_only and draft.conversation and selected_agent and selected_agent.subagents:
             from superagent.core.subagents import SubagentTeam
             delegation = SubagentTeam(service.registry, service.audit, attached)
         events = BrowserRunEvents(clarify=clarify, job=job) if browser_poll else queue.Queue(maxsize=512)
@@ -1875,6 +1900,21 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             for file_id in draft.files:
                                 store.path(file_id)
                     job.begin()
+                provider = override
+                if route:
+                    dispatch_admin = admin
+                    if queued and auth:
+                        user = (auth.session_owner(recovery.recovery['session_hash']) if recovery
+                                else auth.user(request.cookies.get('session')))
+                        if not user or user['id'] != request.state.user['id']:
+                            cancellation.set()
+                            return
+                        dispatch_admin = bool(user.get('admin'))
+                        auth.service(user)  # refresh the shared pool before dispatch
+                    provider = model_routing.routed_provider(service.config, route, draft.model,
+                                                              dispatch_admin, trusted_only)
+                    if draft.reasoning is not None:
+                        provider.reasoning = draft.reasoning
                 images = draft.images
                 if photo_store is not None:
                     images = []
@@ -1889,15 +1929,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
                 take = events.take_clarification if clarify else None
                 if masked_document:
-                    run = service.runner.run_masked_document(draft.message, draft.model, cancellation, override)
+                    run = service.runner.run_masked_document(draft.message, draft.model, cancellation, provider)
                 elif draft.conversation:
-                    run = service.runner.run_conversation(draft.message, draft.model, provider=override, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, chat_attachments=chat_attachments, selected_guides=draft.selected_guides, selected_guide_hashes=draft.selected_guide_hashes, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
+                    run = service.runner.run_conversation(draft.message, draft.model, provider=provider, project=project, attached_agent=draft.agent, session_id=draft.session_id, confirm=confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled, connections=draft.connections,knowledge=draft.knowledge_collections, word_file=word_file, word_report=draft.word_report, code_agent=code_agent, code_mode=code_mode, folders=draft.smart_folders, quick_action=draft.quick_action, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, contract_team=contract_team, legal_practice=draft.legal_practice, source=source, chat_attachments=chat_attachments, selected_guides=draft.selected_guides, selected_guide_hashes=draft.selected_guide_hashes, garant_browser=garant_browser, take_clarification=take, delegation=delegation)
                 else:
                     run = service.runner.run(draft.agent, draft.message, draft.session_id, confirm, cancelled=cancellation, images=images, web_enabled=draft.web_enabled,knowledge=draft.knowledge_collections, word_report=draft.word_report, memory_enabled=draft.memory_enabled, excluded_rules=draft.excluded_rules, source=source, chat_attachments=chat_attachments, selected_guides=draft.selected_guides, selected_guide_hashes=draft.selected_guide_hashes, garant_browser=garant_browser, take_clarification=take)
                 with closing(run):
                     for event in run:
                         if cancellation.is_set():
                             break
+                        if route and event['type'] in ('session', 'done'):
+                            event = {**event, 'routing': route['receipt']}
                         if event['type'] == 'clarification' and job:
                             # A new clarification may already have arrived. Don't erase it.
                             job.update("request=CASE WHEN json_extract(request,'$.pending_note')=? "
@@ -1954,7 +1996,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         worker_context = contextvars.copy_context()
         if draft.transport == 'poll':
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
-            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id, **({'can_clarify': True} if clarify else {})}, headers={'Cache-Control': 'no-store'})
+            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id, **({'routing':route['receipt']} if route else {}), **({'can_clarify': True} if clarify else {})}, headers={'Cache-Control': 'no-store'})
         async def stream():
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
             try:
@@ -2016,7 +2058,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):
         request.state.masked_document = True
         response = await chat(ChatRequest(
-            model=draft.model, message=draft.message, reasoning=draft.reasoning, conversation=True, transport='poll',
+            model=draft.model, message=draft.message, reasoning=draft.reasoning, routing=draft.routing, conversation=True, transport='poll',
             connections=[], web_enabled=False, knowledge_collections=[],
         ), request)
         response.status_code = 202

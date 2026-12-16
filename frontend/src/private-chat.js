@@ -74,10 +74,10 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, reasoning, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, model, reasoning, routing, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
-  if (!model || model.startsWith('demo:')) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
+  if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
   stage('1/3 · Проверяю приватное подключение');
   const settings = await api('/privacy/model', {signal, cache: 'no-store'});
   signal.throwIfAborted();
@@ -111,12 +111,13 @@ export async function privateChat({api, run, task, files, model, reasoning, anal
   if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
   const {message} = draft.payload();
   stage('2/3 · Выполняю запрос с обезличенным текстом');
-  let answer = '';
+  let answer = '', receipt;
   if (analyze) {
     answer = await analyze(message);
   } else {
     // Wait for the ID even on Stop so that an already accepted job can be cancelled.
-    const started = await api('/privacy/runs', post({model, message, ...(reasoning == null ? {} : {reasoning})}));
+    const started = await api('/privacy/runs', post({model, message, ...(routing ? {routing} : {}), ...(reasoning == null ? {} : {reasoning})}));
+    receipt = started.routing;
     run.id = started.run_id;
     if (signal.aborted) {
       await api('/chat/runs/' + run.id + '/cancel', post({})).catch(() => {});
@@ -131,5 +132,5 @@ export async function privateChat({api, run, task, files, model, reasoning, anal
   signal.throwIfAborted();
   if (!answer.trim()) throw Error('Модель завершила запуск без ответа.');
   stage('3/3 · Восстанавливаю данные в браузере');
-  return {text: draft.restore(answer), unusedValues: draft.unusedValues(answer)};
+  return {text: draft.restore(answer), unusedValues: draft.unusedValues(answer), ...(receipt ? {routing:receipt} : {})};
 }

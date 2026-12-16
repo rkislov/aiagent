@@ -15,4 +15,6 @@
 @import "./branch-tree.css";
 @import "./artifact-viewer.css";
 @import "./artifact-panel.css";
+@import "./auto-model-settings.css";
+@import "./auto-routing.css";
 @source "./**/*.{jsx,js}";

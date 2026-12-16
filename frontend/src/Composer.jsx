@@ -1,3 +1,4 @@
+import {RouteLabel} from './AutoRouting';
 import {ARTIFACT_NAMES} from './artifact-content';
 import {artifactIcons} from './ArtifactIcons';
 import {quoteResult} from './chat-artifacts';
@@ -74,7 +75,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -152,7 +153,7 @@ export default function Composer({api,allowArtifacts,guides,availableAgents,onAg
    return true;
  }}));
  const contract=files.find(file=>file.id===contractId)||files[0];
- const teamBlocked=team&&(!contract||!!images.length||agent?.model?.startsWith('demo:'));
+ const teamBlocked=team&&(!contract||!!images.length||routing?.trusted_only||(!routing&&agent?.model?.startsWith('demo:')));
  const serverMask=privateMode&&!!privacyConnection?.connection;
  const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,files:enqueue?[]:files,
   guides:enqueue||privateMode?[]:selectedGuides,
@@ -357,7 +358,8 @@ export default function Composer({api,allowArtifacts,guides,availableAgents,onAg
     </select></label>
    </div>
    {images.length>0&&<p className="muted text-sm m-0">Уберите фотографии, чтобы запустить командную проверку.</p>}
-   {agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
+   {routing?.trusted_only&&<p className="muted text-sm m-0">При выборе только доверенных моделей доступен один агент.</p>}
+   {!routing&&agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
   </fieldset>}
   {!enqueue&&!!images.length&&<>
    <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
@@ -438,8 +440,8 @@ export default function Composer({api,allowArtifacts,guides,availableAgents,onAg
      <Brain size={17}/><span>Рассуждение</span><small>{reasoning===null?'Авто':reasoning?'Вкл':'Выкл'}</small>
    </button>}
    {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
-  </div><button type="button" className="composer-model" title={agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
-    aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}><span>{agent?.model || 'Модель'}</span><ChevronDown size={14}/></button>
+  </div><button type="button" className={'composer-model'+(routing?' is-auto':'')} title={routing ? (routing.trusted_only?'Автовыбор · только доверенные модели':'Настроить автовыбор модели') : agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
+    aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}>{routing?<RouteLabel policy={routing}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>
    {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={assistant.pending||budget.blocked||privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>

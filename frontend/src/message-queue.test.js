@@ -39,3 +39,13 @@ test('empty, overlong and unscoped messages never enter the queue',()=>{
   assert.equal(send('add',2,'x'.repeat(100001)),undefined);
   assert.equal(send('add',3,'text',null),undefined);
 });
+
+test('queued tasks retain the routing and privacy constraints across edits',()=>{
+  const routing={priority:'speed',trusted_only:true};
+  const update=(state,type,text)=>updateQueues(state,{type,key:'one',id:'a',text});
+  let queues=updateQueues({},{type:'add',key:'one',id:'a',text:'Task',routing});
+  queues=update(queues,'edit');
+  queues=update(queues,'draft','Updated');
+  queues=update(queues,'save');
+  assert.deepEqual(nextMessage(queues.one),{id:'a',text:'Updated',routing});
+});
