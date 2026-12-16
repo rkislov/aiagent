@@ -801,3 +801,12 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .chat-workspace .composer-model{grid-column:1;grid-row:2;margin:0;max-width:100%;justify-self:start}
   .chat-workspace .send-button{grid-column:2;grid-row:1/3;align-self:center}
 }
+.chat-continuations{flex:none;display:grid;gap:6px;margin:9px auto 0;width:min(960px,96%);max-height:19dvh;overflow:auto}
+.chat-continuations>div,.chat-continuations button,.chat-continuations b,.chat-detach{display:flex;align-items:center;gap:9px}
+.chat-continuations>div{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:4px 12px;color:var(--accent);min-width:0}
+.chat-continuations button{min-width:0;text-align:left;padding:7px 2px;font-size:13px}
+.chat-continuations button:first-of-type{flex:1;justify-content:space-between}
+.chat-continuations span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.chat-continuations strong{color:var(--text)}
+.chat-continuations b{font-weight:550;flex:none;gap:4px}
+.chat-detach{margin:4px auto;justify-content:flex-end;color:var(--muted);font-size:13px;width:min(1040px,94%);flex-wrap:wrap}

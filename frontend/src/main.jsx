@@ -1,3 +1,4 @@
+import Continuations,{useContinuations} from './Continuations';
 import Projects from './Projects';
 import PromptLibrary from './PromptLibrary';
 import {FolderKanban, Library} from 'lucide-react';
@@ -119,6 +120,9 @@ function App({accountMenu}) {
   const [steps, setSteps] = useState([]), [activityOutcome, setActivityOutcome] = useState('');
   const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [privateMode, setPrivateMode] = useState(false);
+  const [continuations,markSeen]=useContinuations(api,!busy&&!privateMode);
+  const [reconnecting,setReconnecting]=useState(false);
+  const [canDetach,setCanDetach]=useState(false);
   const [privacyConnection, setPrivacyConnection] = useState();
   const privacyModel = privacyConnection === undefined ? undefined : privacyConnection?.model || privacyConnection?.localModel || null;
   useEffect(() => {
@@ -240,7 +244,9 @@ function App({accountMenu}) {
     if (!busy) setError('');
   }
   function newChat() {
-    if (busy) return;
+    if (!busy) clearChat();
+  }
+  function clearChat() {
     finishCourtRequest();
     setTrialFiles([]);
     dialogLoad.current++;
@@ -282,12 +288,82 @@ function App({accountMenu}) {
       return false;
     }
   }
+  function historyMessages(history,shared,item) {
+    return history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : []);
+  }
+  function detachRun(){
+    const run=activeRun.current;
+    if(!run?.id||run.private||run.stopRequested)return;
+    if(input.trim()&&!window.confirm('В поле ввода есть черновик. Очистить его и перейти в новый диалог?'))return;
+    run.detached=true;
+    run.controller.abort();
+    clearChat();
+    notify('Задание выполняется в фоне');
+  }
+  async function followExisting(item,path,shared){
+    const run={id:item.run_id,controller:new AbortController()};
+    activeRun.current=run;
+    setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);setSteps([item.phase]);
+    setActivityOutcome('');
+    const onEvent=event=>{
+      const phase=event.phase||({confirmation:'waiting',confirmation_result:'analysis',delta:'writing',
+        skill_start:event.skill,skill_result:'analysis'})[event.type];
+      if(phase)setSteps(prev=>prev.at(-1)===phase?prev:[...prev,phase]);
+      if(event.type==='confirmation'||event.type==='confirmation_result')setApprovalRevision(v=>v+1);
+      if(event.type==='cancelled')setActivityOutcome('stopped');
+      if(event.type==='error'){setActivityOutcome('error');reportError(Error(event.error));}
+      const team=event.team||event.members;
+      if(team)setMessages(rows=>{
+        const i=rows.findLastIndex(m=>m.role==='user');
+        return rows.map((m,j)=>j===i?{...m,team}:m);
+      });
+      if(['delta','snapshot','skill_result'].includes(event.type))setMessages(rows=>{
+        const prior=rows.at(-1)?.preview?rows.at(-1).text:'';
+        const text=(event.type==='delta'?prior:'')+(event.text||'');
+        const base=rows.at(-1)?.preview?rows.slice(0,-1):rows;
+        return text?[...base,{preview:true,role:'assistant',speaker:item.agent,text}]:base;
+      });
+    };
+    try{
+      await readPollingEvents(run.id,onEvent,run.controller.signal,{after:-1,onReconnect:setReconnecting});
+      const history=await api(path,{signal:run.controller.signal});
+      if(!run.detached)setMessages(historyMessages(history,shared,item));
+      await markSeen(run.id);
+    }catch(error){
+      if(!run.detached)reportError(error);
+    }finally{
+      run.controller.abort();activeRun.current=null;
+      setBusy(false);setStopping(false);setReconnecting(false);setCanDetach(false);
+      setApprovalRevision(v=>v+1);
+    }
+  }
   async function openSession(item) {
-    if (busy) return;
+    if (busy||activeRun.current) return;
     finishCourtRequest();
-    setTrialFiles([]);
     const revision=++dialogLoad.current;
-    try {const shared=item.scope==='conversation';const history=await api(shared?`/conversations/${item.id}`:`/sessions/${item.agent}/${item.id}`);const settings=await api(shared?`/conversations/${item.id}/settings`:`/sessions/${item.agent}/${item.id}/memory`);const restoredWeb=shared?settings.web_enabled:([...history].reverse().find(m=>m.role==='user')?._web_enabled??false);if(revision!==dialogLoad.current)return;setPrivateMode(false);setComposerRevision(current => current + 1);setInput('');setChatMode(shared);setProject(settings.project||null);setThinking(null);setConnected(settings.project?.current_agent||'');setWebEnabled(restoredWeb);setMemoryEnabled(settings.memory_enabled ?? true);setAttachedContext(settings.context || null);setFolderIds(settings?.smart_folders||[]);setSteps([]);setSelectedKnowledge(shared?(settings.knowledge_collections||[]):([...history].reverse().find(m=>m.role==='user')?._knowledge_collections||[]));setChatConnections([...history].reverse().find(m=>m.role==='user')?._connections??null);if(!shared)setAgentName(item.agent); setMessages(history.flatMap(m => m.role === 'user' ? [{role: 'user', text: Array.isArray(m.content) ? m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n') : m.content, images: Array.isArray(m.content) ? m.content.filter(p=>p.type==='image_url').map(p=>p.image_url.url) : [], team: m._team_steps}] : m.role === 'assistant' && m.content ? [{role:'assistant',text:m.content,speaker:m._speaker||(!shared?item.agent:'plain_chat'), messageId:m._message_id, rating:m._feedback, wordReport:m._word_report, memoryRules:m._memory_rules, files:m._files}] : m.role === 'tool' ? [{role: 'tool', skill: m.name, tool_title: m._tool_title, status: JSON.parse(m.content).cancelled ? 'cancelled' : JSON.parse(m.content).error ? 'error' : 'ok', output: JSON.parse(m.content)}] : [])); setSession(item.id); setOpenedArchived(!!item.archived_at); setSettingsSection(null); navigate('chat');} catch(e) {reportError(e);}
+    try {
+      const shared=item.scope==='conversation';
+      const path=shared?'/conversations/'+item.id:'/sessions/'+item.agent+'/'+item.id;
+      const [history,settings,available]=await Promise.all([
+        api(path),api(path+(shared?'/settings':'/memory')),
+        api('/chat/continuations',{cache:'no-store'}).catch(()=>continuations)
+      ]);
+      if(revision!==dialogLoad.current||activeRun.current)return;
+      const existing=available.find(row=>row.scope===item.scope&&row.id===item.id&&(shared||row.agent===item.agent));
+      const last=history.findLast(m=>m.role==='user');
+      setTrialFiles([]);setPrivateMode(false);setComposerRevision(current=>current+1);
+      setInput('');setChatMode(shared);setProject(settings.project||null);setThinking(null);
+      setConnected(settings.project?.current_agent||(shared&&existing&&existing.agent!=='plain_chat'?existing.agent:''));
+      setWebEnabled(shared?settings.web_enabled:last?._web_enabled??false);
+      setMemoryEnabled(settings.memory_enabled??true);setAttachedContext(settings.context||null);
+      setFolderIds(settings.smart_folders||[]);setSteps([]);
+      setSelectedKnowledge(shared?(settings.knowledge_collections||[]):last?._knowledge_collections||[]);
+      setChatConnections(last?._connections??null);
+      if(!shared)setAgentName(item.agent);
+      setMessages(historyMessages(history,shared,item));setSession(item.id);
+      setOpenedArchived(!!item.archived_at);setSettingsSection(null);navigate('chat');
+      if(existing)await followExisting(existing,path,shared);
+    }catch(e){if(revision===dialogLoad.current)reportError(e);}
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -570,7 +646,7 @@ function App({accountMenu}) {
       text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
     const run = {id: null, stopRequested: false, controller: new AbortController()};
     activeRun.current = run;
-    let activeReply = replyId, accepted = false, savedTurn = false;
+    let activeReply = replyId, accepted = false, savedTurn = false, terminalError = null;
     const markStopped = () => {
       setActivityOutcome('stopped');
       setMessages(current => current.map(message => {
@@ -582,6 +658,10 @@ function App({accountMenu}) {
     };
     const update = event => {
       const currentReply = activeReply;
+      if(event.type==='snapshot'){
+        stage(event.phase);
+        setMessages(rows=>rows.map(m=>m.id===currentReply?{...m,text:event.text,loading:!event.text}:m));
+      }
       if(event.type==='team_progress') {
         setMessages(current => current.map(message => message.id === turnId ? {...message, team: event.members} : message));
       }
@@ -617,7 +697,7 @@ function App({accountMenu}) {
       }
       if (event.type === 'error') {
         if (event.code === 'active_run') accepted = false;
-        throw new Error(event.error);
+        terminalError = new Error(event.error);
       }
     };
     try {
@@ -631,10 +711,19 @@ function App({accountMenu}) {
         if (session_id) setSession(session_id);
         run.id = run_id;
         if (run.stopRequested) void requestStop(run);
-        await readPollingEvents(run_id, update, run.controller.signal);
+        setCanDetach(true);
+        const gap=await readPollingEvents(run_id, update, run.controller.signal,{after:0,onReconnect:setReconnecting});
+        if(gap&&!run.detached){
+          const shared=chatMode||!!quickAction;
+          const path=shared?'/conversations/'+session_id:'/sessions/'+agentName+'/'+session_id;
+          const history=await api(path,{signal:run.controller.signal});
+          if(!run.detached)setMessages(historyMessages(history,shared,{agent:agentName}));
+        }
+        await markSeen(run_id);
       }else await readEvents(response, update);
-    } catch(e) {if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}
-    finally {run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
+      if(terminalError)throw terminalError;
+    } catch(e) {if(run.detached)return true;if (e.name !== 'AbortError') {setActivityOutcome('error'); reportError(e);} else markStopped();}
+    finally {setReconnecting(false);setCanDetach(false);run.controller.abort(); activeRun.current = null; setBusy(false); setStopping(false); setApprovalRevision(value => value + 1); setMessages(current => current.filter(m => !(m.role === 'assistant' && !m.text)).map(m => m.role === 'confirmation' && !m.decision ? {...m, decision: 'expired'} : m));}
     if (!accepted) {
       setInput(current => current || text);
       setMessages(current => current.filter(message => ![turnId, replyId].includes(message.id)));
@@ -716,6 +805,7 @@ function App({accountMenu}) {
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
           onLegalPractice={!privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, [], webEnabled, [], false, null, null, draft) : null}/>
+        {!privateMode&&!busy&&<Continuations rows={continuations} sessions={sessions} onOpen={openSession} onSeen={markSeen}/>}
         <div className={freshChat ? 'chat-stage chat-stage-empty' : 'chat-stage'}>
         <div className="chat-scroll">
           {courtRequest && <KadChrome request={courtRequest} busy={busy} onFile={readCourtAct} onCancel={() => finishCourtRequest(true)}/>}
@@ -734,6 +824,10 @@ function App({accountMenu}) {
 {m.private && <PrivateAnswer result={m.text} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}><details className={'tool-event ' + m.status} open={m.word_review ? true : undefined}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.word_review ? <WordReview review={m.word_review}/> : <pre>{pretty(m.output || m.input)}</pre>}</details><ArtifactLinks output={m.output}/></div>)}<div ref={bottom}/></div>}
         </div>
+        {canDetach&&!privateMode&&<div className="chat-detach">
+          {reconnecting&&<span role="status">Восстанавливаю связь…</span>}
+          <button type="button" className="studio-link" disabled={stopping} onClick={detachRun}>Оставить в фоне <ArrowRight size={14}/></button>
+        </div>}
         <SkillActivity steps={steps} started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}/>
         <Composer showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision} privateMode={privateMode} onPrivacy={togglePrivacy} privacyModel={privacyModel} privacyConnection={privacyConnection}

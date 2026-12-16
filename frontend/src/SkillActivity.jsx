@@ -12,7 +12,7 @@ export function SkillIcon({skill,active=false}){
  const Icon=web?Globe:skill?.startsWith('knowledge_')||skill?.startsWith('garant_')?BookOpen:skill?.startsWith('office_')?FileText:skill?.startsWith('presentation_')?Presentation:skill==='image_generate'?ImagePlus:skill==='imap_read'?Mail:skill==='caldav_read'?Calendar:skill?.startsWith('folder_')?FolderOpen:Settings2;
  return <span className={'skill-symbol '+(active?'is-active ':'')+(web?'is-web ':'')+(skill==='web_read'?'is-reading':'')} aria-hidden="true"><Icon size={21} className="skill-main-icon"/>{skill==='web_read'&&<Search size={13} className="skill-lens"/>}{active&&<span className="skill-orbit-dot"/>}</span>
 }
-const stageLabels = {thinking: 'Обдумываю запрос', analysis: 'Анализирую результаты', writing: 'Пишу ответ', waiting: 'Жду вашего подтверждения',
+export const stageLabels = {thinking: 'Обдумываю запрос', analysis: 'Анализирую результаты', writing: 'Пишу ответ', waiting: 'Жду вашего подтверждения',
   legal_search: 'Ищу акты в Верховном Суде и КАД', legal_verify: 'Сверяю цитаты с текстами актов',
   legal_word: 'Собираю подборку в Word', garant_search: 'Ищу документы в ГАРАНТе',
   presentation_create: 'Готовлю презентацию', presentation_illustrating: 'Генерирую иллюстрации',

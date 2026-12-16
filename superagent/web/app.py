@@ -133,22 +133,77 @@ class Pending:
 
 
 class BrowserRunEvents:
-    """Keep recent progress without making the model wait for the tab."""
+    """Bounded event replay for the web chat. Older clients can still drain the queue."""
 
     def __init__(self):
         self.events = deque(maxlen=512)
+        self.lock = threading.Lock()
+        self.position = 0
+        self.phase = 'thinking'
+        self.team = None
+        self.partial = []
+        self.length = 0
+        self.terminal = None
 
     def put(self, event, timeout=None):
-        self.events.append(event)
+        with self.lock:
+            self.position += 1
+            self.events.append(event)
+            kind = event['type']
+            if kind == 'delta':
+                self.phase = 'writing'
+                if self.length < 200000:
+                    text = event['text'][:200000-self.length]
+                    self.partial.append(text)
+                    self.length += len(text)
+            elif kind == 'phase':
+                self.phase = event['phase']
+            elif kind == 'team_progress':
+                self.team = event['members']
+            elif kind == 'confirmation':
+                self.phase = 'waiting'
+            elif kind == 'skill_start':
+                self.phase = event['skill']
+            elif kind in ('skill_result', 'confirmation_result'):
+                self.phase = 'analysis'
+                self.partial.clear()
+                self.length = 0
+            elif kind in ('done', 'cancelled', 'error'):
+                self.terminal = event
+                self.partial.clear()
+                self.length = 0
+
+    def read(self, after, finished):
+        with self.lock:
+            start = self.position - len(self.events)
+            if after > self.position:
+                raise HTTPException(400, 'Неизвестная позиция ответа')
+            if after < start:
+                # A new reader or a tab that fell behind the ring buffer.
+                batch = [self.terminal] if self.terminal else [
+                    {'type': 'snapshot', 'phase': self.phase, 'text': ''.join(self.partial), 'team': self.team}]
+            else:
+                batch = list(self.events)[after-start:] if after != self.position else []
+            return {'events': batch, 'cursor': self.position, 'done': finished.is_set(),
+                    'gap': 0 <= after < start}
+
+    def compact(self):
+        # Once the result is seen only the terminal event is needed for lagging tabs.
+        with self.lock:
+            self.events.clear()
+            self.team = None
+            self.partial.clear()
 
     def get_nowait(self):
-        try:
-            return self.events.popleft()
-        except IndexError:
-            raise queue.Empty from None
+        with self.lock:
+            try:
+                return self.events.popleft()
+            except IndexError:
+                raise queue.Empty from None
 
     def empty(self):
-        return not self.events
+        with self.lock:
+            return not self.events
 
 
 def create_app(platform: Platform | None = None, root: Path | None = None, *, authentication: bool = True):
@@ -1320,8 +1375,35 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         find_poll_run(run_id, request, word=True)
         return decide_confirmation(approval_id, decision, request, word_run=run_id)
 
+    @app.get('/api/chat/continuations')
+    def continuations(request: Request):
+        user = request.state.user if auth else {}
+        with streams_lock:
+            rows = [{**item['resume'], 'run_id': key, 'done': item['done'].is_set(),
+                     'phase': item['events'].phase,
+                     'outcome': (item['events'].terminal or {}).get('type')}
+                    for key, item in reversed(poll_runs.items())
+                    if item.get('resume') and not item.get('seen') and item['owner'] == user.get('id')
+                    and not user.get('token_id') and not user.get('word_device')]
+        return JSONResponse(rows, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/chat/runs/{run_id}/seen')
+    def mark_seen(run_id: str, request: Request):
+        item = find_poll_run(run_id, request)
+        if not item.get('resume') or not item['done'].is_set():
+            raise HTTPException(409, 'Запуск ещё не завершён или недоступен')
+        with streams_lock:
+            item['seen'] = True
+            item['events'].compact()
+        return {'ok': True}
+
     @app.get('/api/chat/runs/{run_id}')
-    def poll_chat(run_id: str, request: Request):
+    def poll_chat(run_id: str, request: Request, after: int | None = None):
+        if after is not None:
+            item = find_poll_run(run_id, request)
+            if not item.get('resume') or after < -1:
+                raise HTTPException(404, 'Восстановление этого запуска недоступно')
+            return JSONResponse(item['events'].read(after, item['done']), headers={'Cache-Control':'no-store'})
         return poll_response(run_id, request)
 
     def poll_response(run_id, request, *, word=False):
@@ -1441,7 +1523,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             if len(active_streams) >= 4:
                 raise HTTPException(429, "Too many active runs")
             if draft.transport == 'poll' and len(poll_runs) >= 64:
-                raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
+                # Retain short-lived replay for other tabs without consuming active run slots.
+                expired = next((key for key, row in poll_runs.items() if row.get('seen')), None)
+                if expired is None:
+                    expired = next((key for key, row in poll_runs.items() if row.get('resume') and row['done'].is_set()), None)
+                if expired is None:
+                    raise HTTPException(429, 'Слишком много запусков. Повторите позже.')
+                poll_runs.pop(expired)['expiry'].cancel()
             project = bind_project(service, draft) if check_project else None
             active_streams.add(cancellation)
             active_chat_sessions.add(session_key)
@@ -1453,7 +1541,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         run_id = uuid4().hex
         if draft.transport == 'poll':
             with streams_lock:
-                poll_runs[run_id] = {'owner': request.state.user['id'] if auth else None,
+                resume = None
+                if browser_poll and not masked_document and not word_device and not client_token:
+                    resume = {'id': draft.session_id, 'scope': 'conversation' if draft.conversation else 'agent',
+                              'agent': draft.agent or 'plain_chat', 'started': int(time.time()*1000)}
+                    for previous in poll_runs.values():
+                        old = previous.get('resume')
+                        if (old and previous['owner'] == (request.state.user['id'] if auth else None)
+                                and old['id'] == resume['id'] and old['scope'] == resume['scope']
+                                and (draft.conversation or old['agent'] == resume['agent'])):
+                            previous['seen'] = True
+                poll_runs[run_id] = {'resume': resume, 'owner': request.state.user['id'] if auth else None,
                                     'token_id': request.state.user.get('token_id') if auth else None,
                                     'word_device': word_device, 'word_run': bool(word_file),
                                     'events': events, 'cancel': cancellation, 'done': run_done}

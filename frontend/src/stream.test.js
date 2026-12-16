@@ -20,3 +20,19 @@ test('polling recognizes the server acknowledgment of a stopped run',async(t)=>{
  await readPollingEvents('run',e=>events.push(e),new AbortController().signal);
  assert.deepEqual(events,[{type:'cancelled'}]);
 });
+
+test('retries a lost cursor read without resending the turn or duplicating text',async t=>{
+ const urls=[], states=[], events=[];
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  urls.push(url);
+  assert.equal(options.method,undefined);
+  if(urls.length===2)throw new TypeError('offline');
+  return new Response(JSON.stringify(urls.length===1?
+    {cursor:4,events:[{type:'delta',text:'Hi'}],done:false}:
+    {cursor:5,events:[{type:'done',content:'Hi'}],done:true}));
+ });
+ await readPollingEvents('id',e=>events.push(e.type),new AbortController().signal,{after:0,onReconnect:v=>states.push(v)});
+ assert.deepEqual(urls.map(url=>url.split('=')[1]),['0','4','4']);
+ assert.deepEqual(events,['delta','done']);
+ assert.deepEqual(states,[true,false]);
+});
