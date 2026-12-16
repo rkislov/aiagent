@@ -5,4 +5,6 @@
 @import "./composer-tools.css";
 @import "./agent-picker.css";
 @import "./word-review-result.css";
+@import "./audio-panel.css";
+@import "./audit.css";
 @source "./**/*.{jsx,js}";

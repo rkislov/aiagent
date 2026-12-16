@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
+from superagent.audit.transcription import record as record_transcription
 from superagent.auth import Auth
 from superagent.client_tokens import issue_token
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB
@@ -186,3 +187,41 @@ def test_office_upload_failures_show_safe_reasons_in_owner_and_admin_audit(platf
         for secret in ('private-name', 'private document content', 'private.example', token):
             assert secret not in report.text
             assert secret not in json.dumps(local)
+
+
+def test_transcription_overview_filters_and_projects_only_known_metadata(platform):
+    auth = Auth(platform.root)
+    auth.create('admin', 'admin-long-password', bootstrap=True)
+    auth.create('alice', 'alice-long-password')
+    with auth.connect() as db:
+        uid, = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()
+    with ExitStack() as stack:
+        service = auth.service({'id': uid})
+        stack.callback(service.close)
+        record_transcription(service.audit, server=False, stage='model')
+        record_transcription(service.audit, server=True, stage='error', code='no_speech', duration_ms=3100)
+        app = create_app(platform)
+        admin, alice = [stack.enter_context(TestClient(app, base_url='http://localhost')) for _ in range(2)]
+        login(admin, 'admin', 'admin-long-password')
+        login(alice, 'alice', 'alice-long-password')
+        path = '/api/audit/overview?agent=transcription'
+        assert admin.get(path).json()['events'] == []
+        assert alice.get(path + '&scope=all').status_code == 403
+        local, = alice.get(path + '&skill=audio_local').json()['events']
+        assert local['input'] is None and local['output'] == {'stage': 'model'}
+
+        report = path + '&scope=all&account=alice&skill=audio_server&status=error'
+        event, = admin.get(report).json()['events']
+        assert event['user'] == event['account'] == 'alice'
+        assert event['transcription_stage'] == 'error' and event['transcription_code'] == 'no_speech'
+        assert event['duration_ms'] == 3100
+        assert not event.keys() & {'input', 'output', 'session_id'}
+        assert admin.get(f"/api/audit/request?account=alice&event_id={event['id']}").status_code == 404
+
+        # A malformed or historical payload must not leak content even under a known field name.
+        service.audit.record(agent='transcription', kind='transcription', skill='audio_server', status='error',
+                             output={'stage': 'private.wav', 'code': 'private text', 'error': 'private message'})
+        response = admin.get(report)
+        invalid, _ = response.json()['events']
+        assert invalid['transcription_stage'] is None and invalid['transcription_code'] is None
+        assert 'private' not in response.text

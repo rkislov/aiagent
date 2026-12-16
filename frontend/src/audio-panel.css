@@ -1,0 +1,36 @@
+.audio-target>svg { flex:none; color:var(--accent) }
+.audio-target>div { flex:1; min-width:0 }
+.audio-target>div span {
+  display:block;
+  margin-top:3px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.audio-target>button { display:grid; place-items:center; width:32px; color:var(--muted) }
+.audio-target>button:hover { color:var(--text); background:var(--input); border-radius:9px }
+.audio-target p,.audio-progress .audio-metrics {
+  margin:0;
+  flex-basis:100%;
+  line-height:1.55;
+  font-variant-numeric:tabular-nums;
+}
+.audio-target footer { display:flex; flex:1 0 100%; gap:8px; align-items:center; flex-wrap:wrap }
+.audio-target footer button.button { padding:7px 12px; font-size:13px; white-space:normal; min-height:36px }
+.audio-progress progress {
+  display:block;
+  width:100%;
+  height:5px;
+  appearance:none;
+  border:none;
+  background:var(--border);
+  accent-color:var(--accent);
+  border-radius:5px;
+  overflow:hidden;
+}
+.audio-progress progress::-webkit-progress-bar { background:var(--border) }
+.audio-progress progress::-webkit-progress-value { background:var(--accent) }
+.audio-progress progress::-moz-progress-bar { background:var(--accent) }
+@media (max-width:520px) {
+  .audio-target footer button.button { flex:1 0 100% }
+}

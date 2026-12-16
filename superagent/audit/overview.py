@@ -7,6 +7,8 @@ import json
 import re
 import sqlite3
 
+from .transcription import CODES, STAGES
+
 
 def _metadata(path, account, guest, agent, skill, status, date, count):
     if not path.is_file() or path.resolve() != path:
@@ -39,9 +41,18 @@ def _metadata(path, account, guest, agent, skill, status, date, count):
                    CASE WHEN kind = 'office_upload' AND json_valid(payload) THEN
                        CASE WHEN json_extract(payload, '$.output.channel') IN ('web', 'word')
                             THEN json_extract(payload, '$.output.channel') END
-                   END AS upload_channel
+                   END AS upload_channel,
+                   CASE WHEN kind = 'transcription' AND json_valid(payload) THEN
+                       CASE WHEN json_extract(payload, '$.output.stage') IN (SELECT value FROM json_each(?))
+                            THEN json_extract(payload, '$.output.stage') END
+                   END AS transcription_stage,
+                   CASE WHEN kind = 'transcription' AND json_valid(payload) THEN
+                       CASE WHEN json_extract(payload, '$.output.code') IN (SELECT value FROM json_each(?))
+                            THEN json_extract(payload, '$.output.code') END
+                   END AS transcription_code
             FROM events
-            ''' + where + ' ORDER BY time DESC, id DESC LIMIT ?', [*parameters, count]).fetchall()
+            ''' + where + ' ORDER BY time DESC, id DESC LIMIT ?',
+            [json.dumps(sorted(STAGES)), json.dumps(sorted(CODES)), *parameters, count]).fetchall()
     return [{**row, 'account': account, 'guest': guest} for row in rows]
 
 

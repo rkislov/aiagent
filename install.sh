@@ -77,6 +77,11 @@ if [[ "$mode" != check ]]; then
         fail 'Не удалось установить зависимости. Проверьте версию Python, сеть и вывод pip.'
     "$python" -m deploy.prepare_audio ||
         echo 'Распознавание аудиофайлов недоступно. Для повторной загрузки запустите .venv/bin/python -m deploy.prepare_audio' >&2
+    if [[ "${AIAGENT_SERVER_TRANSCRIPTION:-1}" == 1 ]]; then
+        echo 'Устанавливаю серверное распознавание аудио…'
+        "$python" -m deploy.prepare_transcription ||
+            echo 'Серверное распознавание недоступно. Повторите .venv/bin/python -m deploy.prepare_transcription' >&2
+    fi
 fi
 [[ -x "$python" ]] || fail 'Сначала запустите bash install.sh.'
 "$python" -m pip check

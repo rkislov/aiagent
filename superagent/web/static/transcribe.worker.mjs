@@ -11,6 +11,70 @@ wasm.wasmPaths = new URL('./speech-v1/', import.meta.url).href;
 
 const rate = 16000;
 
+// Pinned binary sizes from deploy/prepare_audio.py. Include the WASM runtime,
+// which Transformers' model progress callback does not report.
+const runtime = 'ort-wasm-simd-threaded.jsep.wasm';
+const binaries = new Map([
+  [runtime, 21596019],
+  ['onnx/encoder_model_quantized.onnx', 23200850],
+  ['onnx/decoder_model_merged_quantized.onnx', 53707539],
+]);
+const size = [...binaries.values()].reduce((a,b) => a+b);
+
+async function loadWhisper() {
+  const cachedFiles = new Set(), received = new Map();
+  try {
+    const cache = await caches.open('transformers-cache');
+    const keys = new Set((await cache.keys()).map(key => key.url));
+    for (const [name, bytes] of binaries) {
+      if (name !== runtime && keys.has(new URL('./speech-v1/model/' + name, import.meta.url).href)) {
+        cachedFiles.add(name);
+        received.set(name, bytes);
+      }
+    }
+  } catch { /* Cache Storage can be disabled. */ }
+  const started = performance.now();
+  let last = -Infinity;
+  function update(name, bytes) {
+    if (!binaries.has(name) || (name !== runtime && cachedFiles.has(name))) return;
+    received.set(name, Math.min(bytes, binaries.get(name)));
+    const now = performance.now();
+    let cached = 0, loaded = 0;
+    for (const [file, count] of received) {
+      loaded += count;
+      if (cachedFiles.has(file)) cached += count;
+    }
+    if (now - last < 120 && loaded < size) return;
+    last = now;
+    self.postMessage({phase:'model', loaded, size, cached, elapsed:(now - started) / 1000});
+  }
+  update(runtime, 0);
+  const runtimeURL = new URL('./speech-v1/' + runtime, import.meta.url).href;
+  const response = await fetch(runtimeURL);
+  if (!response.ok) throw Error();
+  const reader = response.body.getReader();
+  const binary = new Uint8Array(binaries.get(runtime));
+  let offset = 0;
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    binary.set(value, offset);
+    offset += value.byteLength;
+    if (offset < binary.length) update(runtime, offset);
+  }
+  if (offset !== binary.length) throw Error();
+  const timing = performance.getEntriesByName(runtimeURL).at(-1);
+  if (timing?.transferSize === 0 && timing.decodedBodySize) cachedFiles.add(runtime);
+  update(runtime, offset);
+  wasm.wasmBinary = binary;
+  return pipeline('automatic-speech-recognition', 'model', {
+    device:'wasm', dtype:'q8', local_files_only:true,
+    progress_callback: event => {
+      if (event.status === 'progress') update(event.file, event.loaded);
+    },
+  });
+}
+
 // Choose a quiet boundary in the last few seconds of each two-minute batch.
 function boundary(samples, start) {
   if (samples.length - start <= 120 * rate) return samples.length;
@@ -26,25 +90,14 @@ function boundary(samples, start) {
 self.onmessage = async ({data: samples}) => {
   let loaded = false;
   try {
-    const weights = new Map();
-    let last = -1;
-    const recognizer = await pipeline('automatic-speech-recognition', 'model', {
-      device: 'wasm', dtype: 'q8', local_files_only: true,
-      progress_callback: event => {
-        if (event.status !== 'progress' || !event.file.endsWith('.onnx')) return;
-        weights.set(event.file, event.loaded);
-        // Combined byte size of the two pinned ONNX files in prepare_audio.py.
-        const loadedBytes = Array.from(weights.values()).reduce((a,b) => a+b, 0);
-        const percent = Math.min(100, Math.floor(100 * loadedBytes / (53707539 + 23200850)));
-        if (percent > last) self.postMessage({phase: 'model', percent});
-        last = percent;
-      },
-    });
+    const recognizer = await loadWhisper();
+    wasm.wasmBinary = undefined;
     loaded = true;
     const parts = [];
+    const progress = position => self.postMessage({phase:'speech', seconds:position/rate, total:samples.length/rate});
     for (let start = 0; start < samples.length;) {
       const end = boundary(samples, start);
-      self.postMessage({phase: 'speech', percent: start ? Math.floor(start * 100 / samples.length) : null});
+      progress(start);
       const audio = samples.subarray(start, end);
       if (audio.some(value => Math.abs(value) > 0.002)) {
         // Whisper merges overlapping windows so words at the boundary have context.
@@ -56,7 +109,7 @@ self.onmessage = async ({data: samples}) => {
           }, () => {
             position += 22 * rate;
             if (position + 8 * rate < end) {
-              self.postMessage({phase: 'speech', percent: Math.floor(position * 100 / samples.length)});
+              progress(position);
             }
           }),
         });
@@ -66,7 +119,7 @@ self.onmessage = async ({data: samples}) => {
     }
     self.postMessage({phase: 'done', text: parts.join('\n')});
   } catch {
-    self.postMessage({phase: 'error', message: loaded ? 'Не удалось распознать речь. Попробуйте более короткую запись.' :
+    self.postMessage({phase: 'error', code: loaded ? 'failed' : 'model_load', message: loaded ? 'Не удалось распознать речь. Попробуйте более короткую запись.' :
       'Не удалось загрузить модель распознавания. Проверьте подключение и доступность Whisper на сервере.'});
   }
 };

@@ -5,7 +5,8 @@ import {useAgentPicker} from './AgentPicker';
 import TokenBudget from './TokenBudget';
 import {estimateTokens} from './token-budget';
 import {slashQuery} from './PromptLibrary';
-import {AUDIO_ACCEPT, appendTranscript, isAudioFile, saveTranscript, transcribeQueue} from './audio';
+import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, saveTranscript, transcribeQueue} from './audio';
+import {audioSize, audioDuration} from './audio-progress';
 import {FileText, Files, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
@@ -22,19 +23,38 @@ const dictationStatus = {
 
 const noFiles = [];
 function AudioProgress({progress, onStop}) {
- const {name,index,total,status,percent,preview}=progress;
+ const {name,index,total,status,percent,preview,choose,localAllowed,server,size,duration,loaded,speed,eta,cached}=progress;
+ const recording=(total>1?`${index+1} из ${total} · `:'')+name;
  const box=useRef(null),follow=useRef(true);
  useLayoutEffect(()=>{
   if(box.current&&follow.current)box.current.scrollTop=box.current.scrollHeight;
  },[preview]);
+ if(choose)return <section className="voice-live audio-target" aria-label={status}>
+  <FileAudio size={19} aria-hidden="true"/>
+  <div><strong>{status}</strong><span title={name}>{recording}</span></div>
+  <button type="button" onClick={()=>onStop()} aria-label="Отменить транскрибацию" title="Остановить очередь"><X size={16}/></button>
+  <p>{audioSize(size)} · {duration?audioDuration(duration):'Длительность неизвестна'}. Сервер обработает запись в памяти. Аудио и текст не сохраняются.</p>
+  <footer>
+   <button type="button" className="button primary" onClick={()=>choose('server')}>Распознать на сервере</button>
+   {localAllowed?<button type="button" className="button secondary" onClick={()=>choose('local')}>На устройстве</button>
+    :<span>На устройстве доступны записи до часа.</span>}
+  </footer>
+ </section>;
+ const metrics=[];
+ if(size&&cached!==size)metrics.push(audioSize(loaded)+' из '+audioSize(size));
+ if(cached&&cached!==size)metrics.push('В кэше '+audioSize(cached));
+ if(speed)metrics.push(audioSize(speed)+'/с');
+ if(eta)metrics.push('Осталось ≈ '+audioDuration(eta));
  return <section className="voice-live audio-progress" data-state="listening" aria-label="Транскрибация">
   <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
   <div role="status">
    <strong>{status}{percent!=null&&' '+percent+'%'}</strong>
-   <span title={name}>{total>1&&`${index+1} из ${total} · `}{name} · на этом устройстве</span>
+   <span title={name}>{server?'На сервере':'На устройстве'} · {recording}</span>
   </div>
   <button type="button" onClick={()=>onStop()} aria-label="Отменить транскрибацию"
     title="Остановить очередь и убрать предварительный текст"><X size={15}/>Отменить</button>
+  {percent!=null&&<progress value={percent} max={100} aria-label={status}/>}
+  {metrics.length>0&&<p className="audio-metrics">{metrics.join(' · ')}</p>}
   {preview&&<>
    <pre ref={box} tabIndex={0} aria-label="Предварительная расшифровка" onScroll={event=>{
     const el=event.currentTarget;
@@ -62,6 +82,11 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const audioPicker=useRef(null), audioRun=useRef(null);
+ const privateAudio=useRef(privateMode);
+ useLayoutEffect(()=>{
+  if(privateAudio.current!==privateMode)audioRun.current?.abort();
+  privateAudio.current=privateMode;
+ },[privateMode]);
  const [audioProgress,setAudioProgress]=useState(null), [transcripts,setTranscripts]=useState([]);
  const dragDepth=useRef(0),uploading=useRef(false);
  const privateBlocked=privateMode&&!privacyModel;
@@ -179,18 +204,19 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
    if(!recordings.length||signal.aborted)return;
    const controller=new AbortController();
    audioRun.current=controller;
+   const recognize=recordingRecognizer(()=>privateMode||privateAudio.current);
    const errors=await transcribeQueue(recordings,controller.signal,setAudioProgress,item=>{
     if(signal.aborted)return;
     setInput(current=>appendTranscript(current,item.text));
     setTranscripts(current=>[...current,{id:crypto.randomUUID(),...item}]);
-   });
+   },recognize);
    if(!signal.aborted&&errors.length)reportError(Error(errors.join('\n')));
   }finally{
    uploading.current=false;
    audioRun.current=null;
    if(!signal.aborted){setLoading(false);setAudioProgress(null);}
   }
- },[busy,dictating,addDocuments,setInput,reportError]);
+ },[busy,dictating,addDocuments,setInput,reportError,privateMode]);
  function choose(event){
   const selected=Array.from(event.target.files||[]);
   event.target.value='';
@@ -368,7 +394,7 @@ export default function Composer({availableAgents,onAgent,plainModel,budget,cont
        <Files size={17}/>Из библиотеки</button>}
      {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
        disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
-     <button type="button" aria-label="Аудиофайл" title="Распознать русскую речь на устройстве · до 1 часа и 200 МиБ"
+     <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'До 200 МиБ · на устройстве до 1 часа, на сервере до 4 часов'}
        disabled={busy||loading||dictating} onClick={()=>{audioPicker.current?.click();}}>
        <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
      </button>
