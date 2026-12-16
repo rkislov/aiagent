@@ -540,7 +540,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.projects import register_projects, current_project, bind_project
     from superagent.web.prompts import register_prompts
     register_projects(app, service, streams_lock, active_chat_sessions)
-    register_prompts(app, service)
+    register_prompts(app, service, auth)
     from superagent.web.reuse import register_reuse
     register_reuse(app, service, registry_lock)
     from superagent.web.dialog_history import register_dialog_history

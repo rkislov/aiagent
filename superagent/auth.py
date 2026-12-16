@@ -50,6 +50,14 @@ class Auth:
             if 'disabled' not in {row[1] for row in db.execute('PRAGMA table_info(users)')}:
                 db.execute('ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0')
             UserGroups.create_tables(db)
+            db.execute('''CREATE TABLE IF NOT EXISTS shared_prompts(
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                version INTEGER NOT NULL, revision TEXT NOT NULL, snapshot TEXT NOT NULL)''')
+            db.execute('''CREATE TABLE IF NOT EXISTS prompt_audience(
+                prompt_id TEXT NOT NULL REFERENCES shared_prompts(id) ON DELETE CASCADE,
+                group_id TEXT NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+                PRIMARY KEY(prompt_id,group_id))''')
+            db.execute('CREATE INDEX IF NOT EXISTS prompts_by_group ON prompt_audience(group_id)')
             db.execute('''CREATE TABLE IF NOT EXISTS directory_users (
                 user_id TEXT PRIMARY KEY REFERENCES users(id), provider TEXT NOT NULL, identifier BLOB NOT NULL,
                 UNIQUE(provider,identifier))''')

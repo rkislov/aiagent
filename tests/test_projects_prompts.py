@@ -106,3 +106,54 @@ def test_reasoning_switch_forwards_explicit_values_only(platform, monkeypatch):
                 assert result.is_success and len(requests) == count+1, result.text
                 assert requests[-1].get(key) == expected
         assert client.post('/api/chat',json=dict(draft,model='remote:gpt-4o',reasoning=True)).status_code == 400
+
+
+def test_shared_prompt_is_a_snapshot_with_revocable_access(platform):
+    auth = Auth(platform.root)
+    for name in ('admin', 'author', 'reader'):
+        auth.create(name, 'long-test-password', bootstrap=name == 'admin')
+    with auth.connect() as db:
+        ids = dict(db.execute('SELECT username,id FROM users'))
+    app = create_app(platform)
+    def client():
+        return TestClient(app, base_url='http://localhost', headers={'Content-Type': 'application/json'})
+
+    with client() as admin, client() as author, client() as reader:
+        for c, name in ((admin, 'admin'), (author, 'author'), (reader, 'reader')):
+            login(c, name, 'long-test-password')
+        group = dict(name='Юристы', members=[ids['reader'], ids['author']])
+        gid = admin.post('/api/user-groups', json=group).json()['id']
+        other = admin.post('/api/user-groups', json={'name':'Отдел продаж'}).json()['id']
+        path = '/api/prompt-sharing'
+        assert author.get(path).json()['groups'] == [{'id':gid,'name':'Юристы'}]
+        data = dict(title='Отзыв', text='Изучи {{материалы}}', pinned=True)
+        key = author.post('/api/prompts', json=data).json()['id']
+        prompt = '/api/prompts/' + key
+        share = prompt + '/sharing'
+        access = path + '/' + key
+        grant = dict(version=1, group_ids=[gid])
+        assert author.put(share, json=dict(grant, group_ids=[other])).status_code == 403
+        assert reader.put(share, json=grant).status_code == 404
+        first = author.put(share, json=grant).json()
+        assert reader.get(access).json()['revision'] == first['revision']
+        assert admin.get(path).json()['shared'] == []
+        assert reader.get(prompt+'/versions').status_code == 404
+        edit = dict(data, text='Личный черновик', version=1)
+        assert reader.put(prompt, json=edit).status_code == 404
+        assert author.put(prompt, json=edit).is_success
+        row, = reader.get(path).json()['shared']
+        assert row['text'] == data['text'] and row['author'] == 'author' and not row['pinned']
+        assert author.put(share, json=first).status_code == 409
+        assert author.put(share, json=dict(grant, version=2)).status_code == 409
+        second = author.put(share, json=dict(first, version=2)).json()
+        assert second['revision'] != first['revision']
+        assert reader.get(path).json()['shared'][0]['text'] == edit['text']
+        assert admin.put('/api/user-groups/'+gid, json=dict(group, members=[ids['author']])).is_success
+        assert reader.get(path).json()['shared'] == []
+        assert reader.get(access).status_code == 404
+        assert admin.put('/api/user-groups/'+gid, json=group).is_success
+        assert author.put(share, json=dict(second, group_ids=[])).is_success
+        assert reader.get(access).status_code == 404
+        assert author.put(share, json=dict(grant, version=2)).is_success
+        assert author.delete(prompt+'?version=2').is_success
+        assert reader.get(access).status_code == 404

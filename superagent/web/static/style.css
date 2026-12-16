@@ -1179,3 +1179,33 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .memory-list .quick-action-run{flex-basis:100%}
   .memory-list .memory-once{margin:0 8px 7px auto}
 }
+
+.prompt-sources{margin:8px 0 16px}
+.prompt-sources [role=group],.prompt-team{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.prompt-sources [role=group] button,.prompt-team{font-size:13px;border-radius:10px;padding:8px;color:var(--muted)}
+.prompt-sources [role=group] button{display:inline-flex;align-items:center;gap:6px;min-height:36px}
+.prompt-sources [role=group] button:hover{background:var(--surface-raised)}
+.prompt-sources [role=group] button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.prompt-sources small{display:inline;font-variant-numeric:tabular-nums;font-size:11px;color:inherit}
+.prompt-library .prompt-groups{border:1px solid var(--border);border-radius:14px;min-width:0;margin:0;padding:10px 15px;max-height:27dvh;overflow-y:auto}
+.prompt-groups legend{font-size:13px;color:var(--muted);padding:0 6px}
+.prompt-library .prompt-groups label{padding:7px 0;color:var(--text);cursor:pointer}
+.prompt-library .project-check input[type=checkbox]{width:17px;height:17px;flex:none;accent-color:var(--accent)}
+.prompt-library .prompt-entry{border:0;border-bottom:1px solid var(--border);border-radius:0;margin:0;padding:3px 4px;gap:3px}
+.prompt-library .prompt-entry:hover{border-radius:12px}
+.prompt-library form output{margin-top:8px}
+.prompt-library>small{display:block;margin-top:16px}
+.prompt-entry button:first-child strong{min-width:0;overflow-wrap:anywhere}
+@media(max-width:540px){
+  .prompt-sources [role=group]{width:100%;justify-content:space-between}
+  .prompt-sources [role=group] button{font-size:12px;padding:7px 5px}
+  .prompt-sources small{display:none}
+  .prompt-team{font-size:0;padding:6px;gap:0}
+  .prompt-library .prompt-entry button:first-child{padding-inline:3px}
+}
+
+.prompt-library .button.primary{font-size:13px;font-weight:550;min-height:40px}
+.prompt-library form label{color:var(--text)}
+@media(min-height:630px){
+  .prompt-results{max-height:calc(100dvh - 360px);overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain}
+}
