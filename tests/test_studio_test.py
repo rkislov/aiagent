@@ -299,3 +299,65 @@ def test_direct_rate_reference_and_local_unknown_rate(client, model, price, peak
     result = preview(client, draft(model=model))
     assert result['peak_rate'] is peak
     assert (result['rate'] or {}).get('input') == price
+
+
+COMPARE = '/api/studio/compare/preview'
+SECOND = 'openai:gpt-4.1'
+
+
+def test_compare_quotes_same_task_caps_per_trial_checks_monthly_total(client, platform, outbound):
+    platform.config.providers['openai'].models.append('gpt-4.1')
+    payload = draft(skills=['office_create'])
+    initial = preview(client, payload)
+    cap = initial['estimate']['input_tokens'] + 100
+    models = [MODEL, SECOND, 'demo:office']
+    assert client.put('/api/budgets', json={'run': cap, 'user': 2 * cap - 1}).is_success
+    response = client.post(COMPARE, json={**payload, 'models': models})
+    assert response.is_success and 'no-store' in response.headers['cache-control']
+    quote = response.json()
+    assert [plan['model'] for plan in quote['plans']] == models
+    assert [plan['estimate']['output_tokens'] for plan in quote['plans'][:2]] == [100, 100]
+    assert quote['total_tokens'] == 2 * cap
+    assert quote['monthly_remaining'] == 2 * cap - 1 and quote['over_budget']
+    assert 'office_create' in quote['tools']
+    assert 'secret-' not in str(quote)
+    assert 'studio-test-key' not in str(quote)
+    assert client.put('/api/budgets', json={'run': cap, 'user': 2 * cap}).is_success
+    allowed = client.post(COMPARE, json={**payload, 'models': models}).json()
+    assert allowed['monthly_remaining'] == allowed['total_tokens'] == 2 * cap
+    assert not allowed['over_budget']
+    assert outbound[0] == []
+
+
+def test_compare_quotes_are_bound_to_each_model_and_survive_partial_failure(client, platform, outbound):
+    platform.config.providers['openai'].models.append('gpt-4.1')
+    payload = draft()
+    first, second = client.post(COMPARE, json={**payload, 'models': [MODEL, SECOND]}).json()['plans']
+    assert first['fingerprint'] != second['fingerprint']
+    assert first['rate'] != second['rate']
+    assert client.post(RUN, json={**payload, 'fingerprint': second['fingerprint']}).status_code == 409
+    requests, responses = outbound
+    assert not requests
+    responses.extend([httpx.Response(401, text='secret-key'),
+                      httpx.Response(200, text=sse([
+                          {'choices': [{'delta': {'content': 'Результат'}}]},
+                          {'usage': {'prompt_tokens': 100, 'completion_tokens': 31, 'total_tokens': 131}},
+                      ]))])
+    failure = client.post(RUN, json={**payload, 'fingerprint': first['fingerprint']})
+    assert failure.status_code == 502 and 'secret-key' not in failure.text
+    result = run(client, draft(model=SECOND), second)
+    assert result['answer'] == 'Результат' and result['duration_ms'] > 0
+    assert result['usage']['total_tokens'] == 131
+    assert len(requests) == 2
+    for field in ('messages', 'tools', 'max_completion_tokens'):
+        assert requests[0].get(field) == requests[1].get(field)
+    assert client.get('/api/conversations').json() == []
+
+
+@pytest.mark.parametrize('models', [
+    [MODEL], [MODEL, MODEL], [MODEL, 'bad name'], [MODEL, 'unknown:model'],
+    ['demo:office', MODEL], [MODEL, SECOND, 'demo:office', 'test:a', 'test:b'],
+])
+def test_compare_rejects_invalid_candidates(client, models, outbound):
+    assert client.post(COMPARE, json={**draft(), 'models': models}).status_code in (400, 422)
+    assert not outbound[0]

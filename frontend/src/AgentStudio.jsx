@@ -251,7 +251,10 @@ export default function AgentStudio({api, workspace, initial, history, model, gu
             <small>Подключите навык в конструкторе агента. Он содержит только текст и не выдаёт разрешений.</small>
             </section>:testing?
             <StudioTest api={api} draft={draft} workspace={workspace} trial={trial} changeTrial={changeTrial}
-              running={running} setRunning={setRunning} close={()=>setTesting(false)}/>:
+              running={running} setRunning={setRunning} chooseModel={model=>{
+                change({model});
+                setNotice('Выбрана модель '+model+'. Сохраните изменения, чтобы применить её к агенту.');
+              }} close={()=>setTesting(false)}/>:
             <Attachments api={api} workspace={workspace} draft={draft} change={change} openLibrary={()=>setLibrary(true)} createGuide={openNew}/>}
         </div>}
       </fieldset>

@@ -1,51 +1,16 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowDownLeft, ArrowUpRight, Check, ChevronDown, CircleAlert, FlaskConical, Play,
-  RotateCcw, ShieldCheck, SlidersHorizontal, Square, X} from 'lucide-react';
-import {asRate, costText, examples, validateTest} from './studio-test';
-import Markdown from './Markdown';
+import {ArrowDownLeft, ArrowUpRight, CircleAlert, Columns2, FlaskConical, Play, Square, X} from 'lucide-react';
+import {costText, trialRequest, validateTest} from './studio-test';
+import {count, Permissions, rateKey, RateEditor, Result, TrialTask, useTrialRates} from './TrialFields';
+import StudioCompare from './StudioCompare';
 
-const count = n=>n==null?'—':n.toLocaleString('ru-RU');
-const approvalText = {always:'С подтверждением', conditional:'По условию', auto:'Автоматически', none:'Инструкция', unavailable:'Недоступно'};
-const kindText = {guide:'Markdown', mcp:'MCP', subagent:'Помощник'};
 const post = (body,signal)=>({method:'POST',body,signal});
 
-function Permissions({items}) {
-  const personal = items.filter(p=>!p.implicit), defaults = items.filter(p=>p.implicit);
-  function list(rows) {
-    return rows.map(p=><div key={p.kind+p.name} className="trial-permission">
-      <div><strong>{kindText[p.kind] && kindText[p.kind]+' · '}{p.title}</strong>
-        <span data-policy={p.approval}>{approvalText[p.approval]}</span></div>
-      {p.details.map((line,i)=><small key={i}>{line}</small>)}
-    </div>);
-  }
-  const missing = items.filter(p=>p.approval==='unavailable').length;
-  return <details className="trial-permissions">
-    <summary><ShieldCheck size={16}/><span>Разрешения в чате</span>
-      <span>{missing ? 'Недоступно · '+missing : personal.length+' выбрано · '+defaults.length+' базовых'}</span><ChevronDown size={15}/></summary>
-    {list(personal)}
-    {!!defaults.length && <details><summary>Базовые инструменты · {defaults.length}<ChevronDown size={15}/></summary>{list(defaults)}</details>}
-  </details>;
-}
-
-function savedRate(key) {
-  try {return asRate(JSON.parse(localStorage.getItem(key)));} catch {return null;}
-}
-
 function Meter({plan, usage, rateKey}) {
-  const [custom,setCustom] = useState(()=>savedRate(rateKey));
-  const fields = custom || plan.rate || {input:'',output:'',currency:'USD'};
-  const rate = asRate(fields);
+  const editor = useTrialRates()(plan,rateKey);
+  const {rate} = editor;
   const tokens = usage || plan.estimate;
   const amount = costText(tokens,rate);
-  const update = patch=>{
-    const value = patch && {...fields,...patch};
-    setCustom(value);
-    const saved=asRate(value);
-    try {
-      if(saved) localStorage.setItem(rateKey,JSON.stringify(saved));
-      else localStorage.removeItem(rateKey);
-    } catch { /* The current tab still has the rate. */ }
-  };
   return <div className="trial-meter">
     <div className="trial-summary">
       <div><small>{!usage?'Оценка с лимитом':usage.estimated?'Оценка расхода':'По данным модели'}</small>
@@ -57,38 +22,12 @@ function Meter({plan, usage, rateKey}) {
       <span><ArrowUpRight size={14}/>Выход {!usage && 'до '}{count(tokens.output_tokens)}</span>
     </div> : <small>Провайдер сообщил только общий расход.</small>}
     {usage && <small>До запуска · {count(plan.estimate.total_tokens)} токенов {rate && '· '+costText(plan.estimate,rate)}</small>}
-    {!plan.demo && <details className="trial-rates">
-      <summary><SlidersHorizontal size={14}/>{!rate?'Указать тариф':custom?'Свой тариф':plan.peak_rate?'Пиковый тариф':'Базовый тариф'}<ChevronDown size={14}/></summary>
-      <small>Цена за 1 млн токенов. Ставки сохраняются в этом браузере для выбранной модели.</small>
-      <div>
-        {['input','output'].map(key=><label key={key}>{key==='input'?'Вход':'Выход'}
-          <input type="text" inputMode="decimal" maxLength={18} placeholder="0,00" value={fields[key]}
-            onKeyDown={e=>{if(e.key==='Enter')e.preventDefault();}} onChange={e=>update({[key]:e.target.value})}/></label>)}
-        <label>Валюта<select value={fields.currency} onChange={e=>update({currency:e.target.value})}>
-          {['USD','RUB','EUR'].map(code=><option key={code}>{code}</option>)}</select></label>
-      </div>
-      {custom && !rate && <small role="alert">Укажите обе ставки от 0 до 1 млрд.</small>}
-      {custom && <button className="studio-link" type="button" onClick={()=>update(null)}><RotateCcw size={12}/>Сбросить тариф</button>}
-      <small>Ориентировочная сумма без учёта кэша, скидок и дополнительных услуг.</small>
-    </details>}
+    <RateEditor {...editor}/>
   </div>;
 }
 
-function Result({data,permissions}) {
-  return <div className="trial-result" aria-live="polite">
-    <strong><Check size={16}/>{data.demo?'Демонстрация':'Результат теста'}</strong>
-    {data.answer && <Markdown text={data.answer}/>}
-    {!!data.calls.length && <>
-      <small>Предложенные действия не выполнялись</small>
-      {data.calls.map((call,i)=><div className="trial-call" key={i}>
-        {permissions.find(p=>p.name===call.name)?.title||call.name}
-        {!call.available && <span> · нет доступа</span>}
-      </div>)}
-    </>}
-  </div>;
-}
-
-export default function StudioTest({api, draft, workspace, trial, changeTrial, running, setRunning, close}) {
+export default function StudioTest({api, draft, workspace, trial, changeTrial, running, setRunning, chooseModel, close}) {
+  const [comparing,compare] = useState(false);
   const [preview,setPreview] = useState(null);
   const [reload,refresh] = useState(0);
   const [error,setError] = useState('');
@@ -102,8 +41,7 @@ export default function StudioTest({api, draft, workspace, trial, changeTrial, r
   const current = preview?.body===body ? preview : null;
   const plan = current?.data;
   const tested = result?.body===body ? result.data : null;
-  const rateKey=JSON.stringify(['studio-rate',workspace.current_user?.id || 'local',draft.model,plan?.rate_scope]);
-  const example = Object.keys(examples).find(key=>examples[key]===message);
+  const tariff=rateKey(workspace,draft.model,plan);
   const blocked = plan && (plan.missing_key || !plan.estimate.output_tokens);
   useEffect(()=>{
     if(reason) return;
@@ -148,9 +86,9 @@ export default function StudioTest({api, draft, workspace, trial, changeTrial, r
 
   async function run() {
     if(!plan || blocked || reason || controller.current) return;
-    const abort = new AbortController();
-    const request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-    controller.current = {abort, stop:()=>api('/studio/run/'+request_id+'/cancel',{...post('{}'),keepalive:true})};
+    const active=trialRequest(api);
+    const {abort,request_id}=active;
+    controller.current = active;
     setError('');setRunning(true);changeTrial({result:null});
     try {
       const request=JSON.stringify({...payload,request_id,fingerprint:plan.fingerprint});
@@ -174,22 +112,9 @@ export default function StudioTest({api, draft, workspace, trial, changeTrial, r
       <button type="button" aria-label="Вернуться к навыкам" title="Вернуться к навыкам" disabled={running} onClick={close}><X size={17}/></button>
     </div>
     {tested && !editing ? <button className="trial-edit" type="button" onClick={()=>edit(true)}>
-      <span>{message}</span>Изменить</button> : <div className="trial-task">
-      <div className="studio-row"><label htmlFor="trial-task">Тестовое задание</label>
-        <select aria-label="Пример задания" disabled={running} value={example||''}
-                onChange={e=>changeTrial({message:examples[e.target.value]||''})}>
-          <option value="">Свой пример</option>
-          {Object.keys(examples).map(key=><option key={key}>{key}</option>)}
-        </select></div>
-      <textarea id="trial-task" rows={4} maxLength={32000} placeholder="Напишите задание для агента" disabled={running}
-        value={message} onChange={e=>changeTrial({message:e.target.value})}/>
-      <div className="studio-row"><label htmlFor="trial-output">Лимит ответа</label>
-        <select id="trial-output" value={max_output} disabled={running} onChange={e=>changeTrial({max_output:Number(e.target.value)})}>
-          {[256,512,1024,2048,4096].map(n=><option value={n} key={n}>{count(n)} токенов</option>)}
-        </select></div>
-    </div>}
-    {plan && !reason && <>
-      <Meter key={rateKey} plan={tested?result.plan:plan} usage={tested?.usage} rateKey={rateKey}/>
+      <span>{message}</span>Изменить</button> : <TrialTask message={message} max_output={max_output} changeTrial={changeTrial} running={running}/>}
+    {plan && !reason && !comparing && <>
+      <Meter key={tariff} plan={tested?result.plan:plan} usage={tested?.usage} rateKey={tariff}/>
       {tested && <Result data={tested} permissions={plan.permissions}/>}
       <Permissions items={plan.permissions}/>
       {tested && plan.fingerprint!==result.plan.fingerprint && !blocked &&
@@ -206,7 +131,16 @@ export default function StudioTest({api, draft, workspace, trial, changeTrial, r
     <div className="trial-dispatch">
       {running ? <button className="button secondary" type="button" disabled={stopping} onClick={stop}><Square size={14}/>{stopping?'Останавливаю…':'Остановить тест'}</button> :
         <button className="button primary" type="button" disabled={!plan||blocked||!!reason} onClick={run}><Play size={15}/>{tested?'Повторить тест':'Запустить тест'}</button>}
+      <button className="button secondary" type="button" disabled={running} onClick={()=>compare(true)}>
+        <Columns2 size={16}/>Сравнить модели</button>
       <small>{plan?.demo?'Демо без обращения к модели.':<>Модель <b>{draft.model}</b> получит задание, инструкции и описания инструментов. Один шаг, возможна оплата.</>} Действия не выполняются. Текст не попадает в историю чатов.</small>
     </div>
+    {comparing && <StudioCompare api={api} draft={draft} workspace={workspace} trial={trial}
+      setRunning={setRunning} close={(patch,model)=>{
+        changeTrial(patch);
+        if(model) chooseModel(model);
+        compare(false);
+        refresh(x=>x+1);
+      }}/>}
   </section>;
 }

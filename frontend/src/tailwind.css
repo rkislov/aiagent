@@ -9,4 +9,5 @@
 @import "./audit.css";
 @import "./chat-activity.css";
 @import "./studio-test.css";
+@import "./studio-compare.css";
 @source "./**/*.{jsx,js}";

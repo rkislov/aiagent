@@ -31,9 +31,12 @@ export function price(usage, rate) {
 }
 
 export function costText(usage, rate) {
-  const n = price(usage, rate);
+  return amountText(price(usage,rate),rate?.currency);
+}
+
+export function amountText(n,currency) {
   if (n == null) return '—';
-  const unit = {USD:'$', RUB:'₽', EUR:'€'}[rate.currency];
+  const unit = {USD:'$', RUB:'₽', EUR:'€'}[currency];
   return (n>0 && n<0.000001 ? '< 0,000001' : n.toLocaleString('ru-RU',{maximumFractionDigits:6}))+' '+unit;
 }
 
@@ -45,4 +48,13 @@ export function validateTest({agent,message}, models) {
     return 'Укажите лимит от 1 до 100 шагов.';
   if (!message.trim()) return 'Введите задание или выберите пример.';
   return '';
+}
+
+export function trialRequest(api) {
+  const request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  return {
+    request_id,
+    abort: new AbortController(),
+    stop: ()=>api('/studio/run/'+request_id+'/cancel',{method:'POST',body:'{}',keepalive:true}),
+  };
 }

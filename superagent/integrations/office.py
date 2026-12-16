@@ -131,9 +131,66 @@ def add_excel_charts(sheet, specs, data):
         sheet.add_chart(chart, get_column_letter(sheet.max_column + 2) + str(2 + 16 * index))
 
 
+def _word_document(content):
+    from .word_create import create_document
+
+    fields(content, {'title', 'header', 'layout', 'page_numbers', 'blocks'})
+    if content.get('layout', 'standard') not in ('standard', 'report', 'resume'):
+        raise ValueError('Макет Word: standard, report или resume')
+    if type(content.get('page_numbers', True)) is not bool:
+        raise ValueError('page_numbers должен быть логическим значением')
+    text(content.get('title', ''))
+    header = text(content.get('header', ''))
+    if len(header) > 160 or '\n' in header or '\r' in header:
+        raise ValueError('Колонтитул должен быть одной строкой до 160 символов')
+    blocks = content.get('blocks', [])
+    if not isinstance(blocks, list) or len(blocks) > 500:
+        raise ValueError('Не более 500 блоков Word')
+    normalized = []
+    count = 0
+    for block in blocks:
+        fields(block, {'type', 'text', 'level', 'rows', 'header', 'items', 'page_break_before', 'keep_with_next'})
+        kind = block.get('type')
+        for key in ('header', 'page_break_before', 'keep_with_next'):
+            if key in block and type(block[key]) is not bool:
+                raise ValueError(f'{key} должен быть логическим значением')
+        if kind == 'table':
+            fields(block, {'type', 'rows', 'header'})
+            data = rows(block.get('rows', []))
+            if not data or not max(map(len, data)):
+                raise ValueError('Таблица пуста')
+            count += len(data) * max(map(len, data))
+            block = {**block, 'rows': data}
+        elif kind in ('bullets', 'numbered'):
+            fields(block, {'type', 'items', 'page_break_before', 'keep_with_next'})
+            items = block.get('items')
+            if not isinstance(items, list) or not items or not all(text(item).strip() for item in items):
+                raise ValueError('Укажите непустой список строк items')
+            count += len(items)
+        elif kind in ('heading', 'paragraph', 'subtitle', 'contact', 'role', 'date', 'caption'):
+            fields(block, {'type', 'text', 'level', 'page_break_before', 'keep_with_next'})
+            value = text(block.get('text', ''))
+            count += 1 + value.count('\n') + value.count('\r')
+            block = {**block, 'text': value}
+            if kind == 'heading':
+                level = block.get('level', 1)
+                if type(level) is not int or not 1 <= level <= 3:
+                    raise ValueError('Уровень заголовка: 1–3')
+                block['level'] = level
+        else:
+            raise ValueError('Неизвестный тип блока Word')
+        if count > 20000:
+            raise ValueError('Слишком много строк или ячеек в документе Word')
+        normalized.append(block)
+    return create_document(content, normalized)
+
+
 def create_bytes(extension,content, *, body_tabs=True):
     bounded(content)
-    if extension=='docx':
+    if extension == 'docx' and body_tabs:
+        document = _word_document(content)
+    elif extension == 'docx':
+        # Add-in selections must retain literal text and paragraph indices.
         from docx import Document
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.shared import Pt
@@ -191,9 +248,14 @@ def replace_text(paragraph,old,new):
     positions=[m.start() for m in re.finditer(re.escape(old),paragraph.text)]
     for start in reversed(positions):
         end=start+len(old);offset=0;first=True
-        for run in paragraph.runs:
+        # python-docx includes hyperlinks in paragraph.text but not in .runs.
+        # Count their width so an edit after a link never lands on a different word.
+        parts = paragraph.iter_inner_content() if hasattr(paragraph, 'iter_inner_content') else paragraph.runs
+        for run in parts:
             value=run.text;left=offset;right=offset+len(value);offset=right
             if right<=start or left>=end:continue
+            if hasattr(run, 'url'):
+                raise ValueError('Для замены текста внутри ссылки используйте рецензирование Word')
             prefix=value[:max(0,start-left)]
             suffix=value[max(0,end-left):] if end<right else ''
             run.text=prefix+(new if first else '')+suffix;first=False

@@ -3,7 +3,7 @@ import hashlib
 import json
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, Request
@@ -53,7 +53,11 @@ class TrialRun(Trial):
     fingerprint: str = Field(pattern=r'^[a-f0-9]{64}$')
 
 
-def _prepare(service, draft):
+class Comparison(Trial):
+    models: list[Annotated[str, Field(pattern=r'^[a-z][a-z0-9_-]*:.+$')]] = Field(min_length=2, max_length=4)
+
+
+def _prepare(service, draft, *, state=None):
     agent, registry = draft.agent, service.registry
     if not draft.message.strip() or not agent.instructions.strip():
         raise ValueError('Добавьте инструкции агента и тестовое задание.')
@@ -63,7 +67,9 @@ def _prepare(service, draft):
     endpoint = resolve_provider(service.config, provider)
     if not endpoint or model not in endpoint.models or not supports_chat(endpoint, model):
         raise ValueError('Выберите модель чата из списка подключений.')
-    registry.scan()
+    if state is None:
+        registry.scan()
+        state = budgets.snapshot(service.operations)
     registry.build(agent.name, candidate=agent)
     names, _ = agent_tool_names(agent, service.config)
     implicit = sorted(names.difference(agent.skills))
@@ -93,7 +99,6 @@ def _prepare(service, draft):
     ]
     demo = endpoint.type == 'demo'
     incoming = budgets.estimate_tokens((messages, tools))
-    state = budgets.snapshot(service.operations)
     left = min((state[k]['remaining'] for k in ('user', 'run') if state[k]['remaining'] is not None),
                default=None) if not demo else None
     output = draft.max_output if left is None else min(draft.max_output, max(0, left - incoming))
@@ -134,7 +139,9 @@ def _generate(service, draft, preview, messages, tools, provider, cancelled):
                     sink(model, usage)
                 provider.usage_sink = collect
             with cancel_model_requests(cancelled):
+                requested = time.monotonic()
                 response = provider.chat(messages, tools)
+                duration = max(1, round((time.monotonic() - requested) * 1000))
             if cancelled.is_set():
                 raise RunCancelled()
             # Proposals are data. Never forward arguments to tools, the log or the client.
@@ -147,7 +154,7 @@ def _generate(service, draft, preview, messages, tools, provider, cancelled):
             if not isinstance(answer, str) or not (calls or answer.strip()):
                 raise ValueError
             usage = _usage(counts, preview, response)
-            result.update(answer=answer, calls=calls, usage=usage, demo=demo)
+            result.update(answer=answer, calls=calls, usage=usage, demo=demo, duration_ms=duration)
         except (budgets.BudgetExceeded, RunCancelled):
             raise
         except ProviderError as exc:
@@ -205,6 +212,31 @@ def register_studio(app, service, auth, registry_lock, streams_lock, active, use
     def preview(draft: Trial):
         with registry_lock:
             data, _, _ = _prepare(service, draft)
+        return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/studio/compare/preview')
+    def compare_preview(draft: Comparison):
+        if len(set(draft.models)) != len(draft.models) or draft.models[0] != draft.agent.model:
+            raise HTTPException(422, 'Выберите от двух до четырёх разных моделей.')
+        plans = []
+        with registry_lock:
+            service.registry.scan()
+            state = budgets.snapshot(service.operations)
+            for model in draft.models:
+                agent = draft.agent.model_copy(update={'model': model})
+                candidate = Trial(agent=agent, message=draft.message, max_output=draft.max_output)
+                plan, messages, tools = _prepare(service, candidate, state=state)
+                if not plans:
+                    common = (messages, tools)
+                elif common != (messages, tools):
+                    raise HTTPException(409, 'Модели получили разные инструкции или инструменты.')
+                plans.append({'model': model, **plan})
+        # A run cap applies per independent trial. Only the monthly cap is shared.
+        total = sum(p['estimate']['total_tokens'] for p in plans if not p['demo'])
+        remaining = state['user']['remaining']
+        data = dict(plans=plans, monthly_remaining=remaining, total_tokens=total,
+                    over_budget=remaining is not None and total > remaining,
+                    tools=[tool['function']['name'] for tool in tools])
         return JSONResponse(data, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/studio/run')

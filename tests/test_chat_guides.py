@@ -220,3 +220,20 @@ def test_team_guide_uses_published_snapshot_and_rechecks_access_on_send(platform
         assert member.get('/api/chat/guides/' + shared['name']).status_code == 404
         assert member.post('/api/chat', json=turn).status_code == 400
         assert len(recorder.calls) == 1
+
+
+def test_word_starters_are_discoverable_and_apply_only_the_chosen_layout(client, recorder):
+    guides = {g['name']: g for g in client.get('/api/workspace').json()['starter_guides']}
+    layouts = {'word-resume': 'resume', 'word-report': 'report', 'word-business': 'standard'}
+    for key, layout in layouts.items():
+        guide = guides['starter:' + key]
+        instruction = preview(client, guide)
+        assert f'layout={layout}' in instruction
+        response = client.post('/api/chat', json=dict(
+            CHAT, session_id=key, selected_guides=[guide['name']],
+            selected_guide_hashes={guide['name']: guide['instruction_hash']},
+        ))
+        assert response.is_success, response.text
+        system = recorder.calls[-1][0][0]['content']
+        assert instruction in system
+        assert all(f'layout={other}' not in system for other in layouts.values() if other != layout)
