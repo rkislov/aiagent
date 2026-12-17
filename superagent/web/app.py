@@ -449,7 +449,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response = await call_next(request)
         finally:
             if context_token is not None: current_service.reset(context_token)
-        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens', '/api/privacy/')):
+        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens', '/api/privacy/', '/api/users/')):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -474,6 +474,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         # FastAPI's default errors include the offending input, sometimes the whole document.
         if request.url.path.startswith('/api/privacy/'):
             return JSONResponse({'detail': 'Некорректные данные приватного запроса.'}, status_code=422)
+        if request.url.path.startswith('/api/users/reset-password/'):
+            return JSONResponse({'detail': 'Проверьте логин и новый пароль пользователя (12–256 символов).'}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(VersionConflict)
@@ -594,7 +596,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.post('/api/users/manage')
     def manage_user(request: Request,draft: dict):
         require_admin(request)
-        uid=auth.manage_user(request.state.user['id'],draft.get('username',''),draft.get('action',''),draft.get('password',''),draft.get('code',''),new_password=draft.get('new_password'))
+        uid=auth.manage_user(request.state.user['id'],draft.get('username',''),draft.get('action',''),
+                             draft.get('password',''),draft.get('code',''),new_password=draft.get('new_password'),
+                             session=request.cookies.get('session',''))
         revoke_streams(uid)
         return {'ok':True}
 
@@ -2189,7 +2193,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         from superagent.web.account_access import access_routes
         from superagent.web.client_api import register_client_api
         from superagent.web.vscode import register_vscode
-        app.include_router(access_routes(auth, owner.config.web_hosts))
+        app.include_router(access_routes(auth, owner.config.web_hosts, revoke_streams))
         register_word_addin(app, static, auth)
         register_outlook_addin(app, static, service)
         from superagent.web.chat_drafts import register_chat_drafts

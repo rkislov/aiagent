@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowUpRight, Plus, Search, ShieldCheck, ShieldMinus, UserRound, X} from 'lucide-react';
+import {ArrowUpRight, Fingerprint, Plus, Search, ShieldCheck, ShieldMinus, UserRound, X} from 'lucide-react';
+import {browserSupportsWebAuthn, startAuthentication} from '@simplewebauthn/browser';
 import Progress from './Progress';
 import UserGroups from './UserGroups';
 import {AdminBudget} from './TokenBudget';
@@ -25,6 +26,11 @@ export default function Users({api, currentUser, notify, reportError}) {
   const [proof, setProof] = useState(blankProof);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [canUseKey, setCanUseKey] = useState(false);
+  const [withPassword, setWithPassword] = useState(false);
+  const reset = action === 'reset_password';
+  const byKey = reset && canUseKey && !withPassword;
   const details = useRef(null);
   const load = () => api('/users').then(setUsers);
   const loadGroups = () => api('/user-groups').then(rows => {
@@ -34,15 +40,30 @@ export default function Users({api, currentUser, notify, reportError}) {
 
   useEffect(() => {load().catch(reportError); loadGroups().catch(reportError);}, [api]);
   useEffect(() => {
+    if (!window.isSecureContext || !browserSupportsWebAuthn()) return;
+    const controller = new AbortController();
+    api('/passkeys', {signal:controller.signal, cache:'no-store'}).then(keys => {
+      if (!controller.signal.aborted) setCanUseKey(keys.length > 0);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [api, currentUser?.id]);
+  useEffect(() => {
     const dialog = details.current;
     if (selection !== null && !dialog.open) dialog.showModal();
     if (selection === null && dialog.open) dialog.close();
   }, [selection]);
 
+  function chooseAction(next) {
+    setAction(next);
+    setProof(blankProof);
+    setWithPassword(!canUseKey);
+    setFormError('');
+    setSuccess('');
+  }
+
   function select(value) {
     setSelection(value);
-    setAction('');
-    setProof(blankProof);
+    chooseAction('');
     setUsername('');
     setInitial('');
     setFormError('');
@@ -69,22 +90,42 @@ export default function Users({api, currentUser, notify, reportError}) {
 
   async function execute(event) {
     event.preventDefault();
-    if (!action || !selection) return;
+    if (!action || !selection || busy) return;
+    const draft = {username:selection, new_password:proof.new_password};
+    if (reset && (Array.from(proof.new_password).length < 12 || Array.from(proof.new_password).length > 256)) {
+      setFormError('Новый пароль пользователя должен содержать от 12 до 256 символов.');
+      return;
+    }
     setFormError('');
     setBusy(true);
+    let submitted = false;
     try {
-      const endpoint = action === 'reset_2fa' ? '/users/reset-2fa' : '/users/manage';
-      await api(endpoint, post({username: selection, action, ...proof}));
-      setAction('');
-      setProof(blankProof);
+      if (byKey) {
+        const path = '/users/reset-password/passkey/';
+        const optionsJSON = await api(path+'options', post(draft));
+        const credential = await startAuthentication({optionsJSON});
+        submitted = true;
+        await api(path+'verify', post({draft, credential}));
+      } else {
+        const endpoint = action === 'reset_2fa' ? '/users/reset-2fa' : '/users/manage';
+        submitted = true;
+        await api(endpoint, post({username:selection, action, ...proof}));
+      }
+      chooseAction('');
+      setSuccess(reset ? 'Пароль пользователя '+selection+' изменён. Настройки 2FA сохранены.' : 'Учётная запись обновлена.');
       if (selection === currentUser?.username && action === 'revoke_sessions') {
         window.location.reload();
         return;
       }
-      await load();
-      notify('Учётная запись обновлена');
+      await load().catch(() => setFormError('Не удалось обновить список. Обновите страницу.'));
     } catch (error) {
-      setFormError(error.message);
+      setProof({...blankProof, new_password:proof.new_password});
+      if (byKey && (!submitted || error.status === 403)) setWithPassword(true);
+      if (submitted && (!error.status || error.status >= 500)) {
+        setFormError('Статус операции неизвестен. Проверьте результат перед повтором.');
+      } else if (byKey && !submitted && !error.status) {
+        setFormError('Ключ не подтверждён. Повторите проверку или используйте свой пароль и 2FA.');
+      } else setFormError(error.message);
     } finally {
       setBusy(false);
     }
@@ -161,7 +202,8 @@ export default function Users({api, currentUser, notify, reportError}) {
         </div>
         <button className="icon-button" type="button" aria-label="Закрыть" disabled={busy} onClick={() => select(null)}><X size={18}/></button>
       </div>
-      {formError && <p className="account-editor-error" role="alert">{formError}</p>}
+      {success && <p className="user-proof-note" role="status"><ShieldCheck size={17}/>{success}</p>}
+      {selection === false && formError && <p className="account-editor-error" role="alert">{formError}</p>}
       {selection === false && <>
         <form onSubmit={create}>
           <label>Логин<input required pattern="[a-z][a-z0-9_]{2,40}" value={username} autoComplete="off" onChange={event => setUsername(event.target.value)}/></label>
@@ -174,19 +216,32 @@ export default function Users({api, currentUser, notify, reportError}) {
       {chosen && <>
         <AdminBudget key={chosen.id} api={api} userId={chosen.id} busy={busy} setBusy={setBusy} notify={notify}/>
         <form onSubmit={execute}>
-          <label>Действие<select value={action} disabled={busy} onChange={event => {setAction(event.target.value); setProof(blankProof); setFormError('');}}>
+          <label>Действие<select value={action} disabled={busy} onChange={event => chooseAction(event.target.value)}>
             <option value="">Выберите действие</option>
             {actions.map(value => <option key={value} value={value}>{labels[value]}</option>)}
           </select></label>
           {action && <>
-            <p className="user-proof-note"><ShieldCheck size={17}/>Подтвердите действие своим паролем и кодом 2FA или резервным кодом.</p>
-            {action === 'reset_password' && <label>Новый пароль пользователя<input type="password" required minLength={12} maxLength={256}
-              autoComplete="new-password" value={proof.new_password} onChange={event => setProof({...proof, new_password: event.target.value})}/></label>}
-            <label>Ваш пароль<input type="password" required autoComplete="current-password" value={proof.password}
-              onChange={event => setProof({...proof, password: event.target.value})}/></label>
-            <label>Ваш код 2FA или резервный код<input required autoComplete="one-time-code" value={proof.code}
-              onChange={event => setProof({...proof, code: event.target.value})}/></label>
-            <div className="button-row"><button className="button primary" disabled={busy}>Подтвердить</button>
+            {reset && <>
+              <label>Новый пароль для {chosen.username}<input type="password" required minLength={12} maxLength={256}
+                placeholder="От 12 до 256 символов" name="new-account-password" disabled={busy}
+                autoComplete="section-target new-password" value={proof.new_password} onChange={event => setProof({...proof, new_password: event.target.value})}/></label>
+              <p className="user-proof-note">Сеансы пользователя завершатся, ключи доступа и токены будут отозваны. 2FA сохранится.</p>
+            </>}
+            {!byKey && <>
+              <p className="user-proof-note"><ShieldCheck size={17}/>Подтвердите действие от имени {currentUser?.username}. Используйте новый код 2FA или резервный код.</p>
+              <input type="hidden" name="admin-login" autoComplete="section-admin username" value={currentUser?.username||''}/>
+              <label>Ваш пароль администратора<input type="password" required disabled={busy} name="admin-password" autoComplete="section-admin current-password" value={proof.password}
+                onChange={event => setProof({...proof, password: event.target.value})}/></label>
+              <label>Ваш код 2FA или резервный код<input required disabled={busy} autoComplete="one-time-code" value={proof.code}
+                onChange={event => setProof({...proof, code: event.target.value})}/></label>
+            </>}
+            {reset && canUseKey && <button type="button" className="button secondary mb-3" disabled={busy}
+              onClick={()=>{setWithPassword(byKey);setProof({...blankProof,new_password:proof.new_password});setFormError('');}}>
+              {byKey?'Использовать пароль и 2FA':'Использовать ключ доступа'}</button>}
+          </>}
+          {formError && <p className="account-editor-error" role="alert">{formError}</p>}
+          {action && <>
+            <div className="button-row"><button className="button primary" disabled={busy}>{byKey?<><Fingerprint size={16}/>Подтвердить ключом</>:reset?'Сбросить пароль':'Подтвердить'}</button>
               <button type="button" className="button secondary" disabled={busy} onClick={() => select(selection)}>Отмена</button></div>
           </>}
         </form>

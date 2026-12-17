@@ -18,6 +18,14 @@ from .directory_auth import DIRECTORY_HASH, Directory, DirectoryError
 current_service = contextvars.ContextVar('current_service')
 
 
+class InvalidPassword(ValueError):
+    pass
+
+
+class InvalidSecondFactor(ValueError):
+    pass
+
+
 class ServiceProxy:
     def __setattr__(self, key, value):
         setattr(current_service.get(), key, value)
@@ -90,7 +98,7 @@ class Auth:
 
     def login(self, username, password):
         if not isinstance(username, str) or not isinstance(password, str) or len(username)>256 or not 1<=len(password)<=1024:
-            raise ValueError('Неверный логин или пароль')
+            raise InvalidPassword('Неверный логин или пароль')
         corporate = username.lower().startswith('ldap:')
         if corporate:
             username = username.lower()
@@ -109,7 +117,7 @@ class Auth:
                 self.hasher.verify(row[2] if row else self.hasher.hash('dummy-password'),password)
                 if not row or row[7]: raise ValueError()
             except Exception:
-                raise ValueError('Неверный логин или пароль') from None
+                raise InvalidPassword('Неверный логин или пароль') from None
         token=secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -212,7 +220,11 @@ class Auth:
             if db.execute('SELECT count(*) FROM attempts WHERE key=? AND time>?',(key,time.time()-900)).fetchone()[0]>=5:
                 raise ValueError('Слишком много попыток 2FA')
             step=int(time.time()//30)
-            matched=next((n for n in (step-1,step,step+1) if n>row[5] and secrets.compare_digest(pyotp.TOTP(row[3]).at(n*30),str(code))),None)
+            digits = re.sub(r'\s', '', str(code))
+            matched = None
+            if re.fullmatch('[0-9]{6}', digits):
+                matched = next((n for n in (step-1, step, step+1) if n > row[5]
+                                and secrets.compare_digest(pyotp.TOTP(row[3]).at(n*30), digits)), None)
             recovered = False
             if matched is None and row[4]:
                 recovered = db.execute('UPDATE recovery SET used=1 WHERE user=? AND hash=? AND used=0', (row[0], self.recovery_hash(row[0],code))).rowcount == 1
@@ -228,7 +240,7 @@ class Auth:
                 db.execute('DELETE FROM sessions WHERE token=?',(self.digest(token),))
                 session=secrets.token_urlsafe(32)
                 db.execute('INSERT INTO sessions VALUES(?,?,?,0)',(self.digest(session),row[0],time.time()+43200))
-        if failed: raise ValueError('Неверный или уже использованный код 2FA')
+        if failed: raise InvalidSecondFactor('Неверный или уже использованный код 2FA')
         return session, codes
 
     def rotate_recovery(self, uid, password, code):
@@ -312,12 +324,17 @@ class Auth:
 
     @contextmanager
     def verified_action(self, uid, session, password, code):
+        with self._password_proof(uid, password, code) as db:
+            self.require_session(db, uid, self.digest(session))
+            yield db
+
+    @contextmanager
+    def _password_proof(self, uid, password, code):
         with self.lock:
             proof = self.reauthenticate(uid, password, code)
             try:
                 with self.connect() as db:
                     db.execute('BEGIN IMMEDIATE')
-                    self.require_session(db, uid, self.digest(session))
                     self.require_session(db, uid, proof)
                     yield db
             finally:
@@ -358,12 +375,51 @@ class Auth:
             if not db.execute('SELECT 1 FROM users WHERE id=? AND admin=1 AND disabled=0',(actor,)).fetchone():raise PermissionError('Только администратор')
             return [dict(zip(('id','username','admin','enrolled','disabled'),row)) for row in db.execute('SELECT id,username,admin,enrolled,disabled FROM users ORDER BY username')]
 
-    def manage_user(self,actor,target,action,password,code,*,new_password=None):
+    @staticmethod
+    def password_reset_target(db, actor, target):
+        if not db.execute('SELECT 1 FROM users WHERE id=? AND admin=1 AND disabled=0', (actor,)).fetchone():
+            raise PermissionError('Только администратор')
+        row = db.execute('''SELECT id, hash=?, EXISTS(SELECT 1 FROM directory_users WHERE user_id=users.id)
+                            FROM users WHERE username=?''', (DIRECTORY_HASH, target)).fetchone()
+        if not row:
+            raise ValueError('Пользователь не найден')
+        if row[0] == actor:
+            raise ValueError('Свой пароль можно изменить в профиле')
+        if row[1] or row[2]:
+            raise ValueError('Паролем управляет каталог. Измените его в корпоративном каталоге.')
+        return row[0]
+
+    def apply_admin_password_reset(self, db, actor, target, new_password):
+        """Only within the write transaction of a verified administrator action."""
+        uid = self.password_reset_target(db, actor, target)
+        if not isinstance(new_password, str) or not 12 <= len(new_password) <= 256:
+            raise ValueError('Пароль должен содержать 12–256 символов')
+        db.execute('UPDATE users SET hash=? WHERE id=?', (self.hasher.hash(new_password), uid))
+        db.execute('DELETE FROM sessions WHERE user=?', (uid,))
+        self.revoke_client_access(db, uid, passkeys=True)
+        # A new password invalidates failed attempts against the old password only.
+        db.execute('DELETE FROM attempts WHERE key=?', (target,))
+        self.security_event(db, actor, uid, 'admin_reset_password')
+        return uid
+
+    def manage_user(self,actor,target,action,password,code,*,new_password=None,session=None):
         if action not in ('block','unblock','promote','demote','reset_password','revoke_sessions'):raise ValueError('Неизвестное действие')
         if action=='reset_password' and (not isinstance(new_password,str) or not 12<=len(new_password)<=256):raise ValueError('Пароль должен содержать 12–256 символов')
         with self.lock:
             with self.connect() as db:
                 if not db.execute('SELECT 1 FROM users WHERE id=? AND admin=1 AND disabled=0',(actor,)).fetchone():raise PermissionError('Только администратор')
+                if action == 'reset_password':
+                    self.password_reset_target(db, actor, target)
+            if action == 'reset_password':
+                try:
+                    check = (self.verified_action(actor, session, password, code) if session is not None
+                             else self._password_proof(actor, password, code))
+                    with check as db:
+                        return self.apply_admin_password_reset(db, actor, target, new_password)
+                except InvalidPassword:
+                    raise ValueError('Неверный пароль администратора. Проверьте поле «Ваш пароль» или используйте ключ доступа.') from None
+                except InvalidSecondFactor:
+                    raise ValueError('Код администратора неверен или уже использован. Введите новый код 2FA или резервный код.') from None
             proof=self.reauthenticate(actor,password,code)
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -371,17 +427,16 @@ class Auth:
                 row=db.execute('SELECT id,admin,disabled,hash FROM users WHERE username=?',(target,)).fetchone()
                 if not row:raise ValueError('Пользователь не найден')
                 uid,admin,disabled,password_hash=row
-                if password_hash == DIRECTORY_HASH and action in ('reset_password','promote'):
+                if password_hash == DIRECTORY_HASH and action == 'promote':
                     raise ValueError('Паролем управляет каталог. Для администрирования используйте локальную учётную запись.')
-                if uid==actor and action in ('block','demote','reset_password'):raise ValueError('Для своей учётной записи используйте смену пароля; блокировка и снятие собственной роли запрещены')
+                if uid==actor and action in ('block','demote'):raise ValueError('Блокировка и снятие собственной роли запрещены')
                 if admin and not disabled and action in ('block','demote') and db.execute('SELECT count(*) FROM users WHERE admin=1 AND disabled=0').fetchone()[0]<=1:raise ValueError('Нельзя отключить последнего администратора')
                 db.execute('DELETE FROM sessions WHERE token=?',(proof,))
                 if action in ('block','unblock'):db.execute('UPDATE users SET disabled=? WHERE id=?',(int(action=='block'),uid))
                 elif action in ('promote','demote'):db.execute('UPDATE users SET admin=? WHERE id=?',(int(action=='promote'),uid))
-                elif action=='reset_password':db.execute('UPDATE users SET hash=? WHERE id=?',(self.hasher.hash(new_password),uid))
                 db.execute('DELETE FROM sessions WHERE user=?',(uid,))
-                if action in ('block', 'reset_password', 'revoke_sessions'):
-                    self.revoke_client_access(db, uid, passkeys=action=='reset_password')
+                if action in ('block', 'revoke_sessions'):
+                    self.revoke_client_access(db, uid)
                 self.security_event(db,actor,uid,'admin_'+action)
                 return uid
 

@@ -1,5 +1,8 @@
 """Cookie-authenticated settings and WebAuthn login routes."""
 
+import hmac
+from contextlib import closing
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr
@@ -9,6 +12,7 @@ from superagent.gateway.models import StrictModel
 
 
 TOKEN_ISSUE = 'client_token_issue'
+PASSWORD_RESET = 'admin_password_reset'
 
 
 class Proof(StrictModel):
@@ -40,7 +44,21 @@ class TokenPasskeyRequest(CredentialResponse):
     draft: TokenDetails
 
 
-def access_routes(auth, allowed_hosts):
+class ResetDetails(StrictModel):
+    username: str = Field(pattern=r'^[a-z][a-z0-9_]{2,40}$')
+    new_password: SecretStr = Field(min_length=12, max_length=256)
+
+    def binding(self, session, target_id):
+        # Never persist a plaintext password or a fast, unkeyed hash of one in the challenge.
+        contents = '\0'.join((PASSWORD_RESET, target_id, self.username, self.new_password.get_secret_value()))
+        return hmac.digest(session.encode(), contents.encode(), 'sha256').hex()
+
+
+class ResetPasskeyRequest(CredentialResponse):
+    draft: ResetDetails
+
+
+def access_routes(auth, allowed_hosts, revoke_streams):
     router = APIRouter()
 
     def browser_session(request):
@@ -53,6 +71,36 @@ def access_routes(auth, allowed_hosts):
         response = JSONResponse(options)
         response.set_cookie(passkeys.COOKIE, token, max_age=passkeys.CEREMONY_TTL, path='/api', httponly=True,
                             samesite='strict', secure=request.url.scheme=='https')
+        return response
+
+    @router.post('/api/users/reset-password/passkey/options')
+    def reset_options(draft: ResetDetails, request: Request):
+        actor = request.state.user['id']
+        session = browser_session(request)
+        with closing(auth.connect()) as db:
+            target = auth.password_reset_target(db, actor, draft.username)
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_verified_action(
+            auth, actor, session, rp_id, origin, challenge_cookie(request),
+            PASSWORD_RESET, draft.binding(session, target))
+        return options_response(request, token, options)
+
+    @router.post('/api/users/reset-password/passkey/verify')
+    def reset_verify(proof: ResetPasskeyRequest, request: Request):
+        actor = request.state.user['id']
+        session = browser_session(request)
+        draft = proof.draft
+        with closing(auth.connect()) as db:
+            target = auth.password_reset_target(db, actor, draft.username)
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        with passkeys.verified_action(auth, actor, session, rp_id, origin, challenge_cookie(request),
+                                      proof.credential, PASSWORD_RESET, draft.binding(session, target)) as db:
+            uid = auth.apply_admin_password_reset(db, actor, draft.username, draft.new_password.get_secret_value())
+            if uid != target:
+                raise PermissionError('Учётная запись изменилась. Выберите пользователя заново.')
+        revoke_streams(uid)
+        response = JSONResponse({'ok': True})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
         return response
 
     @router.get('/api/passkeys')
