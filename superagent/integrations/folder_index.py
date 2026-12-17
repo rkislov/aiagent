@@ -203,7 +203,7 @@ def _scores(db, folder, query_vector):
         yield sum(a * b for a, b in zip(vector, query_vector)), file_id, name, part
 
 
-def search(store, config, folder, query, limit):
+def search(store, config, folder, query, limit, *, stopped=None):
     if not query.strip() or len(query) > 4000 or not 1 <= limit <= 6:
         raise ValueError('Поисковый запрос до 4000 символов, от 1 до 6 результатов')
     key = signature(config) if config.embeddings.enabled else None
@@ -213,7 +213,7 @@ def search(store, config, folder, query, limit):
             return {'matches': [], 'notice': 'Включите индексацию на странице этой умной папки.'}
         if not db.execute('SELECT 1 FROM folder_vectors WHERE folder=? LIMIT 1', (folder,)).fetchone():
             return {'matches': [], 'notice': 'Индекс пока пуст. Проверьте статус документов в папке.'}
-    vector = embed(config, [query])[0]
+    vector = embed(config, [query], stopped=stopped)[0]
     with closing(store.connect()) as db, db:
         db.execute('BEGIN')
         if grant(db, folder) != key:

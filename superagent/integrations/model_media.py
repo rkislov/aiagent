@@ -69,7 +69,8 @@ def model_post(config,provider,path,payload,*,limit=20_000_000,timeout=120,stopp
 def _post(config, provider, path, payload, limit, timeout, stopped, cfg, ticket):
     counts = None
     url = cfg.base_url.rstrip('/') + path
-    headers = {'Authorization': 'Bearer ' + cfg.key()}
+    key = cfg.key()
+    headers = {'Authorization': 'Bearer ' + key} if key else {}
     try:
         if stopped is not None:
             data = asyncio.run(_cancellable_model_post(url, headers, payload, limit, timeout, stopped, cfg.verify_tls))

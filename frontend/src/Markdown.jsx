@@ -16,8 +16,9 @@ function ArtifactCode({node,children}){
  if(!classes.some(name=>/^language-(chart|table|csv|tsv|html|slides|presentation|markdown|md)$/.test(name)))return block;
  return <details className="art-original"><summary>Исходник артефакта</summary>{block}</details>;
 }
-export default function Markdown({text, files = [], compactArtifacts = false}){
+export default function Markdown({text, files = [], compactArtifacts = false, sourceUrls}){
  return <div className="markdown-body"><ReactMarkdown skipHtml urlTransform={(url, key) =>
+   sourceUrls ? (key === 'href' && sourceUrls.has(url) ? url : '') :
    key === 'href' && url.startsWith('sandbox:') ? resolveSandboxLink(url, files) : defaultUrlTransform(url)} remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight,{detect:false}]]} components={{
   pre:compactArtifacts?ArtifactCode:CodeBlock,
   a:({href,children})=>href ? <a href={href} download={/^\/api\/(files\/[a-f0-9]{32}\/download|images\/[a-f0-9]{32})$/.test(href) || undefined} target={/^(https?:|\/\?source=)/.test(href||'')?'_blank':undefined} rel="noopener noreferrer">{children}</a> : <span>{children}</span>,

@@ -4,6 +4,8 @@
 @import "./document-diff.css";
 @import "./composer-tools.css";
 @import "./agent-picker.css";
+@import "./chat-folder-picker.css";
+@import "./folder-question.css";
 @import "./word-review-result.css";
 @import "./audio-panel.css";
 @import "./audit.css";

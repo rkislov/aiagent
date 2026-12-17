@@ -1,13 +1,13 @@
 import React, {useEffect, useState} from 'react';
 import {ArrowLeft, Download, FileText} from 'lucide-react';
 
-export default function SourceFragment({file, index}) {
+export default function SourceFragment({file, index, end}) {
   const [fragment, setFragment] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     const request = new AbortController();
-    fetch(`/api/files/${file}/fragments/${index}`, {signal: request.signal})
+    fetch(`/api/files/${file}/fragments/${index}` + (end ? '?end=' + end : ''), {signal: request.signal})
       .then(async response => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.detail || 'Не удалось открыть исходник');
@@ -15,7 +15,7 @@ export default function SourceFragment({file, index}) {
       })
       .catch(error => {if (!request.signal.aborted) setError(error.message);});
     return () => request.abort();
-  }, [file, index]);
+  }, [file, index, end]);
 
   return <main className="workspace-page mx-auto max-w-3xl">
     <header className="page-heading">

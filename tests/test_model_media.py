@@ -8,6 +8,23 @@ from superagent.integrations.model_media import generate_image,image_path,model_
 from superagent.integrations.knowledge import embed
 
 
+def test_local_embedding_without_key_omits_authorization(platform, monkeypatch):
+    endpoint = platform.config.providers['openai']
+    endpoint.base_url = 'http://127.0.0.1:11434/v1'
+    endpoint.api_key_env = None
+    endpoint.api_key = None
+    platform.config.embeddings.enabled = True
+    platform.config.embeddings.provider = 'openai'
+
+    def handle(request):
+        assert 'authorization' not in request.headers
+        return httpx.Response(200, json={'data': [{'index': 0, 'embedding': [1, 0]}]})
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: client(transport=httpx.MockTransport(handle), **kwargs))
+    assert embed(platform.config, ['Срок договора']) == [[1., 0.]]
+
+
 @pytest.mark.parametrize('source', ['chat', 'schedule'])
 def test_image_generation_starts_without_confirmation_in_chat(platform, monkeypatch, source):
     buffer = io.BytesIO()

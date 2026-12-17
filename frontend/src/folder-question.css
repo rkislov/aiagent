@@ -1,0 +1,47 @@
+.folder-qa {
+  margin:16px 0;
+  border:1px solid var(--border);
+  border-radius:16px;
+  min-width:0;
+  overflow-wrap:anywhere;
+  container-type:inline-size;
+}
+.folder-qa:focus-within {border-color:color-mix(in srgb,var(--accent) 65%,var(--border))}
+.folder-qa form {background:var(--input);display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px;border-radius:inherit}
+.folder-qa form:has(+*) {border-radius:16px 16px 0 0}
+.folder-qa label,.folder-qa footer,.folder-answer header,.folder-qa small {display:flex;align-items:center;gap:8px}
+.folder-qa form label {display:flex;gap:8px;margin:0;color:var(--text);font-size:14px;font-weight:650}
+.folder-qa label svg,.folder-citations summary,.folder-citations svg {color:var(--accent)}
+.folder-qa small {color:var(--muted);font-size:12px;line-height:1.45}
+.folder-qa form textarea {
+  margin:0;padding:2px 0;min-height:44px;max-height:30vh;resize:vertical;field-sizing:content;
+  color:var(--text);font:inherit;font-size:15px;line-height:1.45;background:transparent;
+  border:none;box-shadow:none;outline:none;border-radius:0;width:100%
+}
+.folder-qa footer {justify-content:flex-end;flex-wrap:wrap}
+.folder-qa footer small {flex:1 1 190px}
+.folder-qa footer select {
+  font-size:12px;padding:7px 9px;width:auto;max-width:40%;min-width:0;margin:0;
+  text-overflow:ellipsis;border-radius:10px;background-color:var(--surface)
+}
+.folder-qa footer .button {font-size:13px;min-height:34px;padding:7px 11px;gap:5px;border-radius:10px}
+.folder-qa [role=alert] {margin:10px 14px;color:var(--danger)}
+.folder-answer {border-top:1px solid var(--border);padding:12px 14px}
+.folder-answer header strong {flex:1;min-width:0;line-height:1.5}
+.folder-answer header button {display:grid;place-items:center;flex:none;width:30px;height:30px;color:var(--muted);border-radius:8px}
+.folder-answer header button:hover,.folder-citations a:hover {background:var(--surface-raised);color:var(--accent)}
+.folder-answer .markdown-body {max-height:46dvh;overflow:auto;line-height:1.65;font-size:14px;margin:10px 0}
+.folder-answer .markdown-body a {background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);border-radius:6px;padding:1px 5px;text-decoration:none;font-size:.88em;font-weight:600}
+.folder-answer .folder-coverage {color:var(--muted);font-size:13px;margin:8px 0}
+.folder-citations {font-size:13px;max-height:35dvh;overflow:auto}
+.folder-citations summary {font-weight:550;cursor:pointer;padding:6px 0}
+.folder-citations a {display:flex;align-items:baseline;color:var(--text);gap:10px;padding:10px;border-radius:10px;text-decoration:none}
+.folder-citations b {color:var(--accent)}
+.folder-citations a span {flex:1;min-width:0}
+.folder-citations a small {margin-top:4px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+@container (max-width:490px) {
+  .folder-qa footer small {flex-basis:100%}
+  .folder-qa footer select {flex:1;max-width:none}
+  .folder-qa form {padding:11px}
+  .folder-qa footer .button {padding:6px 9px}
+}

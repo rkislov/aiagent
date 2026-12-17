@@ -630,7 +630,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.file_comparison import register_file_comparison
     register_file_comparison(app, service)
     from superagent.web.smart_folders import register_smart_folders
-    register_smart_folders(app, service)
+    register_smart_folders(app, service, auth, streams_lock, active_streams, stream_users)
     from superagent.web.agent_catalog import register_agent_catalog
     register_agent_catalog(app, owner.root, service, registry_lock)
     from superagent.web.quick_actions import register_quick_actions
@@ -795,21 +795,24 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         })
 
     @app.get('/api/files/{file_id}/fragments/{index}')
-    def file_fragment(file_id: str, index: int):
+    def file_fragment(file_id: str, index: int, end: int | None = None):
         from superagent.integrations.document_sources import location_label
 
-        if not 1 <= index <= 20_000:
+        end = index if end is None else end
+        if not 1 <= index <= end <= 20_000:
             raise HTTPException(404, 'Фрагмент исходника не найден')
         store = OfficeFiles(service.root)
         try:
             with store.open(file_id) as (file, stream):
                 fragments = store.extract(file, stream)
-                entry = fragments[index - 1]
+                first, last = fragments[index - 1], fragments[end - 1]
         except (ValueError, IndexError):
             raise HTTPException(404, 'Фрагмент исходника недоступен в вашем пространстве') from None
-        return JSONResponse({'name': file['name'], 'download': file['url'],
-                             'location': location_label(file['extension'], entry),
-                             'text': '' if entry['value'] is None else str(entry['value'])},
+        location = location_label(file['extension'], first)
+        if index != end:
+            location += ' — ' + location_label(file['extension'], last)
+        text = '\n'.join('' if row['value'] is None else str(row['value']) for row in fragments[index - 1:end])
+        return JSONResponse({'name': file['name'], 'download': file['url'], 'location': location, 'text': text},
                             headers={'Cache-Control': 'private, no-store'})
 
     @app.post(WORD_FILES_PATH, status_code=201)

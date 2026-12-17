@@ -3,6 +3,7 @@ import {Activity, Download, FileImage, FileText, FolderOpen, FolderPlus, Network
 import {WORKSPACE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile} from './officeUpload';
 import Progress from './Progress';
 import KnowledgeGraph from './KnowledgeGraph';
+import FolderQuestion from './FolderQuestion';
 
 const json = (method, body = {}) => ({method, body: JSON.stringify(body)});
 const pathFor = id => `/smart-folders/${id}`;
@@ -194,7 +195,7 @@ function FolderReview({api, folder, reportError, agents, models, onRuns, notify,
   </details>;
 }
 
-export default function SmartFolders({api, folders, reload, reportError, onConnect, selected, agents, models, onRuns, onKnowledge, notify, display, preset}) {
+export default function SmartFolders({api, folders, reload, reportError, onConnect, selected, agents, models, onRuns, onKnowledge, notify, display, preset, questionModels, defaultModel, localOnly}) {
   const [id, setId] = useState(preset?.folder || '');
   const [form, setForm] = useState(null);
   const [documents, setDocuments] = useState({files: [], next_offset: -1});
@@ -262,7 +263,7 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
   }
 
   return <div className="workspace-page">
-    <div className="page-heading"><div><h1>Умные папки</h1><p>Соберите документы и фото по теме и подключайте их к диалогу.</p></div>
+    <div className="page-heading"><div><h1>Умные папки</h1><p>Задавайте вопросы по документам и подключайте папки к диалогу.</p></div>
       <button type="button" className="button primary" disabled={!!busy} onClick={() => setForm({name: ''})}><FolderPlus size={18}/>Новая папка</button></div>
     {form && <form className="panel smart-folder-form" onSubmit={saveName}><label>Название папки<input autoFocus required maxLength={100}
       value={form.name} onChange={event => setForm({...form, name: event.target.value})}/></label>
@@ -285,7 +286,9 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
             {selected.includes(folderId) ? 'Перейти в диалог' : 'Подключить к диалогу'}</button>
         </div>
         <p className="muted">Документы и фото HEIC, HEIF, JPEG, PNG или WebP до {OFFICE_FILE_LIMIT_MIB} МиБ на файл.</p>
-        <FolderReview key={folderId} api={api} folder={folderId} reportError={reportError} agents={agents}
+        <FolderQuestion key={folderId + ':' + folder.count + ':' + localOnly} folder={folder} api={api}
+          models={questionModels} defaultModel={defaultModel} localOnly={localOnly} disabled={!!busy}/>
+        <FolderReview key={'review:'+folderId} api={api} folder={folderId} reportError={reportError} agents={agents}
           models={models} onRuns={onRuns} notify={notify} display={display}
           preset={preset && (!preset.folder || preset.folder === folderId) ? preset : null}/>
         {library && <section className="smart-library" aria-label="Личные файлы">
@@ -297,7 +300,7 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
             onClick={() => run('Добавляем документы', async () => {await api(pathFor(folderId) + '/files', json('POST', {files: selectedFiles})); setLibrary(null); await reloadDocuments();})}>Добавить выбранные</button>
             <button type="button" className="button secondary" disabled={!!busy} onClick={() => setLibrary(null)}>Закрыть</button></div>
         </section>}
-        <FolderIndex key={folderId} api={api} folder={folderId} documents={documents} onKnowledge={onKnowledge}>{jobs => <ul className="smart-file-list">{documents.files.map(file => <li key={file.id}>
+        <FolderIndex key={'index:'+folderId} api={api} folder={folderId} documents={documents} onKnowledge={onKnowledge}>{jobs => <ul className="smart-file-list">{documents.files.map(file => <li key={file.id}>
           {isImageFile(file) ? <FileImage size={17}/> : <FileText size={17}/>}
           <span>{isImageFile(file) ? <a href={imagePreviewUrl(file)} target="_blank" rel="noopener">{file.name}</a> : file.name}
             <IndexProgress job={jobs[file.id]}/>

@@ -4,6 +4,7 @@ import {ARTIFACT_NAMES} from './artifact-content';
 import {artifactIcons} from './ArtifactIcons';
 import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
+import ChatFolderPicker, {ChatFolderChips} from './ChatFolderPicker';
 import ComposerTools from './ComposerTools';
 import GuideChips from './GuideChips';
 import {maxGuides} from './agent-mention';
@@ -15,7 +16,7 @@ import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releas
 import {AudioResult} from './AudioResult';
 import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
-import {FileText, Files, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
+import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
@@ -79,7 +80,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -145,6 +146,10 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   disabled:privateMode||toolsDisabled||webBusy,input,setInput,onAgent,
  });
  const locked=toolsDisabled||assistant.pending;
+ const [choosingFolders,setChoosingFolders]=useState(false);
+ const foldersDisabled=locked||webBusy||folderPicker?.disabled;
+ const hasFolders=!!folderPicker?.selected.length;
+ useEffect(()=>{if(privateMode||!folderPicker||locked)setChoosingFolders(false);},[privateMode,folderPicker,locked]);
  React.useImperativeHandle(quoteRef,()=>({
   attachLibrary(selected){
     if(loading||busy||dictating||privateMode)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
@@ -429,7 +434,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     select={selection=>setTranscripts(current=>current.map(item=>item.id===row.id?{...item,selection}:item))}/>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
-  {!privateMode&&!enqueue&&(artifactKind||activeAgent||web||team||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
+  {!privateMode&&!enqueue&&(artifactKind||activeAgent||web||team||hasFolders||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
    {artifactKind&&<button type="button" disabled={locked} onClick={()=>setFormat(null)} title="Убрать формат ответа"
      aria-label={'Убрать артефакт · '+ARTIFACT_NAMES[artifactKind]}><FormatIcon size={14}/>{ARTIFACT_NAMES[artifactKind]}<X size={13}/></button>}
    {assistant.pending?<span role="status">Подключаю агента…</span>:activeAgent&&<span className="composer-agent">
@@ -442,6 +447,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    </span>}
    {!busy&&!!selectedGuides.length&&<GuideChips api={api} guides={selectedGuides} disabled={locked}
      remove={name=>setSelectedGuides(current=>current.filter(g=>g.name!==name))}/>}
+   {hasFolders&&<ChatFolderChips picker={folderPicker} disabled={foldersDisabled} open={()=>setChoosingFolders(true)}/>}
    {web&&<button type="button" disabled={locked||webBusy} aria-label="Выключить веб-поиск" onClick={()=>setWeb(false)}>
     <Globe size={14}/>Веб<X size={13}/></button>}
    {team&&!enqueue&&<button type="button" disabled={locked} aria-label="Выключить командную проверку" onClick={()=>setTeam(false)}>
@@ -472,6 +478,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
        disabled={busy||loading||files.length>=(privateMode?12:4)} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
      {!privateMode&&<button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
        <Files size={17}/>Из библиотеки</button>}
+     {!privateMode&&folderPicker&&<button type="button" disabled={foldersDisabled} aria-haspopup="dialog"
+       onClick={()=>setChoosingFolders(true)}><FolderOpen size={17}/>Умная папка</button>}
      {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
        disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
      <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'На устройстве до 1 часа и 200 МиБ, на сервере до 4 часов'}
@@ -503,7 +511,10 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
   </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
     onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">Подготовка вложений…</div>}
- </form><div className="composer-note">
+ </form>
+ {choosingFolders&&!privateMode&&folderPicker&&<ChatFolderPicker picker={folderPicker} disabled={foldersDisabled}
+   close={()=>setChoosingFolders(false)} messageField={messageField}/>}
+ <div className="composer-note">
   <TokenBudget budget={budget} estimate={estimate} calls={team&&contract&&!enqueue?3:serverMask?2:1}
     hasFiles={!enqueue&&!!(files.length||images.length)}/>
   <div>{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>

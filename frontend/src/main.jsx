@@ -277,6 +277,14 @@ function App({accountMenu}) {
 
   const agent=resolvedAgent?.name.startsWith('shared_')?{...resolvedAgent,model:plainModel}:resolvedAgent;
   const folderKey = folderIds.join(',');
+  const folderPicker = {
+    folders:project ? folders.filter(row=>project.folders.includes(row.id)) : folders,
+    selected:folderIds, project:!!project, disabled:busy || foldersBusy,
+    onChange:changeFolders, onManage:()=>{
+      if(quoteRef.current?.hasDraft() && !confirm('При переходе вложения и выбранные инструменты будут сброшены. Продолжить?'))return;
+      navigate(project?'projects':'folders');
+    },
+  };
   useEffect(() => {
     setSkippedRules(current => current.length ? [] : current);
   }, [session, project?.id, agent?.name, folderKey, privateMode, memoryEnabled]);
@@ -1144,6 +1152,9 @@ function App({accountMenu}) {
       {page === 'knowledge' && <Knowledge api={api} notify={notify} reportError={reportError} onConnect={connectKnowledge}/>}
       {page === 'folders' && <SmartFolders api={api} folders={folders} reload={loadFolders} reportError={reportError}
         onConnect={attachFolder} selected={folderIds} agents={workspace.agents} models={usableModels.filter(model => !model.startsWith('demo:'))}
+        questionModels={chatModels.filter(ref => !ref.startsWith('demo:') &&
+          (!privateMode || chatCandidates.some(item=>item.model===ref && item.local && item.trusted)))}
+        defaultModel={plainModel} localOnly={privateMode}
         onRuns={() => navigate('operations')} onKnowledge={() => navigate('knowledge')} notify={notify} display={display}
         preset={automationPreset?.kind === 'folder' ? automationPreset : null}/>}
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
@@ -1159,8 +1170,7 @@ function App({accountMenu}) {
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}
           memoryEnabled={memoryEnabled} memoryBusy={memoryBusy} onMemoryChange={changeMemory} onManageMemory={() => setReuseDraft({kind: 'manage'})}
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
-            onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector folders={project?folders.filter(row=>project.folders.includes(row.id)):folders} selected={folderIds}
-            disabled={busy || foldersBusy} onChange={changeFolders} onManage={() => navigate(project?'projects':'folders')}/></>}
+            onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector {...folderPicker}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
@@ -1220,6 +1230,7 @@ function App({accountMenu}) {
           <button type="button" onClick={()=>setSkippedRules([])}>Отменить</button>
         </div>}
         <Composer routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
+          folderPicker={!privateMode && !clientDraft ? folderPicker : undefined}
           allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
           setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision+'-'+requiredMode} privateMode={privateMode} onPrivacy={togglePrivacy}
@@ -1297,7 +1308,8 @@ function App({accountMenu}) {
 const query = new URLSearchParams(location.search);
 const sourceFile = query.get('source') || '';
 const sourceIndex = query.get('fragment') || '';
+const sourceEnd = query.get('end') || '';
 const sourceLink = /^[a-f0-9]{32}$/.test(sourceFile) && /^[1-9][0-9]{0,4}$/.test(sourceIndex);
 createRoot(document.getElementById('root')).render(<Login>{accountMenu => sourceLink
-  ? <SourceFragment file={sourceFile} index={sourceIndex}/>
+  ? <SourceFragment file={sourceFile} index={sourceIndex} end={/^[1-9][0-9]{0,4}$/.test(sourceEnd) ? sourceEnd : ''}/>
   : <App accountMenu={accountMenu}/>}</Login>);
