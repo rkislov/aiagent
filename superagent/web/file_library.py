@@ -12,6 +12,7 @@ from superagent.core.dialog_search import dialog_databases, dialog_result, dialo
 from superagent.core.operations import readonly
 from superagent.gateway.models import StrictModel
 from superagent.integrations import folder_index, folder_review_queue
+from superagent.integrations.office_files import OfficeFiles
 from superagent.integrations.smart_folders import SmartFolders
 from .file_versions import version_source
 from .projects import ID, database, shared_projects
@@ -111,7 +112,7 @@ def _catalog(service, username):
     with closing(store.connect()) as db:
         db.execute('BEGIN')
         folders = dict(db.execute('SELECT id,name FROM smart_folders'))
-        rows = [dict(row) for row in db.execute('SELECT id,name,extension,size,created,source FROM files')]
+        rows = [dict(row) for row in db.execute('SELECT id,name,extension,size,sha256,created,source FROM files')]
         deleted = {key: (date, json.loads(ids)) for key,date,ids in db.execute('SELECT * FROM file_trash')}
         members = list(db.execute('SELECT folder,file FROM smart_folder_files'))
         reviews = dict(db.execute('SELECT id,file FROM folder_review_jobs'))
@@ -177,6 +178,10 @@ def _catalog(service, username):
 
 
 def register_file_library(app, service):
+    @app.get('/api/file-library/fingerprints')
+    def fingerprints():
+        return JSONResponse(OfficeFiles(service.root).fingerprints(), headers={'Cache-Control': 'private, no-store'})
+
     @app.get('/api/file-library')
     def library(request: Request):
         user = getattr(request.state, 'user', None) or {}

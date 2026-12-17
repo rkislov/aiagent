@@ -1,3 +1,6 @@
+import {sha256} from "@noble/hashes/sha2";
+import {bytesToHex} from "@noble/hashes/utils";
+
 export const OFFICE_FILE_LIMIT_MIB = 200;
 export const OFFICE_FILE_ACCEPT = '.doc,.docx,.dot,.dotx,.rtf,.xls,.xlsx,.xlsb,.xlt,.xltx,.ppt,.pptx,.pps,.ppsx,.pot,.potx,.odt,.ott,.fodt,.ods,.ots,.fods,.odp,.otp,.fodp,.csv,.tsv,.txt,.pdf';
 export const IMAGE_FILE_ACCEPT = '.heic,.heif,.jpeg,.jpg,.png,.webp';
@@ -22,10 +25,52 @@ export function validateOfficeFile(file) {
   }
 }
 
-export async function uploadOfficeFile(file, signal) {
+// Hash in small slices so a large selection never needs a second copy in memory.
+export async function fileDigest(file, signal) {
+  const hash = sha256.create(), block = 1024 * 1024;
+  for (let offset=0; offset<file.size; offset+=block) {
+    signal?.throwIfAborted();
+    hash.update(new Uint8Array(await file.slice(offset, offset+block).arrayBuffer()));
+  }
+  signal?.throwIfAborted();
+  return bytesToHex(hash.digest());
+}
+
+export function fileKey(file) {
+  // Identical bytes can have different readers (for example TXT and CSV).
+  const ext = (file.extension || file.name.split('.').pop()).toLowerCase();
+  return file.sha256 ? [ext==='jpeg'?'jpg':ext, file.size, file.sha256].join(':') : file.id;
+}
+
+// Keep this snapshot scoped to one selection or send. In particular, never
+// transmit names, sizes or hashes of local private documents for a lookup.
+export async function libraryIndex(signal) {
+  const response = await fetch('/api/file-library/fingerprints', {signal,cache:'no-store',redirect:'error'});
+  if (!response.ok) throw Error('Не удалось сверить файлы с библиотекой. Повторите попытку.');
+  const index = new Map();
+  for (const row of await response.json()) {
+    const key = fileKey(row);
+    if (!index.has(key)) index.set(key, {...row, url:'/api/files/'+row.id+'/download'});
+  }
+  return index;
+}
+
+export async function stageFile(file, index, signal) {
   validateOfficeFile(file);
+  const sha256 = await fileDigest(file, signal);
+  const row = {name:file.name, size:file.size, sha256};
+  const match = index.get(fileKey(row));
+  return match ? {...match, reused:true, device:file} : {...row, id:crypto.randomUUID(), device:file, pending:true};
+}
+
+export async function uploadOfficeFile(file, signal, index, digest) {
+  validateOfficeFile(file);
+  index ??= await libraryIndex(signal);
+  const key = fileKey({name:file.name, size:file.size, sha256:digest || await fileDigest(file, signal)});
+  signal?.throwIfAborted();
+  if (index.has(key)) return {...index.get(key), reused:true};
   const response = await fetch('/api/files', {
-    method: 'POST',
+    method: 'POST', redirect:'error',
     headers: {
       'Content-Type': 'application/octet-stream',
       'X-Office-Filename': encodeURIComponent(file.name),
@@ -33,9 +78,14 @@ export async function uploadOfficeFile(file, signal) {
     body: file,
     signal,
   });
-  if (response.ok) return response.json();
+  if (response.ok) {
+    const saved = await response.json();
+    if (fileKey(saved) !== key) throw Error('Содержимое файла изменилось. Выберите его заново.');
+    index.set(key, saved);
+    return saved;
+  }
   const data = await response.json().catch(() => null);
   if (typeof data?.detail === 'string') throw new Error(data.detail);
   if (response.status === 413) throw new Error('Сервер отклонил размер файла. Выберите файл меньшего размера.');
-  throw new Error(`Не удалось загрузить файл (HTTP ${response.status}).`);
+  throw new Error('Не удалось загрузить файл (HTTP '+response.status+').');
 }

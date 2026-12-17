@@ -27,7 +27,7 @@ class FolderName(StrictModel):
 
 
 class FolderFiles(StrictModel):
-    files: list[str] = Field(min_length=1, max_length=100)
+    files: list[str] = Field(min_length=1)
 
 
 class ReviewRule(StrictModel):

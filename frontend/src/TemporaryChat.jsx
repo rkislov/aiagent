@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import {fileDigest} from './officeUpload';
 import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
 import Markdown from './Markdown';
 import TokenBudget, {useTokenBudget} from './TokenBudget';
@@ -66,13 +67,25 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     const el=list.current;
     if(el)el.scrollTop=el.scrollHeight;
   },[history]);
-  function add(incoming){
-    if(active.current)return;
+  async function add(incoming){
+    if(active.current||!incoming.length)return;
+    const run={controller:new AbortController()};
+    active.current=run;
+    setStage('Проверяю файлы…');
     try{
-      const next=[...files,...incoming];
-      validatePrivateFiles(next);
+      const additions=Array.from(incoming);
+      validatePrivateFiles(additions);
+      const next=[...files], keys=new Set(files.map(item=>item.key));
+      for(const file of additions){
+        const key=file.name.split('.').pop().toLowerCase()+':'+await fileDigest(file,run.controller.signal);
+        if(!keys.has(key)){
+          next.push({key,local:file,name:file.name});
+          keys.add(key);
+        }
+      }
       setFiles(next);setError('');
-    }catch(e){setError(e.message);}
+    }catch(e){if(!run.controller.signal.aborted)setError(e.message);}
+    finally{if(active.current===run){active.current=null;setStage('');}}
   }
   async function send(e){
     e.preventDefault();
@@ -95,19 +108,21 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     try{
       const prior=history.slice(-20).flatMap(turn=>[turn.prompt,turn.answer]);
       const docs=[],parts=[];
-      for(const file of files){
-        const part=await documentText(file);
+      let total=0;
+      for(const {local} of files){
+        const part=await documentText(local);
         parts.push(part);
         const content=part.text;
         signal.throwIfAborted();
         if(!content.trim())throw Error('В одном из файлов нет текста.');
         docs.push(content);
-        if(docs.join('').length>100000)throw Error('Документы превышают 100 000 знаков.');
+        total+=content.length;
+        if(total>100000)throw Error('Документы превышают 100 000 знаков.');
       }
       const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
       let answer, restoration, protectedValues;
       if(privacy){
-        const result=await privateChat({api,run,task:text,files,parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
+        const result=await privateChat({api,run,task:text,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
           onProtectedValues:values=>{protectedValues=values;},
           context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),

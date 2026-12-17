@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Activity, Download, FileImage, FileText, FolderOpen, FolderPlus, Network, Plus, Upload, Workflow} from 'lucide-react';
-import {WORKSPACE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile} from './officeUpload';
+import {WORKSPACE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, libraryIndex, uploadOfficeFile} from './officeUpload';
 import Progress from './Progress';
 import KnowledgeGraph from './KnowledgeGraph';
 import FolderQuestion from './FolderQuestion';
@@ -250,11 +250,14 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
     if (!files.length) return;
     run('Загружаем файлы', async () => {
       const errors = [];
+      const library=await libraryIndex(), linked=new Set();
       for (const [index, file] of files.entries()) {
         setBusy(`Загружаем ${index + 1} из ${files.length} · ${file.name}`);
         try {
-          const uploaded = await uploadOfficeFile(file);
+          const uploaded = await uploadOfficeFile(file, undefined, library);
+          if(linked.has(uploaded.id))continue;
           await api(pathFor(folderId) + '/files', json('POST', {files: [uploaded.id]}));
+          linked.add(uploaded.id);
         } catch (error) {errors.push(`${file.name}: ${error.message}`);}
       }
       await reloadDocuments();

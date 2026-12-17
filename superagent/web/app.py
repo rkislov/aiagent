@@ -42,6 +42,7 @@ from superagent.user_groups import GroupDraft
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
 from superagent.integrations.image_files import IMAGE_MIME, image_preview
+from superagent.integrations.model_media import image_path
 from superagent.integrations.legal_practice import PracticeRequest, uses_legal_practice
 from superagent.integrations.garant import BrowserResult
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
@@ -55,7 +56,7 @@ OFFICE_BODY_TYPE = 'application/octet-stream'
 LEGACY_OFFICE_BODY_LIMIT = 11_000_000
 OFFICE_BODY_ERROR = f'Документ превышает лимит загрузки. Загружайте файлы до {MAX_FILE_MIB} МиБ.'
 LEGACY_OFFICE_BODY_ERROR = 'JSON-загрузка файла превышает лимит. Прикрепите файл через интерфейс aiagent.'
-CHAT_PHOTO_LIMIT = 12
+CHAT_PREVIEWS_MAX_BYTES = 3_600_000
 
 
 class SelectionEdit(StrictModel):
@@ -105,9 +106,9 @@ class ChatRequest(StrictModel):
     transport: Literal["stream", "poll"] = "stream"
     web_enabled: bool | None = None
     knowledge_collections: list[str] | None = Field(default=None,max_length=20)
-    images: list[str] = Field(default_factory=list, max_length=4)
-    photo_ids: list[str] = Field(default_factory=list, max_length=CHAT_PHOTO_LIMIT)
-    files: list[str] = Field(default_factory=list,max_length=4)
+    images: list[str] = Field(default_factory=list)
+    photo_ids: list[str] = Field(default_factory=list)
+    files: list[str] = Field(default_factory=list)
     word_report: bool = False
     smart_folders: list[str] | None = Field(default=None, max_length=10)
     memory_enabled: bool | None = None
@@ -115,6 +116,13 @@ class ChatRequest(StrictModel):
     contract_team: ContractTeamSelection | None = None
     legal_practice: PracticeRequest | None = None
     garant_browser: bool = False
+
+    @field_validator('files', 'photo_ids')
+    @classmethod
+    def distinct_file_references(cls, values):
+        # A library item should appear once in the prompt and resumed jobs.
+        # Distinct documents may share a name.
+        return list(dict.fromkeys(values))
 
     @field_validator('selected_guides')
     @classmethod
@@ -685,7 +693,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.exchange import register_exchange
     register_exchange(app, service, registry_lock, tests_lock)
 
-    async def upload_office_binary(request, name):
+    async def upload_office_binary(request, name, *, reuse):
         async with office_upload_slots:
             with TemporaryFile() as upload:
                 received = 0
@@ -696,7 +704,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     if chunk:
                         await run_in_threadpool(upload.write, chunk)
                 store = await run_in_threadpool(OfficeFiles, service.root)
-                return await run_in_threadpool(store.save_stream, name, upload)
+                return await run_in_threadpool(store.save_stream, name, upload, reuse=reuse)
 
     async def upload_office_json(request):
         body = bytearray()
@@ -711,7 +719,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         except (ValueError, KeyError, TypeError):
             raise OfficeFileError('Нужны имя файла и содержимое base64') from None
         # ZIP/XML parsing runs outside the event loop.
-        return await asyncio.to_thread(OfficeFiles(service.root).save,name,data)
+        return await asyncio.to_thread(OfficeFiles(service.root).save, name, data, reuse=True)
 
     async def receive_office_upload(request, *, word=False):
         started = time.monotonic()
@@ -739,7 +747,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     raise OfficeFileError('Имя файла передано в неверной кодировке') from None
                 if word and not name.lower().endswith('.docx'):
                     raise OfficeFileError('Требуется файл DOCX')
-                return await upload_office_binary(request, name)
+                return await upload_office_binary(request, name, reuse=not word)
             return await upload_office_json(request)
         except OfficeFileError as exc:
             status, reason = 400, str(exc)
@@ -786,6 +794,25 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             if info['extension'] not in IMAGE_MIME:
                 raise HTTPException(404, 'Превью доступно для изображений')
             return image_preview(stream, info['extension'])
+
+    def chat_photo_sources(root, ids):
+        store = OfficeFiles(root)
+        generated = set()
+        try:
+            uploads = store.info_many(ids)
+        except ValueError:
+            # Generated images live outside the upload catalogue. Resolve mixed
+            # selections against the same user's two stores, including trash checks.
+            uploads = []
+            for key in ids:
+                try:
+                    uploads.append(store.info(key))
+                except ValueError:
+                    image_path(root, key)
+                    generated.add(key)
+        if any(photo['extension'] not in IMAGE_MIME for photo in uploads):
+            raise ValueError('К сообщению можно прикрепить только фотографии из своего пространства.')
+        return store, generated
 
     @app.get('/api/files/{file_id}/preview')
     def preview_photo(file_id: str):
@@ -850,7 +877,6 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.get('/api/images/{file_id}')
     def download_image(file_id: str):
-        from superagent.integrations.model_media import image_path
         return FileResponse(image_path(service.root,file_id),media_type='image/png',headers={'Cache-Control':'private, no-store'})
 
     @app.get('/api/knowledge')
@@ -1260,7 +1286,6 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             shared = service.registry.shared_store
             privacy = workspace_policy(service,auth,providers)
             return {"model_policy":privacy, "current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
-                    "chat_photo_limit": CHAT_PHOTO_LIMIT,
                     "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "starter_guides": starter_catalog(),
@@ -1751,21 +1776,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         photo_store = None
         generated_photos = set()
         if draft.photo_ids:
-            photo_store = OfficeFiles(service.root)
-            for photo_id in draft.photo_ids:
-                try:
-                    photo = photo_store.info(photo_id)
-                except ValueError:
-                    from superagent.integrations.model_media import image_path
-                    image_path(service.root, photo_id)
-                    generated_photos.add(photo_id)
-                    continue
-                if photo['extension'] not in IMAGE_MIME:
-                    raise ValueError('К сообщению можно прикрепить только фотографии из своего пространства.')
+            photo_store, generated_photos = await run_in_threadpool(chat_photo_sources, service.root, draft.photo_ids)
         attached = []
         if draft.files:
-            store=OfficeFiles(service.root)
-            attached=[store.info(file_id) for file_id in draft.files]
+            store = OfficeFiles(service.root)
+            attached = await run_in_threadpool(store.info_many, draft.files)
             if not recovery or not recovery.restored:
                 draft.message+='\n\nПрикреплённые файлы (для чтения используй office_read):\n'+json.dumps([{'file_id':f['id'],'name':f['name']} for f in attached],ensure_ascii=False)
         if draft.developer_template:
@@ -1995,8 +2010,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                             bind_project(service, draft)
                         if draft.files:
                             store = OfficeFiles(service.root)
-                            for file_id in draft.files:
-                                store.path(file_id)
+                            store.info_many(draft.files, require_files=True)
                     job.begin()
                 access = model_policy.request_policy(service.config)
                 if masked_document and access.mode != 'normal':
@@ -2013,6 +2027,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 images = draft.images
                 if photo_store is not None:
                     images = []
+                    preview_bytes = 0
                     for photo_id in draft.photo_ids:
                         if cancellation.is_set():
                             return
@@ -2021,6 +2036,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                                 preview = image_preview(stream, 'png')
                         else:
                             preview = photo_preview(photo_store, photo_id)
+                        preview_bytes += len(preview)
+                        if preview_bytes > CHAT_PREVIEWS_MAX_BYTES:
+                            raise ValueError('Общий размер превью фотографий превышает 3,6 МБ. Разделите фото на несколько сообщений.')
                         images.append('data:image/jpeg;base64,' + base64.b64encode(preview).decode('ascii'))
                 take = events.take_clarification if clarify else None
                 if masked_document:

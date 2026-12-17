@@ -3,7 +3,8 @@ import {ArchiveRestore, ArrowUpRight, Check, ChevronDown, Download, FileDiff, Fi
   FileText, FolderOpen, Info, MessageSquarePlus, Presentation, Search, Trash2, Upload, X} from 'lucide-react';
 import ResultPanel from './ResultPanel';
 import {CompareFiles} from './FileVersions';
-import {WORKSPACE_FILE_ACCEPT, imagePreviewUrl, isImageFile, uploadOfficeFile} from './officeUpload';
+import {WORKSPACE_FILE_ACCEPT, imagePreviewUrl, isImageFile, libraryIndex, uploadOfficeFile} from './officeUpload';
+import {privateCompatible} from './chat-documents';
 
 const groups = [
   ['word','Документы',FileText,'doc docx dot dotx odt ott fodt rtf txt'],
@@ -16,7 +17,7 @@ const group = file=>groups.find(row=>row[3].split(' ').includes(file.extension))
 const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric', month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
 const size = n=>n<1024?n+' Б':n<1048576?Math.ceil(n/1024)+' КБ':(n/1048576).toFixed(1)+' МБ';
 const url = file=>file.generated?'/api/images/'+file.id:'/api/files/'+file.id+'/download';
-const attachment = file=>({id:file.id,name:file.name,extension:file.extension,generated:file.generated,url:url(file)});
+const attachment = file=>({id:file.id,name:file.name,extension:file.extension,size:file.size,sha256:file.sha256,generated:file.generated,url:url(file)});
 const stateLabels = {running:'В работе',queued:'В очереди',waiting:'Ждёт согласования',done:'Завершён',error:'Ошибка',
   partial:'Частично готов',interrupted:'Прерван',cancelled:'Остановлен'};
 
@@ -51,7 +52,7 @@ function Details({file,original,onOpen,display}) {
   </div>;
 }
 
-function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProject}) {
+function Catalog({api,display,onOpen,onAttach,onClose,picker,privateMode,notify,initialProject}) {
   const [rows,setRows]=useState(null), [error,setError]=useState(''), [pending,setPending]=useState('');
   const [tab,setTab]=useState('all'), [query,setQuery]=useState(''), [kind,setKind]=useState(''), [project,setProject]=useState(initialProject?.id||'');
   const [expanded,setExpanded]=useState(''), [preview,setPreview]=useState(null), [move,setMove]=useState(null);
@@ -62,7 +63,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
     setRows(await api('/file-library',{cache:'no-store'}));
   }
   useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
-  const list=rows||[], trash=tab==='trash';
+  const list=privateMode?(rows||[]).filter(privateCompatible):rows||[], trash=tab==='trash';
   const live=list.filter(f=>!f.trashed);
   const tabs=[['all','Все',live.length],['input','Исходники',live.filter(f=>!f.result).length],
     ['result','Результаты',live.filter(f=>f.result).length]];
@@ -73,7 +74,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
   const terms=query.trim().toLowerCase().split(/\s+/);
   const visible=list.filter(f=>{
     if(!!f.trashed!==trash||(tab==='input'&&f.result)||(tab==='result'&&!f.result))return false;
-    if(kind&&kind!==group(f)[0]||project&&!f.projects.some(p=>p.id===project))return false;
+    if(kind&&kind!==(privateMode?f.extension:group(f)[0])||project&&!f.projects.some(p=>p.id===project))return false;
     const search=[f.name,f.author,author(f,display)||'',...f.folders,...f.projects.map(p=>p.title),
       ...f.dialogs.map(d=>d.title),...f.runs.map(r=>r.title)].join(' ').toLowerCase();
     return terms.every(t=>search.includes(t));
@@ -88,11 +89,18 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
     e.target.value='';
     if(!files.length)return;
     const errors=[];
-    for(const [i,file] of files.entries()){
-      setPending('Загрузка · '+(i+1)+' из '+files.length);
-      try {await uploadOfficeFile(file);}
-      catch(e){errors.push(file.name+' — '+e.message);}
-    }
+    setPending('Сверяю с библиотекой…');
+    setError('');
+    let reused=0;
+    try {
+      const index=await libraryIndex();
+      for(const [i,file] of files.entries()){
+        setPending('Загрузка · '+(i+1)+' из '+files.length);
+        try {if((await uploadOfficeFile(file,undefined,index)).reused)reused++;}
+        catch(e){errors.push(file.name+' — '+e.message);}
+      }
+      if(reused)notify('Уже в библиотеке · '+reused+' · Копии не создавались');
+    }catch(e){errors.push(e.message);}
     reset();setTab('all');
     try {await reload();}catch(e){errors.push(e.message);}
     setPending('');setError(errors.join(' '));
@@ -121,7 +129,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
   return <section className={'studio vault'+(picker?' vault-picker':'')}>
     <div className="studio-row studio-heading">
       <div className="studio-id"><span><Files size={24}/></span><div><h1>{picker?'Из библиотеки':'Мои файлы'}</h1>
-        <small>{picker?'Выберите документы и фотографии для запроса':'Загрузки и результаты работы агентов'}</small></div></div>
+        <small>{privateMode?'Для приватного запроса · TXT или DOCX до 30 МиБ':picker?'Выберите документы и фотографии для запроса':'Загрузки и результаты работы агентов'}</small></div></div>
       {picker?<button className="vault-action" type="button" onClick={onClose} aria-label="Закрыть библиотеку"><X size={20}/></button>:
         <div className="vault-controls">
           <button type="button" className="button secondary vault-compare" aria-label="Сравнить документы" title="Сравнить документы"
@@ -137,7 +145,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
       <label><Search size={17}/><input aria-label="Поиск файлов" type="search" placeholder="Название, проект, агент или диалог"
         value={query} onChange={e=>{setQuery(e.target.value);setLimit(30);}}/></label>
       <select aria-label="Формат" value={kind} onChange={e=>setKind(e.target.value)}>
-        <option value="">Все форматы</option>{groups.map(([id,text])=><option key={id} value={id}>{text}</option>)}</select>
+        <option value="">Все форматы</option>{(privateMode?[['docx','DOCX'],['txt','TXT']]:groups).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select>
       {!!projects.size&&<select aria-label="Проект" value={project} onChange={e=>setProject(e.target.value)}>
         <option value="">Все проекты</option>{Array.from(projects,([id,title])=><option key={id} value={id}>{title}</option>)}</select>}
     </div>
@@ -147,7 +155,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,notify,initialProje
     {pending&&<p role="status">{pending}</p>}
     <div className="vault-list">
       {!rows&&!error?<p role="status">Загружаю библиотеку…</p>:!visible.length?<div className="vault-empty">
-        <FolderOpen size={34}/><h2>{query||kind||project?'Ничего не найдено':trash?'Корзина пуста':'Здесь пока нет файлов'}</h2>
+        <FolderOpen size={34}/><h2>{query||kind||project?'Ничего не найдено':trash?'Корзина пуста':privateMode?'Нет подходящих TXT или DOCX':'Здесь пока нет файлов'}</h2>
         {(query||kind||project)?<button type="button" onClick={reset}>Сбросить фильтры</button>:!trash&&<small>Загрузите файл или создайте документ с агентом.</small>}
       </div>:visible.slice(0,limit).map(file=>{
         const [type,,Icon]=group(file), open=expanded===file.id, selected=chosen.includes(file);

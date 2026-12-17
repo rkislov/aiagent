@@ -67,10 +67,9 @@ export async function documentText(file) {
 }
 
 export function validatePrivateFiles(files) {
-  if (files.length > 12) throw Error('В приватном режиме можно прикрепить до 12 файлов.');
   for (const file of files) {
     if (!file || !/\.(txt|docx)$/i.test(file.name) || typeof file.arrayBuffer !== 'function')
-      throw Error('В приватном режиме прикрепите TXT или DOCX с этого компьютера.');
+      throw Error('В приватном режиме прикрепите TXT или DOCX.');
     if (file.size > 30 * 1024 * 1024) throw Error('Размер документа превышает 30 МиБ.');
   }
 }
@@ -92,13 +91,15 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
   const texts = context ? ['Предыдущие сообщения\n'+context] : [];
+  let total = texts[0]?.length || 0;
   const links = new Set();
   for (const [index,file] of files.entries()) {
     signal.throwIfAborted();
     const part = parts?.[index] ?? await documentText(file);
     if (!part.text.trim()) throw Error('Один из документов пуст.');
     texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());
-    if (texts.join('\n\n').length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+    total += texts.at(-1).length + (texts.length>1 ? 2 : 0);
+    if (total > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();

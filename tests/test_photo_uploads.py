@@ -57,8 +57,9 @@ def test_photo_upload_preserves_original_and_allows_private_preview_and_folder_r
             assert member.get(file['url']).status_code == 400
             photos.append(file['id'])
 
-        assert owner.post(folder_files, json={'files': photos}).is_success
-        assert [f['id'] for f in owner.get(folder_files).json()['files']] == photos
+        assert photos[1] == photos[2]  # The same JPEG was uploaded as .jpeg and .jpg.
+        assert owner.post(folder_files, json={'files': photos * 21}).is_success
+        assert [f['id'] for f in owner.get(folder_files).json()['files']] == list(dict.fromkeys(photos))
         assert member.get(folder_files).status_code == 400
         with auth.connect() as db:
             user_id, = db.execute("SELECT id FROM users WHERE username='owner'").fetchone()
@@ -94,9 +95,8 @@ def test_chat_sends_a_full_batch_of_private_photos_in_order(platform, monkeypatc
     with TestClient(create_app(platform), base_url='https://localhost') as owner, TestClient(create_app(platform), base_url='https://localhost') as member:
         login(owner, 'owner', 'long-owner-password')
         login(member, 'member', 'long-member-password')
-        limit = owner.get('/api/workspace').json()['chat_photo_limit']
-        assert limit == 12
-        sizes = [(40+index, 52) for index in range(limit)]
+        assert owner.get('/api/workspace').json().get('chat_photo_limit') is None
+        sizes = [(40+index, 52) for index in range(16)]
         photo_ids = []
         for index, size in enumerate(sizes):
             with io.BytesIO() as data, Image.new('RGB', size, 'white') as image:
@@ -108,13 +108,22 @@ def test_chat_sends_a_full_batch_of_private_photos_in_order(platform, monkeypatc
             assert upload.is_success
             photo_ids.append(upload.json()['id'])
 
-        draft = {'conversation': True, 'model': 'openai:vision', 'message': 'Проверь фото', 'photo_ids': photo_ids}
+        draft = {'conversation': True, 'model': 'openai:vision', 'message': 'Проверь фото', 'photo_ids': photo_ids * 2}
         assert member.post('/api/chat', json=draft).status_code == 400
-        assert owner.post('/api/chat', json={**draft, 'photo_ids': photo_ids+[photo_ids[0]]}).status_code == 422
         response = owner.post('/api/chat', json=draft)
         assert response.is_success
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
         assert events[-1]['content'] == 'Фотографии просмотрены.'
         assert received == sizes
         history = owner.get(f"/api/conversations/{events[-1]['session_id']}").json()
-        assert len(history[0]['content']) == limit+1
+        assert len(history[0]['content']) == len(sizes) + 1
+
+        # A combined byte budget is enforced before calling the model. Each
+        # individual preview fits here, but the pair is one byte over budget.
+        total = sum(len(owner.get(f'/api/files/{key}/preview').content) for key in photo_ids[:2])
+        monkeypatch.setattr('superagent.web.app.CHAT_PREVIEWS_MAX_BYTES', total - 1)
+        received.clear()
+        rejected = owner.post('/api/chat', json={**draft, 'photo_ids': photo_ids[:2]})
+        errors = [json.loads(line[6:]) for line in rejected.text.splitlines() if line.startswith('data: ')]
+        assert errors[-1]['type'] == 'error' and 'размер превью' in errors[-1]['error']
+        assert not received

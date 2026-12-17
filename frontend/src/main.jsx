@@ -61,6 +61,7 @@ import PrivateAnswer from './PrivateAnswer';
 import {RouteReceipt} from './AutoRouting';
 import {routeFromEvent} from './route-status';
 import {privateChat} from './private-chat';
+import {privateCompatible, privateDocument, publishDocuments} from './chat-documents';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity, ArrowRight, BarChart3, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, FolderOpen, History, Loader2, Mail, MessageSquare, Plus, Settings2, ShieldCheck, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
@@ -194,14 +195,16 @@ function App({accountMenu}) {
       .catch(error => {if (!controller.signal.aborted) {setPrivacyConnection(null); reportError(error);}});
     return () => controller.abort();
   }, [page, privateMode, localOnly, projectQuery]);
-  function togglePrivacy(enabled) {
+  function togglePrivacy(enabled, hasDocuments=false) {
     if (requiredPrivacy) return;
     if (busy || courtRequest) return;
     if (enabled && clientDraft?.context) {
       reportError(Error('Уберите письмо или код из задания перед включением приватного режима.'));
       return;
     }
-    if (!enabled && input.trim() && !window.confirm('Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
+    if (!enabled && (hasDocuments||input.trim()) && !window.confirm(hasDocuments?
+      'Перейти в обычный чат? При отправке новые документы загрузятся в библиотеку, запрос и вложения будут доступны без обезличивания.':
+      'Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
     if(!allowCloseEditor())return;
     setError('');
     setResultPanel(null);
@@ -831,7 +834,7 @@ function App({accountMenu}) {
     pauseQueues();
     run.stopRequested = true;
     setStopping(true);
-    if (run.private) run.controller.abort();
+    if (run.private || run.uploading) run.controller.abort();
     if (run.id) void requestStop(run);
   }
   async function sendPrivate(task, files) {
@@ -848,7 +851,7 @@ function App({accountMenu}) {
       text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
     try {
       const result = await privateChat({
-        api, run, task, reasoning, routing, localOnly, projectId:project?.id, files: files.map(file => file.local), model: plainModel,
+        api, run, task, reasoning, routing, localOnly, projectId:project?.id, files: files.map(file => privateDocument(file,run.controller.signal)), model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         onRoute: receipt => {
           run.routing=receipt;
@@ -979,6 +982,15 @@ function App({accountMenu}) {
       }
     };
     try {
+      if (files.some(file=>file.pending)) {
+        run.uploading = true;
+        const prepared = await publishDocuments(files,team,run.controller.signal,(i,n)=>resetActivity(['Готовлю документы · '+i+' из '+n]));
+        run.controller.signal.throwIfAborted();
+        run.uploading = false;
+        files = prepared.files;
+        team = prepared.team;
+        resetActivity(team?[]:['thinking']);
+      }
       const {job, stream} = await startChat({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
         project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
         ...(turnRoute&&!legalPractice ? {routing:turnRoute} : {}),
@@ -1136,11 +1148,12 @@ function App({accountMenu}) {
         <FileLibrary api={api} display={display} notify={notify} initialProject={automationPreset?.fileProject}
         onOpen={item=>{if(!input.trim()||confirm('Заменить текущий черновик и открыть диалог?'))openSession(item);}}
         onAttach={files=>{
+          if(privateMode&&files.some(f=>!privateCompatible(f)))throw Error('Для приватного чата выберите TXT или DOCX до 30 МиБ.');
           if(input.trim()&&!confirm('Заменить текущий черновик новым диалогом с файлом?'))return;
-          clearChat();setTrialFiles(files);requestAnimationFrame(()=>messageField.current?.focus());
+          clearChat();setPrivateMode(privateMode);setTrialFiles(files);requestAnimationFrame(()=>messageField.current?.focus());
         }}/>
       </div>}
-      {page==='chat'&&filePicker&&!privateMode&&<FileLibrary picker api={api} display={display} onClose={()=>setFilePicker(false)}
+      {page==='chat'&&filePicker&&<FileLibrary picker privateMode={privateMode} api={api} display={display} onClose={()=>setFilePicker(false)}
         onAttach={files=>{
           if(!quoteRef.current)throw Error('Откройте диалог заново.');
           quoteRef.current.attachLibrary(files);setFilePicker(false);requestAnimationFrame(()=>messageField.current?.focus());
@@ -1239,7 +1252,7 @@ function App({accountMenu}) {
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
           onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
           web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy}
-          input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea} photoLimit={workspace.chat_photo_limit}
+          input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea}
           busy={busy || !!courtRequest} agent={privateMode ? {name:'privacy',model:plainModel} : agent}
           availableAgents={availableAgents} onAgent={chooseAgent} plainModel={plainModel}
           api={api} guides={[...(workspace.guides||[]),...(workspace.starter_guides||[])]}

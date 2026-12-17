@@ -26,7 +26,13 @@ def test_images_are_validated_and_bounded():
     assert ChatRequest(agent='office_assistant',message='look',images=[image]).images==[image]
     for invalid in ['https://127.0.0.1/private', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,aGVsbG8=', 'data:image/png;base64,'+'a'*400101]:
         with pytest.raises(ValidationError):ChatRequest(agent='office_assistant',message='look',images=[invalid])
-    with pytest.raises(ValidationError):ChatRequest(agent='office_assistant',message='look',images=[image]*5)
+    assert ChatRequest(message='look', images=[image]*5).images == [image]*5
+    data = io.BytesIO()
+    Image.new('RGB', (300, 300), 'red').save(data, format='PNG', compress_level=0)
+    large = 'data:image/png;base64,' + base64.b64encode(data.getvalue()).decode()
+    assert len(ChatRequest(message='look', images=[large]*4).images) == 4
+    with pytest.raises(ValidationError, match='размер фотографий'):
+        ChatRequest(message='look', images=[large]*5)
 
 
 def test_multimodal_message_persisted_and_converted(platform):

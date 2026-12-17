@@ -161,6 +161,7 @@ class OfficeFiles:
         if self.db.is_symlink():raise ValueError('Недопустимая база документов')
         with self.connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,name TEXT,extension TEXT,size INTEGER,sha256 TEXT,created REAL,source TEXT)')
+            db.execute('CREATE INDEX IF NOT EXISTS files_digest ON files(sha256, created DESC)')
             db.execute('''CREATE TABLE IF NOT EXISTS file_trash(
                 file TEXT PRIMARY KEY, trashed REAL NOT NULL, folders TEXT NOT NULL)''')
             db.execute('''CREATE TABLE IF NOT EXISTS analysis(
@@ -173,10 +174,33 @@ class OfficeFiles:
         return db
 
     def info(self,file_id):
-        if not isinstance(file_id,str) or not re.fullmatch('[a-f0-9]{32}',file_id):raise ValueError('Недопустимый ID файла')
-        with self.connect() as db:row=db.execute('SELECT * FROM files WHERE id=? AND id NOT IN (SELECT file FROM file_trash)',(file_id,)).fetchone()
-        if row is None:raise ValueError('Файл не найден в вашем пространстве')
+        return self.info_many([file_id])[0]
+
+    @staticmethod
+    def _info(row):
         return {**dict(row),'url':'/api/files/'+row['id']+'/download'}
+
+    def info_many(self, file_ids, *, require_files=False):
+        ids = list(file_ids)
+        if not ids:
+            return []
+        if any(not isinstance(key, str) or not re.fullmatch('[a-f0-9]{32}', key) for key in ids):
+            raise ValueError('Недопустимый ID файла')
+        found = {}
+        with self.connect() as db:
+            db.execute('BEGIN')
+            for start in range(0, len(ids), 500):
+                batch = ids[start:start+500]
+                marks = ','.join('?' for _ in batch)
+                rows = db.execute(f'''SELECT * FROM files WHERE id IN ({marks})
+                                      AND id NOT IN (SELECT file FROM file_trash)''', batch)
+                found.update((row['id'], row) for row in rows)
+        if any(key not in found for key in ids):
+            raise ValueError('Файл не найден в вашем пространстве')
+        if require_files:
+            for row in found.values():
+                self._path(row)
+        return [self._info(found[key]) for key in ids]
 
     def path(self,file_id):
         return self._path(self.info(file_id))
@@ -235,12 +259,46 @@ class OfficeFiles:
         with self.connect() as db:
             rows = db.execute('''SELECT * FROM files WHERE id NOT IN (SELECT file FROM file_trash)
                                  ORDER BY created DESC LIMIT 100''')
-            return [{**dict(row), 'url': '/api/files/'+row['id']+'/download'} for row in rows]
+            return [self._info(row) for row in rows]
 
-    def save(self,name,data,source=''):
-        return self.save_stream(name, io.BytesIO(data), source)
+    def fingerprints(self):
+        """Return the active user's full upload index, independent of the recent files list."""
+        with self.connect() as db:
+            rows = db.execute('''SELECT id,sha256,extension,size,name,created FROM files
+                                 WHERE id NOT IN (SELECT file FROM file_trash)
+                                 ORDER BY created DESC, rowid DESC''').fetchall()
+        fields = ('id', 'sha256', 'extension', 'size', 'name')
+        return [{key: row[key] for key in fields} for row in rows if self._intact(row)]
 
-    def save_stream(self,name,stream,source=''):
+    def _intact(self, row, *, verify=False):
+        try:
+            path = self._path(row)
+            stat = path.stat()
+            if stat.st_size != row['size']:
+                return False
+            # Library files are immutable. Recheck a changed file before advertising
+            # its digest, and always verify the bytes when reusing an upload.
+            if not verify and stat.st_mtime <= row['created']:
+                return True
+            with path.open('rb') as stored:
+                return hashlib.file_digest(stored, 'sha256').hexdigest() == row['sha256']
+        except (OSError, ValueError):
+            return False
+
+    def _matching_file(self, db, extension, size, sha256):
+        formats = ('jpg', 'jpeg') if extension in ('jpg', 'jpeg') else (extension,)
+        rows = db.execute('''SELECT * FROM files WHERE sha256=? AND size=?
+                             AND id NOT IN (SELECT file FROM file_trash)
+                             ORDER BY created DESC, rowid DESC''', (sha256, size))
+        for row in rows:
+            if row['extension'] in formats and self._intact(row, verify=True):
+                return {**self._info(row), 'reused': True}
+        return None
+
+    def save(self,name,data,source='', *, reuse=False):
+        return self.save_stream(name, io.BytesIO(data), source, reuse=reuse)
+
+    def save_stream(self,name,stream,source='', *, reuse=False):
         if not isinstance(name,str) or len(name)>180 or any(c in name for c in '/\\\r\n\x00') or not name.strip():
             raise OfficeFileError('Укажите имя файла без каталогов (до 180 символов)')
         extension=Path(name).suffix.lstrip('.').lower()
@@ -248,21 +306,27 @@ class OfficeFiles:
         stream.seek(0)
         _check_package(stream, size, extension)
         stream.seek(0)
-        digest = hashlib.sha256()
+        # Uploads are staged in a private temporary stream. Hash before taking the write lock.
+        digest = hashlib.file_digest(stream, 'sha256') if reuse else hashlib.sha256()
+        stream.seek(0)
         file_id=uuid4().hex
         path=self.directory/(file_id+'.'+extension)
         try:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                count,used=db.execute('SELECT count(*),coalesce(sum(size),0) FROM files').fetchone()
-                if count >= 500:
-                    raise OfficeFileError('В хранилище уже 500 документов')
+                # Check under the same lock as insertion so concurrent uploads share one ID.
+                if reuse:
+                    match = self._matching_file(db, extension, size, digest.hexdigest())
+                    if match:
+                        return match
+                used, = db.execute('SELECT coalesce(sum(size),0) FROM files').fetchone()
                 if used + size > MAX_STORAGE_BYTES:
                     raise OfficeFileError('При загрузке будет превышен объём личного хранилища в 1 ГиБ')
                 with path.open('xb') as handle:
                     path.chmod(0o600)
                     while chunk := stream.read(COPY_CHUNK_SIZE):
-                        digest.update(chunk)
+                        if not reuse:
+                            digest.update(chunk)
                         handle.write(chunk)
                 db.execute('INSERT INTO files VALUES(?,?,?,?,?,?,?)',(file_id,name,extension,size,digest.hexdigest(),time.time(),source))
         except Exception:

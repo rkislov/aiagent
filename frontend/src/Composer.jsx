@@ -19,7 +19,8 @@ import {audioSize, audioDuration} from './audio-progress';
 import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
-import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, uploadOfficeFile, validateOfficeFile} from './officeUpload';
+import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload';
+import {mergeAttachments, privateCompatible} from './chat-documents';
 import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -80,7 +81,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,photoLimit=4,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -93,6 +94,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const [images,setImages]=useState(()=>initialFiles.filter(isImageFile));
  const [files,setFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
  const [loading,setLoading]=useState(false);
+ const [fileProgress,setFileProgress]=useState('');
  const [dragging,setDragging]=useState(false);
  const [format,setFormat]=useState(null);
  const artifactKind=allowArtifacts&&!privateMode?format:null;
@@ -127,13 +129,13 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const privateBlocked=policyEmpty||(privateMode&&!privacyModel);
  function togglePrivacy(){
   if(loading||busy||dictating)return;
-  if(images.length||files.length){
-   reportError(Error(privateMode?'Уберите локальные документы перед отключением приватного режима.':'Эти вложения уже загружены на сервер. Уберите их, включите приватный режим и прикрепите оригиналы заново.'));
+  if(!privateMode&&(images.length||files.some(file=>!privateCompatible(file)))){
+   reportError(Error('Приватный режим поддерживает TXT и DOCX до 30 МиБ. Уберите остальные вложения.'));
    return;
   }
   if(audioPending&&!window.confirm('При смене режима закроются карточки аудио. Вставленный в сообщение текст останется. Продолжить?'))return;
   setTeam(false);
-  onPrivacy(!privateMode);
+  onPrivacy(!privateMode,!!files.length);
  }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
@@ -152,23 +154,19 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  useEffect(()=>{if(privateMode||!folderPicker||locked)setChoosingFolders(false);},[privateMode,folderPicker,locked]);
  React.useImperativeHandle(quoteRef,()=>({
   attachLibrary(selected){
-    if(loading||busy||dictating||privateMode)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
-    const fresh=selected.filter(file=>![...files,...images].some(item=>item.id===file.id));
-    if(!fresh.length)throw Error('Выбранные файлы уже прикреплены.');
-    const photos=fresh.filter(isImageFile), documents=fresh.filter(f=>!isImageFile(f));
+    if(loading||busy||dictating)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
+    if(privateMode&&selected.some(f=>!privateCompatible(f)))throw Error('Выберите TXT или DOCX до 30 МиБ.');
+    const photos=selected.filter(isImageFile), documents=selected.filter(f=>!isImageFile(f));
     if(team&&photos.length)throw Error('Для командной проверки выберите документы без фотографий.');
-    if(files.length+documents.length>4)throw Error('Можно прикрепить до четырёх документов.');
-    if(images.length+photos.length>photoLimit)throw Error('Лимит фотографий в сообщении — '+photoLimit);
-    setImages(current=>[...current,...photos]);
-    setFiles(current=>[...current,...documents]);
+    setImages(current=>mergeAttachments(current,photos));
+    setFiles(current=>mergeAttachments(current,documents));
   },
   hasDraft:()=>!!(loading||dictating||files.length||images.length||transcripts.length||artifactKind||selectedGuides.length),
   insert(text,file,page){
    if(loading||busy||dictating){reportError(Error('Дождитесь завершения текущего действия.'));return false;}
    if(file&&privateMode){reportError(Error('В приватный запрос можно добавить только локальный документ.'));return false;}
    if(file&&!files.some(item=>item.id===file.id)){
-     if(files.length>=4){reportError(Error('Уберите один документ, чтобы добавить выбранный файл.'));return false;}
-     setFiles(current=>[...current,file]);
+     setFiles(current=>mergeAttachments(current,[file]));
      setWordReport(false);
    }
    setInput(current=>quoteResult(current,text,file,page));
@@ -209,31 +207,30 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  },[dictating,draft]);
  const addDocuments=useCallback(async selected=>{
   if(!selected.length)return;
-  if(privateMode){
-   try{
-    validatePrivateFiles([...files.map(item=>item.local), ...selected]);
-    const added=selected.map(file=>({name:file.name,id:crypto.randomUUID(),local:file}));
-    setFiles(current=>[...current,...added]);
-   }catch(error){reportError(error);}
-   return;
-  }
-  const photoCount=selected.filter(isImageFile).length;
-  if(team&&photoCount){reportError(Error('Для командной проверки прикрепите документы без фотографий'));return;}
-  if(images.length+photoCount>photoLimit){reportError(Error(`Лимит фотографий в одном сообщении — ${photoLimit}`));return;}
-  if(files.length+selected.length-photoCount>4){reportError(Error('До четырёх документов в сообщении'));return;}
   const signal=lifetime.current.signal;
-  const errors=[];
-  for(const file of selected){
-   try {
-    validateOfficeFile(file);
-    const uploaded=await uploadOfficeFile(file,signal);
-    if(signal.aborted)return;
-    if(isImageFile(uploaded))setImages(current=>[...current,uploaded]);
-    else setFiles(current=>[...current,uploaded]);
-   }catch(error){if(signal.aborted)return;errors.push(`${file.name}: ${error.message}`);}
-  }
-  if(errors.length)reportError(Error(errors.join('\n')));
- },[team,images.length,files,photoLimit,reportError,privateMode]);
+  const errors=[],documents=[],photos=[];
+  try {
+   if(team&&selected.some(isImageFile))throw Error('Для командной проверки прикрепите документы без фотографий.');
+   const index=await libraryIndex(signal).catch(error=>{
+    if(!privateMode||signal.aborted)throw error;
+    return new Map(); // An offline lookup must never trigger an upload.
+   });
+   for(const [i,file] of selected.entries()){
+    if(signal.aborted||privateMode!==privateAudio.current)return;
+    setFileProgress('Проверяю файлы · '+(i+1)+' из '+selected.length);
+    try {
+     if(privateMode)validatePrivateFiles([file]);
+     if(!privateMode&&isImageFile(file))photos.push(await uploadOfficeFile(file,signal,index));
+     else documents.push(await stageFile(file,index,signal));
+    } catch(error){if(signal.aborted)return;errors.push(file.name+' — '+error.message);}
+   }
+   if(signal.aborted||privateMode!==privateAudio.current)return;
+   if(photos.length)setImages(current=>mergeAttachments(current,photos));
+   if(documents.length)setFiles(current=>mergeAttachments(current,documents));
+   if(errors.length)reportError(Error(errors.join('\n')));
+  }catch(error){if(!signal.aborted)reportError(error);}
+  finally{if(!signal.aborted)setFileProgress('');}
+ },[team,reportError,privateMode]);
 
  const addAttachments=useCallback(async (selected,audioOnly=false,retry=null)=>{
   if(!selected.length||busy||uploading.current)return;
@@ -390,15 +387,15 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   </div>}
   {!enqueue&&!!files.length&&<div className="document-previews">
    {files.map(file=><span key={file.id}>
-    <FileText size={17} aria-hidden="true"/>
-    {file.local?<span title={file.name}>{file.name}</span>:<a href={file.url} title={file.name}>{file.name}</a>}
-    <button disabled={privateMode&&busy} type="button" aria-label={'Убрать '+file.name} onClick={()=>{
+    {file.reused?<Files size={17} aria-label="Из библиотеки" aria-hidden={false}/>:<FileText size={17} aria-hidden="true"/>}
+    {file.pending||privateMode?<span title={file.name}>{file.name}</span>:<a href={file.url} title={file.name}>{file.name}</a>}
+    <button disabled={busy||loading} type="button" aria-label={'Убрать '+file.name} onClick={()=>{
       setFiles(current=>current.filter(f=>f.id!==file.id));
       if(initialFiles.some(f=>f.id===file.id))onRemoveInitial?.(file.id);
     }}><X size={14}/></button>
    </span>)}
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
-   {!privateMode&&!team&&<small className="muted text-xs">После отправки модель сможет прочитать вложения.</small>}
+   <small className="muted text-xs" role="status">Документы · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Без загрузки оригиналов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
   </div>}
   {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>
@@ -423,8 +420,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    {!routing&&agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
   </fieldset>}
   {!enqueue&&!!images.length&&<>
-   <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
-   <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
+   <div className="photo-count" role="status">Фото · {images.length}</div>
+   <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img loading="lazy" src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
   </>}
   {showAudioHint&&audioPending&&!enqueue&&<p role="status" className="recording-hint">Вставьте расшифровку в чат или уберите запись крестиком.</p>}
   {!enqueue&&!!transcripts.length&&<div className="recording-results">
@@ -475,13 +472,13 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
    <ComposerAttachments disabled={locked}>
      <button type="button" aria-label="Прикрепить документ" title={privateMode?'TXT или DOCX · до 30 МиБ':`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
-       disabled={busy||loading||files.length>=(privateMode?12:4)} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
-     {!privateMode&&<button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
-       <Files size={17}/>Из библиотеки</button>}
+       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
+     <button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
+       <Files size={17}/>Из библиотеки</button>
      {!privateMode&&folderPicker&&<button type="button" disabled={foldersDisabled} aria-haspopup="dialog"
        onClick={()=>setChoosingFolders(true)}><FolderOpen size={17}/>Умная папка</button>}
-     {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
-       disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
+     {!privateMode&&<button type="button" aria-label="Прикрепить фото" title="Прикрепить фотографии"
+       disabled={busy||loading||team} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
      <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'На устройстве до 1 часа и 200 МиБ, на сервере до 4 часов'}
        disabled={busy||loading||dictating} onClick={()=>{audioPicker.current?.click();}}>
        <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
@@ -510,7 +507,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     <strong>{dictationStatus[voice]}</strong>
     {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
   </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
-    onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">Подготовка вложений…</div>}
+    onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">{fileProgress||'Подготовка вложений…'}</div>}
  </form>
  {choosingFolders&&!privateMode&&folderPicker&&<ChatFolderPicker picker={folderPicker} disabled={foldersDisabled}
    close={()=>setChoosingFolders(false)} messageField={messageField}/>}
