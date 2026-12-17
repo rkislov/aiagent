@@ -75,8 +75,12 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the pinned private model gets originals. Never pass the draft to analysis.
-export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, pinned, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
+  if (pinned) {
+    files = await pinned.open(signal);
+    parts = pinned.parts;
+  }
   validatePrivateFiles(files);
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
   stage('1/3 · Проверяю приватное подключение');
@@ -91,22 +95,36 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
   const texts = context ? ['Предыдущие сообщения\n'+context] : [];
+  const extracted = [];
   let total = texts[0]?.length || 0;
   const links = new Set();
   for (const [index,file] of files.entries()) {
     signal.throwIfAborted();
     const part = parts?.[index] ?? await documentText(file);
     if (!part.text.trim()) throw Error('Один из документов пуст.');
+    extracted.push(part);
     texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());
     total += texts.at(-1).length + (texts.length>1 ? 2 : 0);
     if (total > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();
+  // Reuse only validated document annotations from this exact trusted connection.
+  // Always detect the new question and generate a fresh set of replacement tokens.
+  const reuse = pinned && files.length && server && !context;
+  const previous = reuse && pinned.annotations?.connection === settings.connection
+    ? pinned.annotations.blocks : null;
+  const blocks = new Map();
   const detect = localOnly ? async () => [] : server ? async text => {
+    const isDocument = reuse && text !== task;
+    if (isDocument && previous?.has(text)) {
+      blocks.set(text, previous.get(text));
+      return previous.get(text);
+    }
     const data = await api('/privacy/redact', {
       ...post({...project, connection: settings.connection, text}), signal, cache: 'no-store', redirect: 'error',
     });
+    if (isDocument) blocks.set(text,data.entities);
     return data.entities;
   } : undefined;
   const redactor = settings.model || settings.localModel || 'браузер';
@@ -116,6 +134,10 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
   signal.throwIfAborted();
   if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
   const {message} = draft.payload();
+  if (pinned && files.length) {
+    pinned.parts = extracted;
+    pinned.annotations = reuse ? {connection:settings.connection,blocks} : undefined;
+  }
   stage('2/3 · Анализ обезличенного текста · ' + (routing ? 'Авто' : model));
   let answer = '', receipt;
   if (analyze) {

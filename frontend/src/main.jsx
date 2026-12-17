@@ -61,7 +61,7 @@ import PrivateAnswer from './PrivateAnswer';
 import {RouteReceipt} from './AutoRouting';
 import {routeFromEvent} from './route-status';
 import {privateChat} from './private-chat';
-import {privateCompatible, privateDocument, publishDocuments} from './chat-documents';
+import {privateCompatible, privateSelection, publishDocuments} from './chat-documents';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity, ArrowRight, BarChart3, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, FolderOpen, History, Loader2, Mail, MessageSquare, Plus, Settings2, ShieldCheck, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
@@ -111,6 +111,7 @@ function App({accountMenu}) {
   const [clientDraft,setClientDraft] = useState(null);
   const [developer,setDeveloper] = useState(null);
   const [trialFiles, setTrialFiles] = useState([]);
+  const [privateFiles, setPrivateFiles] = useState([]);
   const [workspace, setWorkspace] = useState({agents: [], skills: [], guides: [], models: [], errors: {}});
   const [page, setPage] = useState(() => ['google', 'exchange'].includes(new URLSearchParams(location.search).get('cloud')) ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
   const [chatMode,setChatMode]=useState(true),[connected,setConnected]=useState(''),[chatModel,setChatModel]=useState(''),[chatConnections,setChatConnections]=useState(null);
@@ -167,6 +168,9 @@ function App({accountMenu}) {
   const requiredPrivacy = requiredMode !== 'normal';
   const privateMode = requiredPrivacy || privateChoice;
   const localOnly = requiredMode === 'local' || (!requiredPrivacy && privateMode && localChoice);
+  // A private selection belongs to this tab and chat. It must never enter a normal chat request.
+  const pinned = useMemo(()=>privateSelection(privateFiles), [privateFiles, project?.id, requiredMode, localOnly]);
+  useEffect(()=>{if(!privateMode && privateFiles.length)setPrivateFiles([]);},[privateMode,privateFiles]);
   const chatCandidates = (workspace.auto_models || []).filter(row =>
     (!policy?.models || policy.models.includes(row.model)) && (!localOnly || (row.local && row.trusted)));
   const hasLocal = chatCandidates.some(row=>row.local && row.trusted);
@@ -195,15 +199,19 @@ function App({accountMenu}) {
       .catch(error => {if (!controller.signal.aborted) {setPrivacyConnection(null); reportError(error);}});
     return () => controller.abort();
   }, [page, privateMode, localOnly, projectQuery]);
-  function togglePrivacy(enabled, hasDocuments=false) {
+  function loadDraftFiles(files, policy = workspace.model_policy) {
+    if ((policy?.mode || 'normal') !== 'normal') setPrivateFiles(files);
+    else setTrialFiles(files);
+  }
+  function togglePrivacy(enabled, documents) {
     if (requiredPrivacy) return;
     if (busy || courtRequest) return;
     if (enabled && clientDraft?.context) {
       reportError(Error('Уберите письмо или код из задания перед включением приватного режима.'));
       return;
     }
-    if (!enabled && (hasDocuments||input.trim()) && !window.confirm(hasDocuments?
-      'Перейти в обычный чат? При отправке новые документы загрузятся в библиотеку, запрос и вложения будут доступны без обезличивания.':
+    if (!enabled && (documents.length||input.trim()) && !window.confirm(documents.length?
+      'Перейти в обычный чат? Документы открепятся. Текст в поле ввода останется и будет отправлен без обезличивания.':
       'Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
     if(!allowCloseEditor())return;
     setError('');
@@ -211,10 +219,13 @@ function App({accountMenu}) {
     pauseQueues();
     setPrivateMode(enabled);
     if (!enabled) setLocalChoice(false);
-    if (enabled) {setTrialFiles([]); setClientDraft(null);}
+    setPrivateFiles(enabled ? documents : []);
+    setTrialFiles([]);
+    if (enabled) setClientDraft(null);
     setPrivacyConnection(undefined);
     resetActivity();
     messageField.current?.focus();
+    return true;
   }
   const [courtRequest, setCourtRequest] = useState(null);
   const courtUpload = useRef(null);
@@ -379,6 +390,7 @@ function App({accountMenu}) {
   }
   function updateProject(id,row){
     if(!id||project?.id!==id)return;
+    if(!row)setPrivateFiles([]);
     setProject(row);
     setFolderIds(old=>old.filter(key=>row?.folders.includes(key)));
     if(!session)setConnected(row?.agent||'');
@@ -413,7 +425,7 @@ function App({accountMenu}) {
       setClientDraft({source:draft.source, context:draft.context});
       setConnected(draft.agent);
       if (draft.agent.startsWith('shared_')) setChatModel(draft.model);
-      setTrialFiles(draft.files);
+      loadDraftFiles(draft.files, data.model_policy);
       setChatConnections([]);
       setMemoryEnabled(false);
       setInput(draft.message);
@@ -448,6 +460,7 @@ function App({accountMenu}) {
     return true;
   }
   function resetClientDraft() {
+    setPrivateFiles([]);
     setClientDraft(null);
     setDeveloper(null);
     setFocusDraft(false);
@@ -668,7 +681,7 @@ function App({accountMenu}) {
     setConnected(item.name);
     setChatConnections([]);
     setMemoryEnabled(false);
-    setTrialFiles(draft.files);
+    loadDraftFiles(draft.files);
     setInput(draft.message);
   }
 
@@ -837,7 +850,7 @@ function App({accountMenu}) {
     if (run.private || run.uploading) run.controller.abort();
     if (run.id) void requestStop(run);
   }
-  async function sendPrivate(task, files) {
+  async function sendPrivate(task) {
     if (!privacyModel || busy || activeRun.current || budget.blocked) return false;
     const run = {private: true, controller: new AbortController()};
     activeRun.current = run;
@@ -848,10 +861,10 @@ function App({accountMenu}) {
     setRunStarted(Date.now());
     resetActivity();
     setMessages(current => [...current, {id, role: 'user', private: true,
-      text: task + (files.length ? '\n\n' + files.map(file => file.name).join(', ') : '')}]);
+      text: task + (privateFiles.length ? '\n\n' + privateFiles.map(file => file.name).join(', ') : '')}]);
     try {
       const result = await privateChat({
-        api, run, task, reasoning, routing, localOnly, projectId:project?.id, files: files.map(file => privateDocument(file,run.controller.signal)), model: plainModel,
+        api, run, task, reasoning, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         onRoute: receipt => {
           run.routing=receipt;
@@ -1150,7 +1163,9 @@ function App({accountMenu}) {
         onAttach={files=>{
           if(privateMode&&files.some(f=>!privateCompatible(f)))throw Error('Для приватного чата выберите TXT или DOCX до 30 МиБ.');
           if(input.trim()&&!confirm('Заменить текущий черновик новым диалогом с файлом?'))return;
-          clearChat();setPrivateMode(privateMode);setTrialFiles(files);requestAnimationFrame(()=>messageField.current?.focus());
+          clearChat();setPrivateMode(privateMode);
+          if(privateMode)setPrivateFiles(files);else setTrialFiles(files);
+          requestAnimationFrame(()=>messageField.current?.focus());
         }}/>
       </div>}
       {page==='chat'&&filePicker&&<FileLibrary picker privateMode={privateMode} api={api} display={display} onClose={()=>setFilePicker(false)}
@@ -1250,6 +1265,7 @@ function App({accountMenu}) {
           requiredPrivacy={requiredPrivacy} localOnly={localOnly} setLocal={setLocalChoice}
           policyEmpty={policy?.models?.length===0 || (localOnly&&!hasLocal)} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
+          privateFiles={privateFiles} setPrivateFiles={setPrivateFiles}
           onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
           web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy}
           input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea}
@@ -1257,7 +1273,7 @@ function App({accountMenu}) {
           availableAgents={availableAgents} onAgent={chooseAgent} plainModel={plainModel}
           api={api} guides={[...(workspace.guides||[]),...(workspace.starter_guides||[])]}
           allowTeam={!privateMode && chatMode && !usingDeveloper} agents={teamAgents}
-          send={privateMode ? (task, {files}) => sendPrivate(task, files) : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
+          send={privateMode ? sendPrivate : send} stop={stopChat} stopping={stopping} reportError={reportError}/>
         {freshChat && !privateMode && !clientDraft && <QuickActions api={api} agents={chatAgents} onRun={runQuickAction} disabled={busy || !agent} reportError={reportError}/>}
         </div>
         {resultPanel?.artifact ? <ArtifactPanel key={resultPanel.artifact.key} api={api} library={artifacts}

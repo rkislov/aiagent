@@ -44,11 +44,15 @@ export function fileKey(file) {
 
 // Keep this snapshot scoped to one selection or send. In particular, never
 // transmit names, sizes or hashes of local private documents for a lookup.
-export async function libraryIndex(signal) {
+export async function activeLibraryFiles(signal) {
   const response = await fetch('/api/file-library/fingerprints', {signal,cache:'no-store',redirect:'error'});
   if (!response.ok) throw Error('Не удалось сверить файлы с библиотекой. Повторите попытку.');
+  return response.json();
+}
+
+export async function libraryIndex(signal) {
   const index = new Map();
-  for (const row of await response.json()) {
+  for (const row of await activeLibraryFiles(signal)) {
     const key = fileKey(row);
     if (!index.has(key)) index.set(key, {...row, url:'/api/files/'+row.id+'/download'});
   }

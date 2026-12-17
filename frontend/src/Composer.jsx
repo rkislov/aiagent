@@ -81,7 +81,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -92,7 +92,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    return true;
  }
  const [images,setImages]=useState(()=>initialFiles.filter(isImageFile));
- const [files,setFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
+ const [ordinaryFiles,setOrdinaryFiles]=useState(()=>initialFiles.filter(file=>!isImageFile(file)));
+ const files=privateMode?privateFiles:ordinaryFiles;
+ const setFiles=privateMode?setPrivateFiles:setOrdinaryFiles;
  const [loading,setLoading]=useState(false);
  const [fileProgress,setFileProgress]=useState('');
  const [dragging,setDragging]=useState(false);
@@ -134,8 +136,10 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    return;
   }
   if(audioPending&&!window.confirm('При смене режима закроются карточки аудио. Вставленный в сообщение текст останется. Продолжить?'))return;
-  setTeam(false);
-  onPrivacy(!privateMode,!!files.length);
+  if(onPrivacy(!privateMode,files)){
+   setTeam(false);
+   setOrdinaryFiles([]);
+  }
  }
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
@@ -365,7 +369,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
   setFormat(null);setSelectedGuides([]);
   clearRecordings();
-  setTranscripts([]);setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
+  if(!privateMode)setOrdinaryFiles([]);
+  setTranscripts([]);setImages([]);setWordReport(true);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
   {(privateMode||policyEmpty)&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
@@ -395,7 +400,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     }}><X size={14}/></button>
    </span>)}
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
-   <small className="muted text-xs" role="status">Документы · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Без загрузки оригиналов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
+   <small className="muted text-xs" role="status">Документы · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
+   {privateMode&&files.length>1&&<button type="button" className="unpin-files" disabled={busy||loading}
+     onClick={()=>setFiles([])}>Открепить все</button>}
   </div>}
   {!enqueue&&team&&<fieldset className="contract-team-settings m-0 px-3 py-2 grid gap-2 rounded-xl" disabled={busy||loading}>
    <legend>Командная проверка договора</legend>
@@ -454,7 +461,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
    readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
-   placeholder={enqueue?"Напишите следующий запрос…":privateMode?"Напишите приватный запрос или прикрепите TXT, DOCX…":
+   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по прикреплённым документам…":"Напишите приватный запрос или прикрепите TXT, DOCX…"):
     activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;

@@ -1325,6 +1325,7 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .chat-workspace .document-previews>span>svg{flex:none;color:var(--accent)}
 .chat-workspace .document-previews>span>:is(a,span){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:36ch;min-width:0;color:var(--text);font-weight:500}
 .chat-workspace .document-previews button{display:grid;place-items:center;min-height:28px;width:28px;flex:none;border-radius:8px;color:var(--muted);padding:0}
+.chat-workspace .document-previews .unpin-files{width:auto;padding:0 8px;color:var(--accent);font-size:12px}
 .chat-workspace .document-previews button:hover{background:var(--surface);color:var(--text)}
 .chat-workspace .document-previews .word-output{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-size:13px;line-height:1.25;color:var(--muted);padding:4px 6px;margin:0;cursor:pointer}
 .chat-workspace .word-output input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}

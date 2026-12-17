@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileDigest, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload.js';
-import {mergeAttachments, privateDocument, publishDocuments} from './chat-documents.js';
+import {mergeAttachments, privateDocument, privateSelection, publishDocuments} from './chat-documents.js';
 import {privateChat, validatePrivateFiles} from './private-chat.js';
 
 const id='a'.repeat(32), second='b'.repeat(32);
@@ -90,4 +90,78 @@ test('only new bytes are uploaded at send, concurrent matches remap the team con
   assert.deepEqual(files.map(item=>item.id),[id,second]);
   assert.equal(team.contract_file_id,id);
   assert.equal(writes,1);
+});
+
+test('follow-up questions keep the document, recheck access and use fresh masks without sending chat history',async t=>{
+  let active=true, downloads=0, lookups=0, connection='trusted-one';
+  const analyzed=[],detected=[];
+  const pinned=privateSelection([entry]);
+  t.mock.method(globalThis,'fetch',async(path,init)=>{
+    assert.equal(init.body,undefined);
+    if(path==='/api/file-library/fingerprints'){
+      lookups++;
+      return Response.json(active?[entry]:[]);
+    }
+    assert.equal(path,'/api/files/'+id+'/download');
+    downloads++;
+    return new Response(original);
+  });
+  const ask=(task,selection=pinned)=>privateChat({
+    pinned:selection,task,run:{controller:new AbortController()},model:'test:analysis',
+    connection:{connection},stage(){},
+    async api(path,options){
+      if(path==='/privacy/model')return {connection,model:'mask'};
+      const {text,entries}=JSON.parse(options.body);
+      if(path==='/privacy/redact'){
+        detected.push(text);
+        return {entities:text===original?[{kind:'EMAIL',value:original}]:[]};
+      }
+      assert.equal(path,'/privacy/restore');
+      return {text:entries.reduce((s,e)=>s.replaceAll(e.token,e.value),text)};
+    },
+    analyze:async text=>{analyzed.push(text);return text;},
+  });
+  for (const q of ['Первый вопрос','Второй вопрос','Третий вопрос']){
+    const result=await ask(q);
+    assert.ok(result.text.includes(original));
+    assert.ok(analyzed.at(-1).includes(q));
+    assert.ok(analyzed.at(-1).includes('[[AIA-'));
+    assert.ok(!analyzed.at(-1).includes(original));
+    assert.ok(!analyzed.at(-1).includes(entry.name));
+  }
+  assert.equal(lookups,2);
+  assert.equal(downloads,1);
+  assert.deepEqual(detected,['Первый вопрос',original,'Второй вопрос','Третий вопрос']);
+  assert.ok(!analyzed[1].includes('Первый вопрос'));
+  assert.equal(new Set(analyzed.map(v=>v.match(/\[\[AIA-([A-F0-9]+)/)[1])).size,3);
+  connection='trusted-two';
+  await ask('Другая модель');
+  assert.equal(detected.filter(v=>v===original).length,2);
+  active=false;
+  await assert.rejects(ask('Вопрос после удаления'),/недоступен/);
+  assert.equal(analyzed.length,4);
+  const empty=await ask('Новый диалог',privateSelection([]));
+  assert.ok(!empty.text.includes(original));
+  assert.ok(!analyzed.at(-1).includes('[[AIA-'));
+});
+
+test('failed annotation is discarded and a retry still has the device file',async()=>{
+  const selected=await stageFile(make('Условия поставки'),new Map());
+  const pinned=privateSelection([selected]);
+  let attempts=0;
+  const ask=()=>privateChat({
+    pinned,task:'Резюме',run:{controller:new AbortController()},model:'test:analysis',
+    connection:{connection:'trusted'},stage(){},
+    async api(path,options){
+      if(path==='/privacy/model')return {connection:'trusted',model:'mask'};
+      const {text}=JSON.parse(options.body);
+      if(text==='Условия поставки'&&++attempts===1)return {entities:[{kind:'PERSON',value:'Чужие данные'}]};
+      return {entities:[]};
+    },
+    analyze:async text=>text,
+  });
+  await assert.rejects(ask(),/сопоставить/);
+  assert.equal(pinned.annotations,undefined);
+  assert.match((await ask()).text,/Условия поставки/);
+  assert.equal(attempts,2);
 });

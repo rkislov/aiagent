@@ -1,4 +1,4 @@
-import {fileDigest, fileKey, libraryIndex, uploadOfficeFile} from './officeUpload.js';
+import {activeLibraryFiles, fileDigest, fileKey, libraryIndex, uploadOfficeFile} from './officeUpload.js';
 
 export function mergeAttachments(current, incoming) {
   const keys = new Set(current.map(fileKey)), ids = new Set(current.map(f=>f.id));
@@ -10,7 +10,7 @@ export function mergeAttachments(current, incoming) {
     ids.add(file.id);
     result.push(file);
   }
-  return result;
+  return result.length===current.length ? current : result;
 }
 
 // This is the only path that publishes documents selected in the composer.
@@ -47,6 +47,33 @@ export function privateDocument(file, signal) {
       if (blob.size!==file.size || await fileDigest(blob,signal)!==file.sha256)
         throw Error('Файл в библиотеке изменился. Анализ не запущен. Выберите файл заново.');
       return blob.arrayBuffer();
+    },
+  };
+}
+
+// This object is owned by one immutable selection in one private chat.
+// Retain extracted text only, not server downloads, questions or answers.
+export function privateSelection(attachments) {
+  const library = attachments.filter(file=>!file.device);
+  let files = attachments;
+  return {
+    parts:undefined,
+    annotations:undefined,
+    async open(signal) {
+      if (library.length && (this.parts || files.some(file=>!file.device&&!file.sha256))) {
+        const current = new Map((await activeLibraryFiles(signal)).map(row=>[row.id,row]));
+        files = files.map(file=>{
+          if(file.device)return file;
+          const row = current.get(file.id);
+          if(!row || (file.sha256 && fileKey(row)!==fileKey(file))) {
+            this.parts = this.annotations = undefined;
+            throw Error('Документ больше недоступен в библиотеке. Уберите его или выберите заново.');
+          }
+          return row;
+        });
+      }
+      signal.throwIfAborted();
+      return files.map(file=>privateDocument(file,signal));
     },
   };
 }
