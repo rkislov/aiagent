@@ -365,6 +365,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 yield state
         finally:
             shutting_down.set()
+            audio_uploads.clear()
             with streams_lock:
                 jobs = [r for r in poll_runs.values() if r.get('job') and not r['done'].is_set()]
                 for r in jobs:
@@ -405,7 +406,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
         if origin and origin != expected:
             return JSONResponse({"detail": "Cross-origin requests are forbidden"}, status_code=403)
-        binary_upload = request.method == 'POST' and path in ('/api/files', WORD_FILES_PATH, '/api/transcription')
+        binary_upload = request.method == 'POST' and path in (
+            '/api/files', WORD_FILES_PATH, '/api/transcription', '/api/transcription/chunk')
         if request.method in ("POST", "PUT", "PATCH", "DELETE") and not binary_upload:
             media_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
             if not media_type.startswith('application/json'):
@@ -622,7 +624,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.file_library import register_file_library
     register_file_library(app, service)
     from superagent.web.transcription import register_transcription
-    register_transcription(app, auth, service)
+    audio_uploads = register_transcription(app, auth, service)
     from superagent.web.file_versions import register_file_versions
     register_file_versions(app, service, SelectionEdit)
     from superagent.web.file_comparison import register_file_comparison

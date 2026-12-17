@@ -1,17 +1,24 @@
-"""Isolated local speech worker. stdin is one recording, stdout is JSON lines."""
+"""Isolated speech worker. Read one recording or requested byte ranges from stdin."""
 
 import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
 RATE = 16_000
 MAX_BYTES = 200 * 1024**2
+READ_SIZE = 1024**2
 MAX_SECONDS = 4 * 3600
 WINDOW = 28 * RATE
 FORMATS = 'aac,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav'
+SOUND_LABEL = re.compile(
+    r'[\[(\*]\s*(?:(?:звучит |играет |фоновая )?музыка|шумы?|смех|тишина|пауза|'
+    r'аплодисменты|неразборчиво|неразборчивая речь|без звука|music|noise|laughter|silence|'
+    r'applause|inaudible)\s*[\])\*]', re.IGNORECASE,
+)
 
 
 class SpeechError(Exception):
@@ -20,6 +27,59 @@ class SpeechError(Exception):
 
 def emit(**event):
     print(json.dumps(event, ensure_ascii=True), flush=True)
+
+
+class RecordingReader(io.RawIOBase):
+    """Seek without copying a complete recording into the decoder process."""
+
+    def __init__(self, source, size):
+        if not 0 < size < 2**53:
+            raise SpeechError('invalid_audio')
+        self.source = source
+        self.size = size
+        self.position = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        if whence == os.SEEK_CUR:
+            offset += self.position
+        elif whence == os.SEEK_END:
+            offset += self.size
+        elif whence != os.SEEK_SET:
+            raise ValueError('invalid seek mode')
+        if offset < 0:
+            raise ValueError('negative seek position')
+        self.position = offset
+        return offset
+
+    def readinto(self, target):
+        length = min(len(target), READ_SIZE, self.size - self.position)
+        if length <= 0:
+            return 0
+        emit(phase='read', offset=self.position, length=length)
+        # stdin is buffered. An incomplete reply means the parent closed the pipe.
+        n = self.source.readinto(memoryview(target)[:length])
+        if n != length:
+            raise OSError('incomplete recording block')
+        self.position += n
+        return n
+
+
+def recording_input(source, args):
+    if args[:1] == ['--seek']:
+        if len(args) != 2 or not args[1].isdecimal() or len(args[1]) > 16:
+            raise SpeechError('invalid_audio')
+        # Batch PyAV's small sequential reads, but allow a jump to the M4A index.
+        return io.BufferedReader(RecordingReader(source, int(args[1])), buffer_size=READ_SIZE)
+    return read_recording(source)
 
 
 def read_recording(source):
@@ -116,6 +176,7 @@ def recognize(directory, np, chunks, total):
     model = None
     spoken = False
     position = 0
+    small = directory is not None and directory.name == 'small'
 
     def progress(seconds, text=''):
         percent = min(99, int(seconds * 100 / total)) if total else None
@@ -132,13 +193,15 @@ def recognize(directory, np, chunks, total):
                 model = load_model(directory)
             try:
                 segments, _ = model.transcribe(
-                    audio, language='ru', task='transcribe', beam_size=1, best_of=1,
+                    audio, language='ru', task='transcribe', beam_size=3 if small else 1, best_of=1,
                     temperature=0.0, condition_on_previous_text=False, vad_filter=True,
-                    vad_parameters={'min_speech_duration_ms': 100, 'min_silence_duration_ms': 500},
+                    vad_parameters={'min_speech_duration_ms': 100, 'min_silence_duration_ms': 500,
+                                    'threshold': 0.4 if small else 0.5},
                 )
                 for segment in segments:
                     text = segment.text.strip()
-                    if text:
+                    # Cue-only segments are not speech. Preserve mixed segments verbatim.
+                    if any(c.isalnum() for c in SOUND_LABEL.sub('', text)):
                         progress(min(end, start + segment.end), text)
                         spoken = True
             except Exception:
@@ -170,7 +233,7 @@ def run(directory, data):
 
 def main():
     try:
-        with read_recording(sys.stdin.buffer) as data:
+        with recording_input(sys.stdin.buffer, sys.argv[2:]) as data:
             run(Path(sys.argv[1]), data)
         emit(phase='done')
     except SpeechError as exc:

@@ -34,3 +34,81 @@
 @media (max-width:520px) {
   .audio-target footer button.button { flex:1 0 100% }
 }
+.recording-hint {margin:0 0 6px;font-size:13px;color:var(--accent)}
+.recording-results {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:6px;
+  max-height:min(32dvh,270px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  margin-bottom:8px;
+  scrollbar-width:thin;
+}
+.recording-card {
+  padding:6px 10px 8px;
+  border-radius:12px;
+  background:var(--surface-raised);
+  border:1px solid var(--border);
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.45;
+}
+.recording-card svg {flex:none}
+.recording-head,.recording-actions,.recording-status,.recording-inserted,.recording-preview summary,.recording-card button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.recording-head>svg {color:var(--accent)}
+.recording-head strong,.recording-preview summary span {
+  flex:1;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  color:var(--text);
+}
+.recording-head select {font-size:12px;max-width:48%;min-height:28px;padding:2px 6px;border-radius:8px}
+.recording-status {align-items:baseline;gap:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.recording-status svg {align-self:flex-start;margin-top:1px;color:var(--accent)}
+.recording-status[data-warning] {color:var(--text)}
+.recording-status[data-warning] svg {color:var(--warning,#b97716)}
+.recording-card button {
+  min-height:30px;
+  padding:4px 8px;
+  border-radius:8px;
+  color:var(--accent);
+  font-size:12px;
+  font-weight:550;
+  justify-content:center;
+}
+.recording-card button:hover:not(:disabled) {background:var(--input)}
+.recording-head button {padding-inline:6px;color:var(--muted)}
+.recording-preview summary {list-style:none;min-height:28px;cursor:pointer}
+.recording-preview summary::-webkit-details-marker {display:none}
+.recording-preview[open] svg {transform:rotate(180deg)}
+.recording-preview[open] summary span {font-size:0}
+.recording-preview[open] summary span::after {content:'Свернуть текст';font-size:12px}
+.recording-preview pre {
+  padding:7px 10px;
+  border-radius:8px;
+  background:var(--surface);
+  color:var(--text);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  font:inherit;
+  font-size:14px;
+  max-height:min(12dvh,130px);
+  overflow:auto;
+  margin:2px 0 8px;
+}
+.recording-actions {flex-wrap:wrap;gap:4px;margin-top:3px}
+.recording-actions:empty {display:none}
+.recording-actions .recording-insert {color:var(--text);background:color-mix(in srgb,var(--accent) 15%,var(--surface))}
+.recording-actions .recording-insert:hover:not(:disabled) {background:color-mix(in srgb,var(--accent) 24%,var(--surface))}
+.recording-inserted {color:var(--text);padding-inline-end:6px}
+@container composer (max-width:490px) {
+  .recording-results {max-height:32dvh}
+  .recording-actions button {min-height:34px}
+  .audio-target footer button.button {flex:1 0 100%}
+}

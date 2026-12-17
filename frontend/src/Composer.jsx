@@ -11,7 +11,9 @@ import {useAgentPicker} from './AgentPicker';
 import TokenBudget from './TokenBudget';
 import {estimateTokens} from './token-budget';
 import {slashQuery} from './PromptLibrary';
-import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, saveTranscript, transcribeQueue} from './audio';
+import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releaseRecording, saveTranscript, transcribeQueue} from './audio';
+import {AudioResult} from './AudioResult';
+import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
 import {FileText, Files, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
@@ -39,11 +41,12 @@ function AudioProgress({progress, onStop}) {
   <FileAudio size={19} aria-hidden="true"/>
   <div><strong>{status}</strong><span title={name}>{recording}</span></div>
   <button type="button" onClick={()=>onStop()} aria-label="Отменить транскрибацию" title="Остановить очередь"><X size={16}/></button>
-  <p>{audioSize(size)} · {duration?audioDuration(duration):'Длительность неизвестна'}. Сервер обработает запись в памяти. Аудио и текст не сохраняются.</p>
+  <p>{audioSize(size)} · {duration?audioDuration(duration):'Длительность неизвестна'}. Для повтора сервер хранит запись до 15 минут после распознавания. Файлы до 8 МиБ остаются в памяти, крупнее — во временном зашифрованном буфере.</p>
   <footer>
-   <button type="button" className="button primary" onClick={()=>choose('server')}>Распознать на сервере</button>
-   {localAllowed?<button type="button" className="button secondary" onClick={()=>choose('local')}>На устройстве</button>
-    :<span>На устройстве доступны записи до часа.</span>}
+   <button type="button" className="button primary" onClick={()=>choose('base')}>На сервере · Base <small>Быстрее</small></button>
+   <button type="button" className="button secondary" onClick={()=>choose('small')}>На сервере · Small</button>
+   {localAllowed?<button type="button" className="button secondary" onClick={()=>choose('local')}>На устройстве · Base</button>
+    :<span>На устройстве доступны записи до 1 часа и 200 МиБ.</span>}
   </footer>
  </section>;
  const metrics=[];
@@ -70,7 +73,7 @@ function AudioProgress({progress, onStop}) {
     <button type="button" onClick={()=>saveTranscript({name,text:preview,partial:true})}
       aria-label="Скачать текущий текст" title="Скачать текущий текст и продолжить"><Download size={15}/>TXT</button>
     <button type="button" onClick={()=>onStop('keep')}
-      title="Остановить очередь и добавить готовую часть в черновик"><Square size={12}/>Остановить и сохранить</button>
+      title="Остановить очередь и сохранить готовую часть для проверки"><Square size={12}/>Остановить и сохранить</button>
    </footer>
   </>}
  </section>;
@@ -101,11 +104,24 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const audioPicker=useRef(null), audioRun=useRef(null);
  const privateAudio=useRef(privateMode);
- useLayoutEffect(()=>{
-  if(privateAudio.current!==privateMode)audioRun.current?.abort();
-  privateAudio.current=privateMode;
- },[privateMode]);
+ const recordings=useRef(new Set());
  const [audioProgress,setAudioProgress]=useState(null), [transcripts,setTranscripts]=useState([]);
+ const audioPending=transcripts.some(needsReview);
+ const [showAudioHint,setShowAudioHint]=useState(false);
+ useEffect(()=>{setShowAudioHint(false);},[transcripts]);
+ const clearRecordings=useCallback(()=>{
+  for(const file of recordings.current)releaseRecording(file);
+  recordings.current.clear();
+ },[]);
+ useLayoutEffect(()=>{
+  if(privateAudio.current!==privateMode){
+   audioRun.current?.abort();
+   clearRecordings();
+   setTranscripts([]);
+   setAudioProgress(null);
+  }
+  privateAudio.current=privateMode;
+ },[privateMode,clearRecordings]);
  const dragDepth=useRef(0),uploading=useRef(false);
  const privateBlocked=policyEmpty||(privateMode&&!privacyModel);
  function togglePrivacy(){
@@ -114,6 +130,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    reportError(Error(privateMode?'Уберите локальные документы перед отключением приватного режима.':'Эти вложения уже загружены на сервер. Уберите их, включите приватный режим и прикрепите оригиналы заново.'));
    return;
   }
+  if(audioPending&&!window.confirm('При смене режима закроются карточки аудио. Вставленный в сообщение текст останется. Продолжить?'))return;
   setTeam(false);
   onPrivacy(!privateMode);
  }
@@ -165,10 +182,11 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   return ()=>{
    controller.abort();
    audioRun.current?.abort();
+   clearRecordings();
    recognition.current?.dispose();
    recognition.current=null;
   };
- },[]);
+ },[clearRecordings]);
  function cancelDictation(){
   if(!recognition.current)return;
   recognition.current.dispose();
@@ -212,31 +230,58 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   if(errors.length)reportError(Error(errors.join('\n')));
  },[team,images.length,files,photoLimit,reportError,privateMode]);
 
- const addAttachments=useCallback(async (selected,audioOnly=false)=>{
+ const addAttachments=useCallback(async (selected,audioOnly=false,retry=null)=>{
   if(!selected.length||busy||uploading.current)return;
-  const recordings=audioOnly?selected:selected.filter(isAudioFile);
-  if(recordings.length&&dictating){reportError(Error('Сначала завершите диктовку.'));return;}
+  const queue=audioOnly?selected:selected.filter(isAudioFile);
+  if(queue.length&&dictating){reportError(Error('Сначала завершите диктовку.'));return;}
+  if(retry&&privateAudio.current&&retry.target!=='local')return;
   const signal=lifetime.current.signal;
   uploading.current=true;
   setLoading(true);
+  const completed=new Set();
   try{
    if(!audioOnly)await addDocuments(selected.filter(file=>!isAudioFile(file)));
-   if(!recordings.length||signal.aborted)return;
+   if(!queue.length||signal.aborted||privateMode!==privateAudio.current)return;
    const controller=new AbortController();
    audioRun.current=controller;
-   const recognize=recordingRecognizer(()=>privateMode||privateAudio.current);
-   const errors=await transcribeQueue(recordings,controller.signal,setAudioProgress,item=>{
-    if(signal.aborted)return;
-    setInput(current=>appendTranscript(current,item.text));
-    setTranscripts(current=>[...current,{id:crypto.randomUUID(),...item}]);
+   for(const file of queue)recordings.current.add(file);
+   const recognize=recordingRecognizer(()=>privateMode||privateAudio.current,retry?.target);
+   const errors=await transcribeQueue(queue,controller.signal,setAudioProgress,item=>{
+    if(signal.aborted||privateMode!==privateAudio.current)return;
+    completed.add(item.file);
+    const id=retry?.id||crypto.randomUUID();
+    setTranscripts(current=>retry
+      ? current.map(row=>row.id===id?nextResult(row,item,id):row)
+      : [...current,nextResult(null,item,id)]);
    },recognize);
-   if(!signal.aborted&&errors.length)reportError(Error(errors.join('\n')));
+   if(!signal.aborted&&errors.length&&completed.size<queue.length)reportError(Error(errors.join('\n')));
   }finally{
+   for(const file of queue){
+    if(!retry&&!completed.has(file)&&recordings.current.delete(file))releaseRecording(file);
+   }
    uploading.current=false;
    audioRun.current=null;
    if(!signal.aborted){setLoading(false);setAudioProgress(null);}
   }
- },[busy,dictating,addDocuments,setInput,reportError,privateMode]);
+ },[busy,dictating,addDocuments,reportError,privateMode]);
+ function removeAudio(row){
+  if(recordings.current.delete(row.file))releaseRecording(row.file);
+  setTranscripts(current=>current.filter(item=>item.id!==row.id));
+ }
+ function insertAudio(row){
+  const addition=draftWithRecording(row);
+  if(row.inserted){
+   if(!input.includes(row.inserted)||input.indexOf(row.inserted)!==input.lastIndexOf(row.inserted)){
+    reportError(Error('Текст в сообщении изменился. Скопируйте нужную часть из расшифровки вручную.'));
+    return;
+   }
+   setInput(input.replace(row.inserted,()=>addition));
+  }else{
+   setInput(appendTranscript(input,addition));
+  }
+  setTranscripts(current=>current.map(item=>item.id===row.id?{...row,inserted:addition}:item));
+  messageField.current?.focus();
+ }
  function choose(event){
   const selected=Array.from(event.target.files||[]);
   event.target.value='';
@@ -303,6 +348,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  async function submit(e){
   e?.preventDefault();
   if(assistant.pending)return;
+  if(audioPending&&!busy){setShowAudioHint(true);return;}
   if(busy){sendWhileBusy(enqueue);return;}
   const query=slashQuery(input);
   if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
@@ -316,6 +362,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   if(await send(task,{images,currentWeb:web,files,artifactKind,wordReport:!artifactKind&&files.length>0&&wordReport,
     team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
   setFormat(null);setSelectedGuides([]);
+  clearRecordings();
   setTranscripts([]);setImages([]);setFiles([]);setWordReport(true);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
@@ -374,14 +421,12 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    <div className="photo-count" role="status">Фото · {images.length} из {photoLimit}</div>
    <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
   </>}
-  {!enqueue&&!!transcripts.length&&<div className="audio-results">
-   {transcripts.map(item=><div key={item.id}>
-    <FileAudio size={17}/><span title={item.name}>{item.name}</span>
-    {item.partial&&<strong>Часть</strong>}
-    <button type="button" onClick={()=>saveTranscript(item)} aria-label={'Скачать расшифровку '+item.name}><Download size={15}/>TXT</button>
-    <button type="button" title="Скрыть карточку, оставить текст" aria-label={'Скрыть карточку '+item.name}
-     onClick={()=>setTranscripts(current=>current.filter(row=>row.id!==item.id))}><X size={14}/></button>
-   </div>)}
+  {showAudioHint&&audioPending&&!enqueue&&<p role="status" className="recording-hint">Вставьте расшифровку в чат или уберите запись крестиком.</p>}
+  {!enqueue&&!!transcripts.length&&<div className="recording-results">
+   {transcripts.map(row=><AudioResult key={row.id} row={row} privateMode={privateMode} disabled={locked}
+    remove={()=>removeAudio(row)} insert={()=>insertAudio(row)}
+    retry={target=>addAttachments([row.file],true,{id:row.id,target})}
+    select={selection=>setTranscripts(current=>current.map(item=>item.id===row.id?{...item,selection}:item))}/>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
   {!privateMode&&!enqueue&&(artifactKind||activeAgent||web||team||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
@@ -429,7 +474,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
        <Files size={17}/>Из библиотеки</button>}
      {!privateMode&&<button type="button" aria-label="Прикрепить фото" title={`До ${photoLimit} фото на сообщение`}
        disabled={busy||loading||team||images.length>=photoLimit} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
-     <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'До 200 МиБ · на устройстве до 1 часа, на сервере до 4 часов'}
+     <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'На устройстве до 1 часа и 200 МиБ, на сервере до 4 часов'}
        disabled={busy||loading||dictating} onClick={()=>{audioPicker.current?.click();}}>
        <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
      </button>
@@ -451,7 +496,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
   </div><button type="button" className={'composer-model'+(routing?' is-auto':'')} title={routing ? routeTitle(routing) : agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
     aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}>{routing?<RouteLabel policy={routing} switchedTo={switchedTo}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>
-   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" disabled={assistant.pending||budget.blocked||privateBlocked||dictating||webBusy||loading||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" title={audioPending?'Вставьте расшифровку в сообщение или уберите запись':undefined} disabled={assistant.pending||budget.blocked||privateBlocked||dictating||webBusy||loading||audioPending||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>

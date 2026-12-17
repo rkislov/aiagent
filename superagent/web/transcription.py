@@ -1,33 +1,40 @@
-"""One authenticated audio stream in, incremental text out. No replay or file storage."""
+"""Streaming transcription, including retries from a short-lived, private recording."""
 import asyncio
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import sys
 import threading
 import time
+from typing import Literal
 from weakref import WeakKeyDictionary
 
 import anyio
 from fastapi import Request
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.requests import ClientDisconnect
 
 from superagent.audit.transcription import CODES, STAGES, record
 from superagent.auth import RevocableSessionEvent
+from superagent.web.audio_cache import CHUNK_SIZE
+from superagent.web.audio_uploads import AudioUploads, Unavailable, session_key
 
 MAX_BYTES = 200 * 1024**2
 UPLOAD_TIMEOUT = 15 * 60
 WORKER_TIMEOUT = 6 * 3600
 HEADERS = {'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}
 LOCAL_STAGES = STAGES - {'upload', 'preparing'}
-LOCAL_CODES = CODES - {'unavailable', 'busy', 'cancelled'}
+LOCAL_CODES = CODES - {'unavailable', 'busy', 'cancelled', 'capacity', 'incomplete'}
 WORKER = Path(__file__).resolve().parents[1] / 'integrations' / 'transcription_worker.py'
 
 
-def worker_command():
+def worker_command(variant='base'):
+    if variant not in ('base', 'small'):
+        return None
     root = Path(os.environ.get('AIAGENT_SPEECH_DIR', Path(sys.prefix) / 'aiagent-speech')).resolve()
-    python, model = root / 'venv/bin/python', root / 'base'
+    python, model = root / 'venv/bin/python', root / variant
     if not python.is_file() or not all((model / name).is_file() for name in (
             'model.bin', 'tokenizer.json', 'config.json', 'vocabulary.txt')):
         return None
@@ -66,7 +73,7 @@ def line(**fields):
 class Recognition(Response):
     """Own the slot and the subprocess until the response ends, including disconnects."""
 
-    def __init__(self, audit, cancelled, slot):
+    def __init__(self, audit, cancelled, slot, *, claim=None, variant='base'):
         super().__init__()
         self.audit = audit
         self.cancelled = cancelled
@@ -75,8 +82,13 @@ class Recognition(Response):
         self.stage = None
         self.started = time.monotonic()
         self.next_check = 0
+        self.claim = claim
+        self.entry = None
+        self.variant = variant
 
     async def stopped(self):
+        if self.entry and self.entry.released:
+            return True
         now = time.monotonic()
         if now >= self.next_check:
             self.next_check = now + 3
@@ -96,7 +108,25 @@ class Recognition(Response):
         self.log('error', code)
         return JSONResponse({'code': code}, status_code=status, headers=HEADERS)
 
+    async def spawn(self, command):
+        self.process = await asyncio.create_subprocess_exec(
+            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8'},
+        )
+
+    async def prepare(self):
+        data = self.entry.data
+        if data.offset != data.size:
+            return self.error('incomplete', 409)
+        command = worker_command(self.variant)
+        if not command:
+            return self.error('unavailable', 503)
+        await self.spawn([*command, '--seek', str(data.size)])
+        self.log('preparing')
+        return StreamingResponse(self.recognize(), media_type='application/x-ndjson', headers=HEADERS)
+
     async def upload(self, request):
+        # Compatibility for older clients that send a single request.
         if request.headers.get('content-type', '').partition(';')[0].strip().lower() != 'application/octet-stream':
             return self.error('invalid_audio', 415)
         length = request.headers.get('content-length')
@@ -107,10 +137,7 @@ class Recognition(Response):
             return self.error('unavailable', 503)
         self.log('upload')
         # A pipe and a seekable buffer inside the worker avoid multipart temp files.
-        self.process = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, env={'PATH': os.defpath, 'LANG': 'C.UTF-8'},
-        )
+        await self.spawn(command)
         size = 0
         async for chunk in request.stream():
             size += len(chunk)
@@ -149,7 +176,17 @@ class Recognition(Response):
                     break
                 event = json.loads(raw)
                 phase = event.get('phase')
-                if phase == 'speech':
+                if phase == 'read' and self.entry:
+                    offset, length = event['offset'], event['length']
+                    if (type(length) is not int or type(offset) is not int or not 0 < length <= 1024**2
+                            or offset < 0 or offset + length > self.entry.data.size):
+                        break
+                    block = await anyio.to_thread.run_sync(self.entry.data.read_at, offset, length)
+                    if len(block) != length:
+                        break
+                    self.process.stdin.write(block)
+                    await asyncio.wait_for(self.process.stdin.drain(), 30)
+                elif phase == 'speech':
                     self.log('speech')
                     yield line(phase=phase, percent=event['percent'], seconds=event['seconds'],
                                total=event['total'], text=event['text'])
@@ -169,13 +206,21 @@ class Recognition(Response):
         yield line(phase='error', code='failed')
 
     async def __call__(self, scope, receive, send):
+        try:
+            with self.claim or nullcontext() as entry:
+                self.entry = entry
+                await self.respond(scope, receive, send)
+        except Unavailable as e:
+            await JSONResponse({'code': e.code}, e.status, headers=HEADERS)(scope, receive, send)
+
+    async def respond(self, scope, receive, send):
         with self.audit.track('transcription', 'upload', 'audio_server') as self.progress:
             if not self.slot.acquire(blocking=False):
                 return await self.error('busy', 429)(scope, receive, send)
             try:
                 try:
                     async with asyncio.timeout(UPLOAD_TIMEOUT):
-                        response = await self.upload(Request(scope, receive))
+                        response = await self.prepare() if self.entry else await self.upload(Request(scope, receive))
                 except TimeoutError:
                     response = self.error('timeout', 408)
                 except OSError:
@@ -199,9 +244,26 @@ class Recognition(Response):
                     self.slot.release()
 
 
+class Start(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    size: int = Field(gt=0, lt=2**53)
+    model: Literal['base', 'small']
+
+
+class Handle(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    id: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+
+
+class Decode(Handle):
+    model: Literal['base', 'small']
+
+
 def register_transcription(app, auth, service):
     slot = threading.BoundedSemaphore(1)
     rates = WeakKeyDictionary()
+    uploads = AudioUploads()
+    writes = asyncio.Semaphore(2)
 
     @app.post('/api/transcription/events')
     async def event(request: Request):
@@ -219,3 +281,58 @@ def register_transcription(app, auth, service):
     async def transcribe(request: Request):
         cancel = RevocableSessionEvent(auth, request.cookies.get('session')) if auth else threading.Event()
         return Recognition(service.audit, cancel, slot)
+
+    @app.post('/api/transcription/start')
+    async def start(request: Request, body: Start):
+        if not worker_command(body.model):
+            return JSONResponse({'code': 'unavailable'}, 503, headers=HEADERS)
+        try:
+            key = uploads.add(session_key(request), body.size)
+        except Unavailable as e:
+            return JSONResponse({'code': e.code}, e.status, headers=HEADERS)
+        record(service.audit, server=True, stage='upload')
+        return JSONResponse({'id': key, 'chunk': CHUNK_SIZE}, headers=HEADERS)
+
+    @app.post('/api/transcription/chunk')
+    async def chunk(request: Request):
+        key = request.headers.get('x-recording-id', '')
+        if request.headers.get('content-type', '').partition(';')[0] != 'application/octet-stream':
+            return JSONResponse({'code': 'invalid_audio'}, 415, headers=HEADERS)
+        try:
+            async with asyncio.timeout(UPLOAD_TIMEOUT), writes:
+                with uploads.claim(key, session_key(request)) as entry:
+                    data = entry.data
+                    if request.headers.get('x-recording-offset') != str(data.offset) or data.offset >= data.size:
+                        return JSONResponse({'code': 'incomplete', 'offset': data.offset}, 409, headers=HEADERS)
+                    limit = min(data.size - data.offset, CHUNK_SIZE)
+                    buf = bytearray()
+                    async for part in request.stream():
+                        if entry.released:
+                            raise Unavailable()
+                        if len(buf) + len(part) > limit:
+                            return JSONResponse({'code': 'too_large'}, 413, headers=HEADERS)
+                        buf.extend(part)
+                    if len(buf) != limit:
+                        return JSONResponse({'code': 'incomplete'}, 400, headers=HEADERS)
+                    await anyio.to_thread.run_sync(data.append, buf)
+                    return JSONResponse({'offset': data.offset}, headers=HEADERS)
+        except Unavailable as e:
+            return JSONResponse({'code': e.code}, e.status, headers=HEADERS)
+        except (ClientDisconnect, TimeoutError, OSError) as exc:
+            code, status = ('timeout', 408) if isinstance(exc, TimeoutError) else (
+                ('network', 499) if isinstance(exc, ClientDisconnect) else ('capacity', 507))
+            record(service.audit, server=True, stage='error', code=code)
+            return JSONResponse({'code': code}, status, headers=HEADERS)
+
+    @app.post('/api/transcription/recognize')
+    async def recognize(request: Request, body: Decode):
+        cancel = RevocableSessionEvent(auth, request.cookies.get('session')) if auth else threading.Event()
+        return Recognition(service.audit, cancel, slot, variant=body.model,
+                           claim=uploads.claim(body.id, session_key(request)))
+
+    @app.post('/api/transcription/release')
+    async def release(request: Request, body: Handle):
+        uploads.drop(body.id, session_key(request))
+        return Response(status_code=204, headers=HEADERS)
+
+    return uploads

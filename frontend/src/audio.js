@@ -1,9 +1,11 @@
 import {audioError, transcribeOnServer} from './audio-server.js';
+import {audioQuality} from './audio-quality.js';
+export {releaseRecording} from './audio-server.js';
 import {speechStats, transferStats} from './audio-progress.js';
 
 export const AUDIO_ACCEPT = '.mp3,.m4a,.wav,.ogg,.oga,.opus,.webm,.aac,.flac,.weba';
 const extensions = new Set(AUDIO_ACCEPT.split(','));
-const rate = 16000, maxSeconds = 3600;
+const rate = 16000, maxSeconds = 3600, localBytes = 200 * 1024**2;
 const tooLong = 'На устройстве можно распознать до часа записи. Разделите её на части.';
 
 export function isAudioFile(file) {
@@ -13,7 +15,7 @@ export function isAudioFile(file) {
 
 export function validateAudio(file) {
   if (!file.size || !isAudioFile(file)) throw audioError('invalid_audio', 'Выберите непустой аудиофайл.');
-  if (file.size > 200 * 1024 * 1024) throw audioError('too_large');
+  if (!Number.isSafeInteger(file.size) || file.size < 0) throw audioError('invalid_audio');
 }
 
 export function appendTranscript(draft, text) {
@@ -57,6 +59,12 @@ export async function transcribeQueue(files, signal, progress, save, recognize =
   const errors = [];
   for (const [index, file] of files.entries()) {
     if (signal.aborted) break;
+    const meta = {model:'local',duration:null};
+    const result = (text,partial,error) => {
+      const quality = audioQuality(text,meta.duration);
+      save({name:file.name,file,...meta,partial,quality,text:quality.level === 'empty' ? '' : text,
+        ...(error ? {error:error.message, expired:error.code==='expired'} : {})});
+    };
     let preview = '';
     let status, percent, details;
     const update = () => progress({name: file.name, index, total: files.length, status, percent, preview, ...details});
@@ -69,22 +77,19 @@ export async function transcribeQueue(files, signal, progress, save, recognize =
       }, text => {
         preview = text;
         update();
-      });
-      if (!signal.aborted) save({name: file.name, text, partial: false});
+      }, meta);
+      if (!signal.aborted) result(text,false);
     } catch (error) {
       // Only an explicit stop-and-keep action may insert a draft on cancellation.
-      if (preview && (!signal.aborted || signal.reason === 'keep')) {
-        save({name: file.name, text: preview, partial: true});
+      if (signal.aborted) {
+        if (preview && signal.reason === 'keep') result(preview,true);
+        break;
       }
-      if (signal.aborted) break;
+      result(error.code === 'no_speech' ? '' : preview, !!preview, error);
       errors.push(file.name + ' — ' + error.message);
     }
   }
   return errors;
-}
-
-export function needsAudioChoice(bytes, duration) {
-  return bytes >= 20 * 1024 ** 2 || !Number.isFinite(duration) || duration <= 0 || duration >= 600;
 }
 
 function chooseTarget(file, duration, signal, progress) {
@@ -92,7 +97,7 @@ function chooseTarget(file, duration, signal, progress) {
     const cancel = () => reject(signal.reason);
     signal.addEventListener('abort', cancel, {once:true});
     progress('Где распознать запись?', null, {
-      size:file.size, duration, localAllowed:duration == null || duration <= maxSeconds,
+      size:file.size, duration, localAllowed:file.size <= localBytes && (duration == null || duration <= maxSeconds),
       choose:target => {
         signal.removeEventListener('abort', cancel);
         resolve(target);
@@ -109,11 +114,12 @@ function report(stage, code) {
   });
 }
 
-export function recordingRecognizer(isPrivate = () => true) {
+export function recordingRecognizer(isPrivate = () => true, retryModel) {
   let diagnostics = Promise.resolve();
-  return async (file, signal, progress, preview) => {
+  return async (file, signal, progress, preview, meta = {}) => {
     let lastStage, server = false;
     const alwaysLocal = isPrivate();
+    meta.model = 'local';
     function stage(name, code) {
       if (!alwaysLocal && !isPrivate() && name !== lastStage) {
         // Keep audit stages ordered even over HTTP/2. Never delay recognition for logging.
@@ -126,17 +132,26 @@ export function recordingRecognizer(isPrivate = () => true) {
       validateAudio(file);
       progress('Читаю сведения о записи…');
       const duration = await recordingDuration(file, signal);
+      meta.duration = duration;
       signal.throwIfAborted();
       if (duration > maxSeconds && (alwaysLocal || isPrivate())) throw audioError('too_long', tooLong);
       if (duration > 4 * maxSeconds) throw audioError('too_long');
-      if (!alwaysLocal && !isPrivate() && needsAudioChoice(file.size, duration)) {
-        const choice = await chooseTarget(file, duration, signal, progress);
+      if (!alwaysLocal && !isPrivate()) {
+        const choice = retryModel || await chooseTarget(file, duration, signal, progress);
         signal.throwIfAborted();
-        if (choice === 'server' && !isPrivate()) {
+        if (['small','base'].includes(choice) && !isPrivate()) {
           server = true;
-          return await transcribeOnServer(file, signal, progress, preview);
+          meta.model = choice;
+          const onProgress = (label,percent,info) => {
+            if (info?.totalSeconds > 0) meta.duration = info.totalSeconds;
+            progress(label,percent,info);
+          };
+          const text = await transcribeOnServer(file, signal, onProgress, preview, choice, isPrivate);
+          if (audioQuality(text, meta.duration).level === 'empty') throw audioError('no_speech');
+          return text;
         }
       }
+      if (file.size > localBytes) throw audioError('too_large', 'На устройстве можно обработать до 200 МиБ. Выберите сервер в обычном чате.');
       if (duration > maxSeconds) throw audioError('too_long', tooLong);
       stage('reading');
       progress('Читаю запись…');
@@ -147,8 +162,13 @@ export function recordingRecognizer(isPrivate = () => true) {
       const mono = await decodeRecording(buffer, signal);
       signal.throwIfAborted();
       stage('model');
+      const seconds = mono.length / rate;
       const result = await transcribeLocally(mono, signal, progress, preview, stage);
-      stage('done');
+      meta.duration = duration || seconds;
+      const quality = audioQuality(result,meta.duration);
+      if (quality.level === 'empty') throw audioError('no_speech');
+      if (quality.level === 'warning') stage('error','quality');
+      else stage('done');
       return result;
     } catch (error) {
       if (server) {

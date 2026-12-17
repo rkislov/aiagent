@@ -6,6 +6,7 @@ STAGES = frozenset({
 CODES = frozenset({
     'invalid_audio', 'too_long', 'too_large', 'no_speech', 'model_load', 'decode', 'failed',
     'network', 'timeout', 'unsupported', 'unavailable', 'busy', 'cancelled',
+    'capacity', 'incomplete', 'quality',
 })
 
 
