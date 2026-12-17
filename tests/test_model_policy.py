@@ -121,10 +121,15 @@ def test_workspace_and_plain_chat_when_privacy_is_forced(accounts,mode):
 def test_project_scoped_permissions(accounts):
     c, _, _, _, _, _, calls = accounts
     project = c.post('/api/projects',json={'title':'Contracts'}).json()['id']
+    connection = c.get('/api/privacy/model').json()['connection']
     rule(c,project,'local',scope='project')
     state = c.get('/api/workspace').json()['model_policy']
     assert state['mode']=='normal' and state['projects'][project]==dict(mode='local',models=[LOCAL])
     assert c.get('/api/privacy/model',params={'project_id':project}).status_code==403
+    token = '[[AIA-0123456789AB-PERSON-1]]'
+    restore = dict(connection=connection, project_id=project, text=token,
+                   entries=[dict(token=token, value='private')])
+    assert c.post('/api/privacy/restore', json=restore).status_code == 403
     assert c.post('/api/chat',json=dict(project_id=project,model=CLOUD,conversation=True,message='test')).status_code==403
     assert private(c,project_id=project,local_only=True,routing={})['type']=='done'
     assert calls == ['qwen3:8b']

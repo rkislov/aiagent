@@ -143,13 +143,13 @@ function Preview({file,message,files,api,onQuote,privateMode,busy,reportError,no
       </div>}
     </div>}
     <div className="result-body" ref={body}>
-      {message?<Markdown text={message.text} files={files}/>:
+      {message?<Markdown text={message.text} sourceUrls={message.private?new Set():undefined} files={files}/>:
         failure?<p role="alert">{failure}</p>:!data?<p role="status">Открываю документ…</p>:
         pdf?mode==='page'?<img src={'data:image/jpeg;base64,'+data.jpeg} alt={'Страница '+page}/>:
           data.text?<pre>{data.text}</pre>:<p className="muted">У страницы нет текстового слоя.</p>:
           <pre>{data.text||'В документе нет текста.'}</pre>}
     </div>
-    {message?.private&&<PrivateAnswer result={message.text} unusedValues={message.unusedValues} notify={notify} reportError={reportError}/>}
+    {message?.private&&<PrivateAnswer result={message.text} restoration={message.restoration} unusedValues={message.unusedValues} notify={notify} reportError={reportError}/>}
     {onQuote&&<footer>
       {tooLong?'Выделите до 5 000 символов.':message?.private&&!privateMode?'Для цитирования включите приватный режим.':
         file&&privateMode?'В приватном режиме прикрепите локальную копию файла.':

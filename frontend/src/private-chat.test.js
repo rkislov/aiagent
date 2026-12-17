@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {privateChat, validatePrivateFiles} from './private-chat.js';
 
+function replaceEntries({text, entries}) {
+  for (const {token, value} of entries) text = text.replaceAll(token, () => value);
+  return {text};
+}
+
 function setup(entities = []) {
   const calls = [], steps = [];
   const local = {name: 'mask:8b', details: {format: 'gguf'}};
@@ -15,7 +20,11 @@ function setup(entities = []) {
       if (path === '/api/show') return local;
       assert.equal(path, '/api/chat');
       assert.equal(options.body.model, local.name);
-      return {done: true, message: {content: JSON.stringify({entities})}};
+      const request = options.body;
+      const reply = request.format.properties.text
+        ? replaceEntries(JSON.parse(request.messages.at(-1).content))
+        : {entities};
+      return {done: true, message: {content: JSON.stringify(reply)}};
     },
     async api(path, options) {
       if (path === '/privacy/model') return {localAddress: 'http://127.0.0.1:11434', localModel: local.name};
@@ -34,6 +43,7 @@ test('masks private chat and files before the only outgoing POST, restores local
   const {args, calls, steps} = setup();
   args.files = [new File(['Иванов Иван Иванович, ИНН 1234567890, СТО АА-78.'], 'secret.txt')];
   const result = await privateChat(args);
+  assert.match(result.restoration, /mask:8b/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, '/privacy/runs');
   assert.equal(calls[0].model, 'openai:test');
@@ -91,15 +101,19 @@ test('a changed redaction endpoint requires a new send before any document is re
   assert.deepEqual(calls, []);
 });
 
-test('trusted API receives only residual text, analysis gets masked text and browser restores it', async () => {
+test('the chosen API redacts originals and restores after a different model analyzes only masked text', async () => {
   const {args, calls} = setup();
   const provider = {model:'redactor', connection:'a'.repeat(64), origin:'https://corp.example'};
-  const api = args.api, blocks = [];
+  const api = args.api, blocks = [], restorations = [];
   args.connection = provider;
   args.request = () => assert.fail('Unexpected Ollama access');
   args.files = [new File(['Проект Маяк'], 'secret-filename.txt')];
   args.api = async (path, opts) => {
     if (path === '/privacy/model') return provider;
+    if (path === '/privacy/restore') {
+      restorations.push({body:JSON.parse(opts.body),opts});
+      return replaceEntries(JSON.parse(opts.body));
+    }
     if (path !== '/privacy/redact') return api(path, opts);
     const block = JSON.parse(opts.body);
     assert.deepEqual(Object.keys(block), ['connection','text']);
@@ -109,7 +123,14 @@ test('trusted API receives only residual text, analysis gets masked text and bro
     return {entities: block.text.includes('Маяк') ? [{kind:'PRIVATE',value:'Маяк'}] : []};
   };
   const result = await privateChat(args);
-  assert.deepEqual(blocks.map(text=>text.trim()),['Ответ для','Проект Маяк']);
+  assert.deepEqual(blocks,[args.task,'Проект Маяк']);
+  assert.equal(restorations.length, 1);
+  const [{body,opts}] = restorations;
+  assert.equal(body.connection, provider.connection);
+  assert.equal(opts.cache, 'no-store');
+  assert.equal(opts.signal, args.run.controller.signal);
+  assert.deepEqual(body.entries.map(item=>item.value), ['ivan@example.org','Маяк']);
+  assert.match(result.restoration,/redactor/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].model,'openai:test');
   assert.doesNotMatch(calls[0].message,/ivan@|Маяк|secret-filename/);
@@ -117,7 +138,7 @@ test('trusted API receives only residual text, analysis gets masked text and bro
   assert.match(result.text,/ivan@example.org/);
 });
 
-test('mask contact details, postal addresses and authority documents before model annotation', async () => {
+test('the trusted local model sees originals, browser rules cover missed contact and address data before analysis', async () => {
   const {args, calls} = setup();
   const source = [
     'Иванов Иван Иванович действует на основании доверенности № 456 от 01.02.2025.',
@@ -133,10 +154,9 @@ test('mask contact details, postal addresses and authority documents before mode
     return request(addr, path, options);
   };
   const result = await privateChat(args);
-  for (const text of [blocks.join('\n'), calls[0].message]) {
-    assert.doesNotMatch(text, /Иванов|456 от|100123|Примерная|123456789|@/);
-    assert.match(text, /Остальной текст договора/);
-  }
+  assert.equal(blocks[1],source);
+  assert.doesNotMatch(calls[0].message, /Иванов|456 от|100123|Примерная|123456789|@/);
+  assert.match(calls[0].message, /Остальной текст договора/);
   assert.ok(result.text.endsWith(source));
 });
 
@@ -233,4 +253,103 @@ test('local-only mode keeps redaction in browser and binds the analysis to the p
   assert.equal(calls[0].local_only, true);
   assert.doesNotMatch(calls[0].message, /ivan@/);
   assert.match(result.text, /ivan@example.org/);
+});
+
+function serverTest() {
+  const {args, calls, steps} = setup();
+  const provider = {model:'redactor', connection:'b'.repeat(64),origin:'https://trusted.example'};
+  const api = args.api, traffic = [];
+  args.connection = provider;
+  args.projectId = 'c'.repeat(32);
+  args.api = async (path, opts) => {
+    if (path === '/privacy/model?project_id='+args.projectId) return provider;
+    const body = JSON.parse(opts.body);
+    traffic.push({path,body});
+    if (path === '/privacy/redact') return {entities:[]};
+    if (path === '/privacy/restore') return replaceEntries(body);
+    return api(path,opts);
+  };
+  return {args,calls,steps,traffic};
+}
+
+test('charter with a missing space, repeated names and a longer number reaches a full round trip', async () => {
+  const {args, traffic, calls} = serverTest();
+  const doc = 'ООО «Маяк»вправе заключать сделки. ИНН 1234567890. Код 1234567890123. ООО «Маяк».';
+  args.files = [new File([doc], 'Устав.txt')];
+  const result = await privateChat(args);
+  assert.deepEqual(traffic.map(x=>x.path), ['/privacy/redact','/privacy/redact','/privacy/runs','/privacy/restore']);
+  assert.ok(traffic.every(({body})=>body.project_id===args.projectId));
+  assert.doesNotMatch(calls[0].message, /Маяк|1234567890|ivan@/);
+  assert.equal(result.text,'Задача\n'+args.task+'\n\nДокумент\n'+doc);
+  assert.match(result.restoration,/redactor/);
+});
+
+test('restore only markers used in the response and split long answers without damaging markup', async () => {
+  const {args,traffic} = serverTest();
+  args.task='aaa@example.org bbb@example.org ccc@example.org';
+  const gap = '\n\n**Заголовок** 🌿\n'.repeat(135);
+  args.analyze=async text=>{
+    const [a,b] = text.split('\n')[1].split(' ');
+    return 'Начало '+b+gap+a+' и '+a+' конец';
+  };
+  const result = await privateChat(args);
+  const blocks=traffic.filter(t=>t.path==='/privacy/restore');
+  assert.equal(result.text,'Начало bbb@example.org'+gap+'aaa@example.org и aaa@example.org конец');
+  assert.deepEqual(blocks.map(({body})=>body.entries.map(e=>e.value)),[['bbb@example.org'],['aaa@example.org']]);
+  assert.deepEqual(result.unusedValues,['ccc@example.org']);
+  assert.ok(!JSON.stringify(blocks).includes('Заголовок'));
+  assert.match(result.restoration,/проверены/);
+});
+
+test('do not disclose any mapping on a response with missing or fabricated markers', async () => {
+  for (const forged of [false,true]) {
+    const {args,traffic}=serverTest();
+    args.analyze=async masked=>forged?masked+' [[AIA-111111111111-EMAIL-5]]':'Готово';
+    if (forged) await assert.rejects(privateChat(args),/неизвестную/);
+    else assert.equal((await privateChat(args)).text,'Готово');
+    assert.deepEqual(traffic.map(x=>x.path),['/privacy/redact']);
+  }
+});
+
+test('a tampered or failed restoration never rewrites the analysis, repeats it or sends the mapping elsewhere', async () => {
+  for (const scenario of ['wrong','failure','cancel','changed']) {
+    const {args,traffic}=serverTest();
+    const api=args.api;
+    args.api=async(path,options)=>{
+      const result=await api(path,options);
+      if (path!=='/privacy/restore') return result;
+      if (scenario==='cancel') args.run.controller.abort();
+      if (scenario==='changed') throw Object.assign(Error('Новое подключение'),{status:409});
+      if (scenario==='failure') throw Object.assign(Error('provider error'),{status:502});
+      return {text:result.text+' Лишнее'};
+    };
+    if (scenario==='cancel') await assert.rejects(privateChat(args),{name:'AbortError'});
+    else if (scenario==='changed') await assert.rejects(privateChat(args),/Новое подключение/);
+    else {
+      const result=await privateChat(args);
+      assert.equal(result.text,'Задача\n'+args.task);
+      assert.match(result.restoration,/в браузере/);
+    }
+    assert.deepEqual(traffic.map(x=>x.path),['/privacy/redact','/privacy/runs','/privacy/restore']);
+  }
+});
+
+test('subsequent temporary turns keep the previously detected data and Word link hidden', async () => {
+  const {args} = serverTest();
+  const url = 'https://private.example/ref?key=42';
+  args.task='Проверь Сапфир';
+  args.files=[new File([''], 'contract.docx')];
+  args.parts=[{text:'см. '+url,links:[url]}];
+  let values;
+  args.onProtectedValues=items=>{values=items;};
+  const api=args.api;
+  args.api=async(path,opts)=>path==='/privacy/redact' && JSON.parse(opts.body).text.includes('Сапфир')
+    ? {entities:[{kind:'PRIVATE',value:'Сапфир'}]} : api(path,opts);
+  args.analyze=async()=> 'Проверено';
+  await privateChat(args);
+  assert.ok(values.includes(url) && values.includes('Сапфир'));
+  let masked;
+  await privateChat({...args,api,task:'Что дальше?',files:[],context:'Сапфир '+url,protectedValues:values,
+    analyze:async text=>{masked=text;return 'Ответ';}});
+  assert.doesNotMatch(masked,/Сапфир|private\.example/);
 });

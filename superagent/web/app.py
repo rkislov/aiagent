@@ -17,6 +17,8 @@ from urllib.parse import quote, unquote
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationInfo, field_validator
@@ -27,6 +29,7 @@ from starlette.requests import ClientDisconnect
 from superagent.core.contract_team import ContractTeam, ContractTeamSelection
 from superagent.core.agent_loop import ActiveRunError
 from superagent.core.artifact_formats import ArtifactKind
+from superagent.core.cancellation import RunCancelled
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.core import chat_jobs
 from superagent.web import background
@@ -44,7 +47,7 @@ from superagent.integrations.garant import BrowserResult
 from superagent.integrations.office_files import MAX_FILE, MAX_FILE_MIB, MIME, OfficeFileError, OfficeFiles
 from superagent.service import Platform
 from superagent.schedules import Schedule, Store, Scheduler, validate_target
-from superagent.web.privacy import PrivacyBlock, detect_entities, privacy_target
+from superagent.web.privacy import PrivacyBlock, RestoreBlock, detect_entities, privacy_target, restore_block
 from superagent.web.word_addin import WORD_CSP, WORD_FILES_PATH, WORD_PAIR_PATH, WORD_PANEL, WordSelection, register_word_addin, require_word
 from superagent.web.outlook_addin import OUTLOOK_PANEL, OUTLOOK_CSP, register_outlook_addin
 
@@ -446,7 +449,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response = await call_next(request)
         finally:
             if context_token is not None: current_service.reset(context_token)
-        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens')):
+        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens', '/api/privacy/')):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -465,6 +468,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             media = "; media-src 'self' blob:" if path == '/' else ""
             response.headers["Content-Security-Policy"] = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src {connect}; img-src 'self' data:{media}; frame-ancestors 'none'"
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # FastAPI's default errors include the offending input, sometimes the whole document.
+        if request.url.path.startswith('/api/privacy/'):
+            return JSONResponse({'detail': 'Некорректные данные приватного запроса.'}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(VersionConflict)
     async def version_conflict(request, exc):
@@ -2114,8 +2124,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         details, _ = privacy_target(service.config)
         return JSONResponse(details, headers={'Cache-Control': 'no-store'})
 
-    @app.post('/api/privacy/redact')
-    async def redact_block(draft: PrivacyBlock, request: Request):
+    async def private_operation(draft: PrivacyBlock, request: Request, process, payload):
         config = service.config
         model_policy.current(config, draft.project_id).require('redaction')
         details, target = privacy_target(config)
@@ -2129,20 +2138,30 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             stream_users[cancelled] = request.state.user['id'] if auth else None
         try:
             with model_policy.model_scope(draft.project_id, 'redaction'):
-                job = asyncio.create_task(asyncio.to_thread(detect_entities, config, target, draft.text, cancelled))
+                job = asyncio.create_task(asyncio.to_thread(process, config, target, payload, cancelled))
             while not job.done():
                 await asyncio.wait([job], timeout=0.25)
                 if await request.is_disconnected():
                     cancelled.set()
             result = await job
             if cancelled.is_set():
-                raise HTTPException(409, 'Обработка остановлена.')
+                raise RunCancelled()
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+        except RunCancelled:
+            raise HTTPException(409, 'Обработка остановлена.') from None
         finally:
             cancelled.set()
             with streams_lock:
                 active_streams.discard(cancelled)
                 stream_users.pop(cancelled, None)
+
+    @app.post('/api/privacy/redact')
+    async def redact_block(draft: PrivacyBlock, request: Request):
+        return await private_operation(draft, request, detect_entities, draft.text)
+
+    @app.post('/api/privacy/restore')
+    async def restore_private_block(draft: RestoreBlock, request: Request):
+        return await private_operation(draft, request, restore_block, draft)
 
     @app.post('/api/privacy/runs', status_code=202)
     async def process_masked_document(draft: MaskedDocumentRequest, request: Request):

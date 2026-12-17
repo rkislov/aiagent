@@ -1,9 +1,9 @@
 import {verifyLocal} from './api.mjs';
 
 const KINDS = ['PERSON', 'ORG', 'ADDRESS', 'EMAIL', 'PHONE', 'REG', 'BANK', 'INTERNAL', 'PRIVATE'];
-const TOKEN = /\[\[AIA-[A-F0-9]{12}-[A-Z]+-\d+\]\]/g;
-const SYSTEM = 'Ты проверяешь частично обезличенный текст. ' +
-  'Верни {"entities":[]} если нет оставшихся конкретных персональных данных или частных реквизитов. ' +
+export const TOKEN = /\[\[AIA-[A-F0-9]{12}-[A-Z]+-\d+\]\]/g;
+const SYSTEM = 'Ты проверяешь текст на конфиденциальные данные. ' +
+  'Верни {"entities":[]} если нет конкретных персональных данных или частных реквизитов. ' +
   'Если они есть, извлеки точные подстроки из текста в формате JSON (kind и value). ' +
   'Не включай должности, названия полей, даты, законы, общие понятия. ' +
   'Не заполняй пробелы. ' +
@@ -17,7 +17,7 @@ const SCHEMA = {
 };
 
 const RULES = [
-  ['EMAIL', /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu],
+  ['EMAIL', /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu],
   ['PHONE', /(?<!\d)(?:(?:\+7|8)[ -]?\(?\d{3}\)?|\+\d{1,3}[ -]\d{2,4})[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)/gu],
   ['REG', /(?<!\p{L})(?:ИНН|КПП|ОГРНИП|ОГРН|ОКПО)[:\s№]*(\d{8,15})(?!\d)/giu],
   ['BANK', /(?<!\p{L})(?:БИК|IBAN|SWIFT|(?:расч[её]тный|корреспондентский) сч[её]т|[рк]\s*\/\s*с)[:\s№]*([A-Z\d]{8,34})(?![A-Z\d])/giu],
@@ -41,7 +41,62 @@ const annotationText = text => withoutTokens(text).replace(
   /^[ \t]*(?:ИНН|КПП|ОГРН(?:ИП)?|ОКПО|БИК|[рк]\s*\/\s*с)[:№ \t\u00a0]*$/gimu, '');
 const matchesValue = (text, value) => text.toLowerCase().includes(value.toLowerCase());
 
+// Find every occurrence before inserting tokens. A name can abut the next
+// word, and overlapping matches must not leave the tail of either value bare.
+function maskField(text, entries, tokenFor) {
+  const starts = new Array(text.length);
+  const numbers = [];
+  function add(start, end, kind) {
+    if (!starts[start] || starts[start].end < end) starts[start] = {end, kind};
+  }
+  for (const entry of entries) {
+    const {value, kind} = entry;
+    if (value.length > text.length) continue;
+    if (/^\d{8,}$/.test(value)) {
+      numbers.push(entry);
+      continue;
+    }
+    // Very long hidden URLs can exceed the regexp engine's limits. Its
+    // exception would include the entire sensitive URL in the error message.
+    if (value.length > 2000) {
+      const folded = text.toLowerCase(), needle = value.toLowerCase();
+      if (folded.length !== text.length || needle.length !== value.length) {
+        throw new Error('Не удалось точно сопоставить длинный фрагмент для обезличивания.');
+      }
+      for (let i = folded.indexOf(needle); i >= 0; i = folded.indexOf(needle, i + 1)) add(i, i + value.length, kind);
+      continue;
+    }
+    // The lookahead also finds overlapping repetitions of the same string.
+    const pattern = new RegExp('(?=(' + escapeRegex(value) + '))', 'giu');
+    for (const match of text.matchAll(pattern)) add(match.index, match.index + match[1].length, kind);
+  }
+  // An identifier embedded in a longer number protects the whole number.
+  if (numbers.length) {
+    for (const match of text.matchAll(/\d{8,}/g)) {
+      const entry = numbers.find(({value}) => match[0].includes(value));
+      if (entry) add(match.index, match.index + match[0].length, entry.kind);
+    }
+  }
+  let result = '', cursor = 0;
+  for (let i = 0; i < starts.length; i++) {
+    if (!starts[i]) continue;
+    const start = i;
+    let {end, kind} = starts[i];
+    while (i + 1 < end) {
+      const overlap = starts[++i];
+      if (overlap && overlap.end > end) {
+        end = overlap.end;
+        if (kind !== overlap.kind) kind = 'PRIVATE';
+      }
+    }
+    result += text.slice(cursor, start) + tokenFor(text.slice(start, end), kind);
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
 export function createDraft(task, document, detected = [], unmatched = 0) {
+  if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
   const values = new Map();
   for (const {kind, value} of detected) values.set(value.toLowerCase(), {kind, value});
   for (const field of [task, document]) {
@@ -54,54 +109,68 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
   }
   const replacements = new Map();
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
-  let masked = [task, document];
-  const mark = ({kind, value}) => {
-    const pattern = new RegExp('(?<![\\p{L}\\p{N}])' + escapeRegex(value) + '(?![\\p{L}\\p{N}])', 'giu');
-    const known = new Map();
-    masked = masked.map(field => field.split(/(\[\[AIA-[A-F0-9]{12}-[A-Z]+-\d+\]\])/g).map((part, index) => {
-      if (index % 2) return part;
-      return part.replace(pattern, original => {
-        if (!known.has(original)) {
-          const token = '[[AIA-' + nonce + '-' + kind + '-' + (replacements.size + 1) + ']]';
-          replacements.set(token, original);
-          known.set(original, token);
-        }
-        return known.get(original);
-      });
-    }).join(''));
+  const known = new Map();
+  const tokenFor = (original, kind) => {
+    if (!known.has(original)) {
+      const token = '[[AIA-' + nonce + '-' + kind + '-' + (replacements.size + 1) + ']]';
+      replacements.set(token, original);
+      known.set(original, token);
+    }
+    return known.get(original);
   };
   if (values.size > 2500) throw new Error('В документе слишком много замен для одной проверки. Разделите его на части.');
-  for (const value of [...values.values()].sort((a, b) => b.value.length - a.value.length)) mark(value);
+  const entries = [...values.values()].sort((a, b) => b.value.length - a.value.length);
+  let masked = [task, document].map(field => maskField(field, entries, tokenFor));
+  const restore = (answer, entries) => {
+    const restored = answer.replace(TOKEN, token => {
+      if (!replacements.has(token)) throw new Error('Модель вернула неизвестную метку. Повторите запрос.');
+      const value = replacements.get(token);
+      entries?.set(token, value);
+      return value;
+    });
+    if (/\[\[AIA-/i.test(restored) || restored.toUpperCase().includes('AIA-' + nonce)) {
+      throw new Error('Модель изменила метки. Повторите запрос для точного восстановления.');
+    }
+    return restored;
+  };
   return {
     preview() {
       return {task: masked[0], document: masked[1], count: replacements.size, unmatched};
     },
     conceal(text) {
       const value = text.trim();
-      if (value.length < 2 || value.length > 2000 || value.includes('[[AIA-')) throw new Error('Укажите фрагмент исходного текста.');
+      if (value.length < 2 || value.length > 2000 || /\[\[AIA-/i.test(value)) throw new Error('Укажите фрагмент исходного текста.');
       const before = replacements.size;
-      mark({kind: 'PRIVATE', value});
+      const tokens = new RegExp('(' + TOKEN.source + ')', 'g');
+      masked = masked.map(field => field.split(tokens).map((part, index) =>
+        index % 2 ? part : maskField(part, [{kind: 'PRIVATE', value}], tokenFor)).join(''));
       if (before === replacements.size) throw new Error('Фрагмент не найден в подготовленном тексте.');
       return this.preview();
     },
     payload() {
-      const remaining = withoutTokens(masked.join('\n'));
-      for (const value of [...values.values()].map(item => item.value).concat([...replacements.values()])) {
-        if (matchesValue(remaining, value)) throw new Error('Часть обнаруженных данных осталась в тексте. Проверьте разметку.');
+      // Check visible spans separately. Replacing a token with whitespace here
+      // could synthesize a match between two unrelated pieces of the text.
+      const visible = masked.flatMap(field => field.split(TOKEN)).filter(Boolean).map(part => part.toLowerCase());
+      const sensitive = new Set([...values.keys(), ...Array.from(known.keys(), value => value.toLowerCase())]);
+      for (const value of sensitive) {
+        if (visible.some(part => part.includes(value))) throw new Error('Часть обнаруженных данных осталась в тексте. Проверьте разметку.');
       }
       const message = 'Задача\n' + masked[0] + (masked[1] ? '\n\nДокумент\n' + masked[1] : '');
       if ([...message].length > 100_000) throw new Error('Подготовленный текст превышает лимит aiagent. Разделите документ.');
       return {message, masked_document: true};
     },
     restore(answer) {
-      const restored = answer.replace(TOKEN, token => {
-        if (!replacements.has(token)) throw new Error('Модель вернула неизвестную метку. Повторите запрос.');
-        return replacements.get(token);
-      });
-      if (/\[\[AIA-/i.test(restored) || restored.toUpperCase().includes('AIA-' + nonce)) {
-        throw new Error('Модель изменила метки. Повторите запрос для точного восстановления.');
-      }
-      return restored;
+      return restore(answer);
+    },
+    restorationEntries(answer) {
+      const entries = new Map();
+      restore(answer, entries);
+      return Array.from(entries, ([token, value]) => ({token, value}));
+    },
+    protectedValues() {
+      // Remember the individual detections too. A later turn may mention
+      // just one of the values that were combined into an overlapping span.
+      return [...new Set([...known.keys(), ...entries.map(entry => entry.value)])];
     },
     unusedValues(answer) {
       const restored = new Set((answer.match(TOKEN) ?? []).map(token => replacements.get(token)));
@@ -110,11 +179,13 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
   };
 }
 
-export async function prepare(request, settings, {task, document = '', linkTargets = [], allowTextOnly = false}, signal, progress, detect) {
+export async function prepare(request, settings, {
+  task, document = '', linkTargets = [], protectedValues = [], allowTextOnly = false, trustedFirst = false,
+}, signal, progress, detect) {
   if (!task.trim() || (!document.trim() && (!allowTextOnly || document))) throw new Error('Добавьте документ и укажите задачу.');
   if (!document && task.length > 100_000) throw new Error('Сообщение превышает 100 000 знаков.');
   if ((document && task.length > 4_000) || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
-  if ((task + document).includes('[[AIA-')) throw new Error('Откройте текст без меток другого сеанса.');
+  if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
   if (!detect) {
     await verifyLocal(request, settings, signal);
     detect = async block => {
@@ -136,17 +207,26 @@ export async function prepare(request, settings, {task, document = '', linkTarge
     };
   }
   const entities = [];
+  for (const value of protectedValues) {
+    if (value.length >= 2 && (matchesValue(task, value) || matchesValue(document, value))) entities.push({kind: 'PRIVATE', value});
+  }
   for (const value of linkTargets) {
     if (value.length >= 2 && matchesValue(document, value)) entities.push({kind: 'INTERNAL', value});
   }
-  // Keep exact matches on the device. Ask the redactor only about remaining
-  // text, so it cannot reformat known names or join separate account numbers.
-  const known = createDraft(task, document, entities);
-  known.payload();
-  const preview = known.preview();
-  const blocks = document ? [annotationText(preview.task)] : [];
-  const chars = Array.from(annotationText(document ? preview.document : preview.task));
-  for (let i = 0; i < chars.length; i += 4920) {
+  // Only an explicitly trusted redactor can be sent the original text.
+  // The final draft always combines model annotations and the built-in rules.
+  let prompt = task, body = document;
+  if (!trustedFirst) {
+    const known = createDraft(task, document, entities);
+    known.payload();
+    const preview = known.preview();
+    prompt = annotationText(preview.task);
+    body = annotationText(preview.document);
+  }
+  const blocks = document ? [prompt] : [];
+  const chars = Array.from(document ? body : prompt);
+  // Cover even a maximum-length (350 character) entity across a block edge.
+  for (let i = 0; i < chars.length; i += 4800) {
     blocks.push(chars.slice(i, i + 5200).join(''));
     if (i + 5200 >= chars.length) break;
   }

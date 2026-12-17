@@ -93,7 +93,7 @@ function stopReason({user, project, ceiling}) {
   return 'Месячный лимит исчерпан. Увеличьте его или дождитесь начала следующего месяца.';
 }
 
-function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
+function BudgetDialog({budget, estimate, hasFiles, calls, serverMask, onClose}) {
   const {data, remaining, error, pending, busy, project} = budget;
   const dialog = useRef(null);
   const [draft,setDraft] = useState({});
@@ -127,7 +127,8 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
       {estimate > 0 && <div className="token-estimate">
         <strong>На запрос ≈ {count(estimate)}</strong>
         <small>Учтены текст и контекст{hasFiles && ', а также примерный объём вложений'}.
-          {' '}{calls > 1 ? 'В расчёте ' + calls + ' вызова модели, на каждый ответ заложено ' : 'На ответ заложено '}{count(answerAllowance)}.
+          {' '}{serverMask ? 'Учтены обезличивание, анализ и восстановление. Большие документы обрабатываются по частям. На ответ заложено ' :
+            calls > 1 ? 'В расчёте ' + calls + ' вызова модели, на каждый ответ заложено ' : 'На ответ заложено '}{count(answerAllowance)}.
           {' '}Фактический расход зависит от инструкций, инструментов и длины ответа.</small>
       </div>}
       {budget.usdBlocked ? <p role="alert">{data.usd.reserved
@@ -161,7 +162,7 @@ function BudgetDialog({budget, estimate, hasFiles, calls, onClose}) {
   </dialog>;
 }
 
-export default function TokenBudget({budget, estimate, hasFiles, calls = 1}) {
+export default function TokenBudget({budget, estimate, hasFiles, calls = 1, serverMask = false}) {
   const [open,setOpen] = useState(false);
   const id = useId();
   const {blocked, remaining, error} = budget;
@@ -175,7 +176,7 @@ export default function TokenBudget({budget, estimate, hasFiles, calls = 1}) {
       {blocked || warning ? <TriangleAlert size={14}/> : <Gauge size={15}/>}
       <span id={id}>{label}{error && ' · проверьте лимиты'}</span>
     </button>
-    {open && <BudgetDialog {...{budget, estimate, hasFiles, calls}} onClose={() => setOpen(false)}/>}
+    {open && <BudgetDialog {...{budget, estimate, hasFiles, calls, serverMask}} onClose={() => setOpen(false)}/>}
   </>;
 }
 

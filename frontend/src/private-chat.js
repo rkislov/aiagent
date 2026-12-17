@@ -1,6 +1,7 @@
 import {strFromU8, unzipSync} from 'fflate';
 import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
+import {restorePrivate} from './private-restore.js';
 import {readPollingEvents} from './stream.js';
 import {routeFromEvent} from './route-status.js';
 
@@ -74,8 +75,8 @@ export function validatePrivateFiles(files) {
   }
 }
 
-// Only the chosen redactor gets raw blocks. Keep the substitution map in this call.
-export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+// Only the pinned private model gets originals. Never pass the draft to analysis.
+export async function privateChat({api, run, task, files, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   validatePrivateFiles(files);
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
@@ -107,12 +108,14 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
     });
     return data.entities;
   } : undefined;
-  const draft = await prepare(request, settings, {task, document: texts.join('\n\n'), linkTargets: [...links], allowTextOnly: true}, signal,
-    label => stage('1/3 · Обезличивание · ' + label), detect);
+  const redactor = settings.model || settings.localModel || 'браузер';
+  const draft = await prepare(request, settings, {
+    task, document:texts.join('\n\n'), linkTargets:[...links], protectedValues, allowTextOnly:true, trustedFirst:!localOnly,
+  }, signal, label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label), detect);
   signal.throwIfAborted();
   if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
   const {message} = draft.payload();
-  stage('2/3 · Выполняю запрос с обезличенным текстом');
+  stage('2/3 · Анализ обезличенного текста · ' + (routing ? 'Авто' : model));
   let answer = '', receipt;
   if (analyze) {
     answer = await analyze(message);
@@ -136,9 +139,15 @@ export async function privateChat({api, run, task, files, model, reasoning, rout
       if (event.type === 'cancelled') throw Error('Операция остановлена.');
       if (event.type === 'done') answer = event.content || '';
     }, signal);
+    run.id = null;
   }
   signal.throwIfAborted();
   if (!answer.trim()) throw Error('Модель завершила запуск без ответа.');
-  stage('3/3 · Восстанавливаю данные в браузере');
-  return {text: draft.restore(answer), unusedValues: draft.unusedValues(answer), ...(receipt ? {routing:receipt} : {})};
+  if (localOnly) stage('3/3 · Восстанавливаю данные в браузере');
+  const result = localOnly ? {text:draft.restore(answer)}
+    : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
+  signal.throwIfAborted();
+  // Temporary chat re-masks previous turns, including hidden Word links.
+  if (onProtectedValues) onProtectedValues(draft.protectedValues());
+  return {...result, unusedValues:draft.unusedValues(answer), ...(receipt ? {routing:receipt} : {})};
 }

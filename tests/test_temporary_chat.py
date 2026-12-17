@@ -34,3 +34,21 @@ def test_temporary_chat_saves_only_metadata(platform,monkeypatch):
         for file in (platform.root/'data').rglob('*'):
             if file.is_file():
                 assert marker.encode() not in file.read_bytes(),file.name
+
+
+def test_temporary_masked_chat_keeps_tokens_without_tools(platform, monkeypatch):
+    marker = '[[AIA-0123456789AB-PERSON-1]]'
+
+    class Model:
+        def chat(self, messages, tools):
+            assert not tools
+            assert '[[AIA-' in messages[0]['content']
+            assert messages[-1]['content'] == marker
+            return {'content': marker}
+
+    monkeypatch.setattr('superagent.web.temporary.make_provider',lambda *_:Model())
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        response = client.post('/api/temporary-chat', json=dict(
+            model='demo:office', messages=[marker], masked=True))
+        assert response.status_code == 200 and response.json()['text'] == marker
+        assert marker not in client.get('/api/audit').text

@@ -20,7 +20,9 @@ export function estimateTokens({draft, context = 0, files = [], guides = [], pho
   const firstCall = question + context + attachments + instructions + answerAllowance;
   // Each specialist sees the task. Both read the contract, one also reads the annexes.
   if (contract) return firstCall + size(contract) + 2 * (question + answerAllowance);
-  return serverMask ? 2 * firstCall : firstCall;
+  // Only answer fragments with markers are restored. Allow for both the
+  // masked answer sent back to the trusted model and the restored response.
+  return serverMask ? 2 * firstCall + 2 * answerAllowance : firstCall;
 }
 
 export function availableTokens(data) {

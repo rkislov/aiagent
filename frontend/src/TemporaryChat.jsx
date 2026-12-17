@@ -28,7 +28,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   const context=React.useMemo(()=>contextTokens(history.slice(-20).flatMap(turn=>[
     {role:'user',text:turn.prompt},{role:'assistant',text:turn.answer}
   ])),[history]);
-  const serverMask=privacy&&!!connection?.connection;
+  const serverMask=privacy&&!localOnly&&!!connection?.connection;
   const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask});
   const target=localOnly ? (models.length?'Локально':null) : connection?.localModel || connection?.model;
   const close=useRef(onClose);
@@ -105,19 +105,24 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         if(docs.join('').length>100000)throw Error('Документы превышают 100 000 знаков.');
       }
       const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
-      let answer;
+      let answer, restoration, protectedValues;
       if(privacy){
         const result=await privateChat({api,run,task:text,files,parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
+          protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
+          onProtectedValues:values=>{protectedValues=values;},
           context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
+        restoration=result.restoration;
+        const turnText=(prompt+'\n'+answer).toLowerCase();
+        protectedValues=protectedValues.filter(value=>turnText.includes(value.toLowerCase()));
       }else{
         setStage('Модель готовит ответ…');
         answer=await ask([...prior,prompt]);
       }
       signal.throwIfAborted();
       if(Date.now()>=expires)return end();
-      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,routing:receipt}]);
+      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,routing:receipt}]);
       setText('');setFiles([]);
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
@@ -141,7 +146,8 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       </div>:history.map((turn,i)=><div className="temp-turn" key={i}>
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
         {turn.routing&&<RouteReceipt route={turn.routing}/>}
-        <Markdown text={turn.answer}/>
+        <Markdown text={turn.answer} sourceUrls={privacy?new Set():undefined}/>
+        {turn.restoration&&<small className="muted">{turn.restoration}</small>}
       </div>)}
     </div>
     <form onSubmit={send} autoComplete="off">
@@ -149,7 +155,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       {error&&<p role="alert" className="quick-action-error">{error}</p>}
       {busy&&<p role="status">{stage}</p>}
       {!models.length ? <small>Нет разрешённых моделей. Обратитесь к администратору.</small>
-        : privacy&&<small>{localOnly?(target?'Анализ на локальном сервере aiagent':'Нет доверенной локальной модели.'):requiredPrivacy&&connection?.localModel?'Для обязательного обезличивания нужна серверная модель.':connection?target?'Обезличивание · '+target+' · '+(connection.origin||connection.localAddress)+
+        : privacy&&<small>{localOnly?(target?'Анализ на локальном сервере aiagent':'Нет доверенной локальной модели.'):requiredPrivacy&&connection?.localModel?'Для обязательного обезличивания нужна серверная модель.':connection?target?'Обезличит исходный текст и восстановит данные · '+target+' · '+(connection.origin||connection.localAddress)+
         (connection.verifyTLS===false?' · Проверка сертификата отключена':''):'Для обезличивания выберите доверенную модель в подключениях.':'Проверяю подключение для обезличивания…'}</small>}
       <div className="temp-input">
         {!!files.length&&<div className="temp-files">{files.map((f,i)=><button type="button" disabled={busy} key={i}
@@ -175,6 +181,6 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         </div>
       </div>
     </form>
-    <TokenBudget budget={budget} estimate={estimate} calls={serverMask?2:1} hasFiles={!!files.length}/>
+    <TokenBudget budget={budget} estimate={estimate} calls={serverMask?3:1} serverMask={serverMask} hasFiles={!!files.length}/>
   </dialog>;
 }

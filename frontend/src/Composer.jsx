@@ -381,9 +381,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
       : localOnly ? <span>Маскировка в браузере · анализ на сервере aiagent</span>
       : requiredPrivacy && privacyConnection?.localModel ? <span>Для обязательного обезличивания нужна серверная модель. Обратитесь к администратору.</span>
       : privacyConnection?.connection
-      ? <span>Исходный текст получит {privacyModel} через aiagent · {privacyConnection.origin}
+      ? <span>Обезличит исходный текст и восстановит данные · {privacyModel} · {privacyConnection.origin}
         {privacyConnection.origin.startsWith('http:') ? ' · HTTP без шифрования' : !privacyConnection.verifyTLS ? ' · проверка сертификата отключена' : ''}</span>
-      : privacyModel ? <span>Обезличивание · {privacyModel} на этом компьютере</span>
+      : privacyModel ? <span>Обезличивание и восстановление · {privacyModel} на этом компьютере</span>
       : privacyModel===undefined ? 'Проверяю подключение…'
       : onSetupPrivacy ? <>Выберите модель обезличивания <button type="button" onClick={onSetupPrivacy}>Подключения → Модели</button></>
       : 'Попросите администратора выбрать модель для приватных процессов.'}
@@ -515,7 +515,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  {choosingFolders&&!privateMode&&folderPicker&&<ChatFolderPicker picker={folderPicker} disabled={foldersDisabled}
    close={()=>setChoosingFolders(false)} messageField={messageField}/>}
  <div className="composer-note">
-  <TokenBudget budget={budget} estimate={estimate} calls={team&&contract&&!enqueue?3:serverMask?2:1}
+  <TokenBudget budget={budget} estimate={estimate} calls={(team&&contract&&!enqueue)||serverMask?3:1} serverMask={serverMask}
     hasFiles={!enqueue&&!!(files.length||images.length)}/>
   <div>{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>
   <span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span>

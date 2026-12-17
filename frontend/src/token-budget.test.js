@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {availableTokens, budgetStatus, contextTokens, estimateTokens} from './token-budget.js';
+import {answerAllowance, availableTokens, budgetStatus, contextTokens, estimateTokens} from './token-budget.js';
 
 test('a dollar limit can stop a request but never reduces the available token count', () => {
   const user = {remaining:120};
@@ -41,7 +41,7 @@ test('server masking and team requests include additional calls without opening 
   const draft = 'Проверить';
   const file = {size:3000,arrayBuffer:() => assert.fail('Unexpected file read')};
   const base = estimateTokens({draft});
-  assert.equal(estimateTokens({draft,files:[{local:file}],serverMask:true}),2 * (base + 1000));
+  assert.equal(estimateTokens({draft,files:[{local:file}],serverMask:true}),2 * (base + 1000) + 2 * answerAllowance);
   assert.equal(estimateTokens({draft,files:[file,file],contract:file}),3 * base + 3000);
   assert.ok(estimateTokens({draft:'',photos:1}) > base);
 });

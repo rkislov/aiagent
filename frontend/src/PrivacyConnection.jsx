@@ -54,17 +54,17 @@ export default function PrivacyConnection({entry, name, models, setSettings}) {
         <option value="server">На сервере aiagent</option>
       </select>
     </label>}
-    {browser ? <small>Исходный текст обрабатывается на компьютере каждого пользователя.</small>
+    {browser ? <small>Модель обезличивает текст и восстанавливает данные в ответе на компьютере пользователя.</small>
       : <small>{!models.length ? 'Сначала добавьте текстовую модель. ' : ''}
-        Выбирайте доверенное подключение. Сервер aiagent передаст исходный текст этой модели до обезличивания.</small>}
-    {enabled && !browser && <label>Модель для обезличивания
+        Доверенная модель получит исходный текст через aiagent. После анализа она восстановит значения по меткам в ответе.</small>}
+    {enabled && !browser && <label>Модель для обезличивания и восстановления
       <select value={entry.privacy_model} onChange={event => select(event.target.value)}>
         {!models.includes(entry.privacy_model) && <option value={entry.privacy_model} disabled>Выберите модель</option>}
         {models.map(model => <option key={model} value={model}>{model}</option>)}
       </select>
     </label>}
     {enabled && browser && <>
-      <label>Модель для обезличивания<input list="privacy-models" value={entry.privacy_model}
+      <label>Модель для обезличивания и восстановления<input list="privacy-models" value={entry.privacy_model}
         onChange={event => select(event.target.value)} placeholder="llama3.1:8b"/></label>
       <datalist id="privacy-models">{[...new Set([...choices, ...entry.models])].map(model => <option key={model} value={model}/>)}</datalist>
       <div className="button-row"><button type="button" className="button secondary" onClick={check}
