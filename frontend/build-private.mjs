@@ -34,6 +34,8 @@ await build({entryPoints:['src/private-ocr.worker.js'],outfile:out+'/ocr.js',bun
              target:'es2020',minify:true,legalComments:'inline'});
 await build({entryPoints:['src/private-legacy-worker.js'],outfile:out+'/legacy.mjs',bundle:true,
              format:'esm',target:'es2020',minify:true,legalComments:'inline'});
+await build({entryPoints:['src/private-powerpoint.worker.js'],outfile:out+'/powerpoint.mjs',bundle:true,
+             format:'esm',target:'es2020',minify:true,legalComments:'inline'});
 const licenses = [
   'pdfjs-dist/LICENSE','pdfjs-dist/cmaps/LICENSE','pdfjs-dist/standard_fonts/LICENSE_FOXIT',
   'pdfjs-dist/standard_fonts/LICENSE_LIBERATION','pdfjs-dist/wasm/LICENSE_JBIG2',
@@ -41,7 +43,10 @@ const licenses = [
   'pdfjs-dist/wasm/LICENSE_PDFJS_OPENJPEG','pdfjs-dist/wasm/LICENSE_PDFJS_QCMS',
   'pdfjs-dist/wasm/LICENSE_QCMS','tesseract.js-core/LICENSE','libheif-js/LICENSE',
   'libheif-js/libheif-wasm/LICENSE','fflate/LICENSE',
-  '@mdgate/core/LICENSE','@mdgate/utils/LICENSE','@e965/xlsx/LICENSE'
+  '@mdgate/core/LICENSE','@mdgate/utils/LICENSE','@e965/xlsx/LICENSE',
+  'pptxgenjs/LICENSE','jszip/LICENSE.markdown','pako/LICENSE','lie/license.md','immediate/LICENSE.txt',
+  'readable-stream/LICENSE','core-util-is/LICENSE','inherits/LICENSE','safe-buffer/LICENSE',
+  'string_decoder/LICENSE','util-deprecate/LICENSE','isarray/README.md','process-nextick-args/license.md','setimmediate/LICENSE.txt'
 ];
 const notes = [
   'Local PDF, OCR, image and Office readers. Versions and sources are pinned in frontend/package-lock.json.',

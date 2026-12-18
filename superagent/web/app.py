@@ -471,7 +471,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         response.headers["Referrer-Policy"] = "no-referrer"
         if path.startswith('/static/speech-v1/') and response.status_code == 200:
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        if path in ('/static/transcribe.worker.mjs', '/static/private-v1/ocr.js', '/static/private-v1/pdf.worker.mjs'):
+        if path == '/static/private-v1/powerpoint.mjs':
+            response.headers["Content-Security-Policy"] = "default-src 'none'; connect-src 'none'"
+        elif path in ('/static/transcribe.worker.mjs', '/static/private-v1/ocr.js', '/static/private-v1/pdf.worker.mjs'):
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'")
         elif path == WORD_PANEL:

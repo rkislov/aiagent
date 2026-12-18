@@ -1,0 +1,73 @@
+import {parseDeck, requestedDeck} from './private-deck.js';
+
+// Only a count from consecutive headings may enter the formatting instruction.
+// Neither filenames nor the original prompt belong in this prefix.
+export function deckPlan(task, documents) {
+  const plan = requestedDeck(task);
+  if (!plan || plan.count || documents.length !== 1) return plan;
+  const document = documents[0];
+  let count = 0;
+  for (const text of document.blocks || [document.text]) {
+    for (const heading of text.matchAll(/^[ \t#*]*(?:Слайд|Slide)[ \t]+№?(\d+)(?=[\s.:)*—–-]|$)/gimu)) {
+      if (Number(heading[1]) !== count + 1) return plan;
+      count++;
+    }
+  }
+  return count ? requestedDeck(task, count) : plan;
+}
+
+export function deckInstruction(plan) {
+  if (!plan) return '';
+  return 'Браузер соберёт и прикрепит редактируемый PowerPoint из твоего текста. '
+    + (plan.count ? 'Число слайдов должно быть ровно ' + plan.count + '. Соблюдай заданную последовательность. ' :
+      'Выбери количество слайдов по задаче, сохрани структуру исходных слайдов, если они заданы. ')
+    + 'Верни только содержимое слайдов в Markdown, без вводных фраз, пояснений, скриптов и ссылок для скачивания. '
+    + 'Начинай каждый слайд строкой «# Заголовок» до 68 знаков. Затем от 1 до 5 строк формата «- Тезис» до 90 знаков каждая. '
+    + 'Между слайдами ставь отдельную строку из трёх дефисов (---). Один вывод на слайд. Приводи конкретные факты, ключевые показатели и единицы измерения из источника. '
+    + 'Не придумывай данные. Копируй метки замен дословно.\n\n';
+}
+
+function render(slides, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=1', {type:'module'});
+    const stop = () => finish(signal.reason);
+    function finish(error, bytes) {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      worker.terminate();
+      if (error) reject(error);
+      else resolve(bytes);
+    }
+    const timer = setTimeout(() => finish(Error()), 120000);
+    signal.addEventListener('abort', stop, {once:true});
+    worker.onerror = worker.onmessageerror = () => finish(Error());
+    worker.onmessage = ({data}) => {
+      if (data instanceof Uint8Array && data[0] === 80 && data[1] === 75) finish(null, data);
+      else finish(Error());
+    };
+    try { worker.postMessage(slides); }
+    catch { finish(Error()); }
+  });
+}
+
+export async function makePowerPoint(plan, answer, draft, signal) {
+  // Parse before replacing placeholders so a restored string containing Markdown
+  // can never introduce slide boundaries, formatting, URLs or instructions.
+  const pages = parseDeck(answer, plan.count);
+  const slides = pages.map(({title, lines}) => ({
+    title: draft.restore(title),
+    lines: lines.map(line => draft.restore(line)),
+  }));
+  try {
+    const bytes = await render(slides, signal);
+    signal.throwIfAborted();
+    return {count: slides.length, file: new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    })};
+  } catch {
+    signal.throwIfAborted();
+    // Keep the text available, but never offer a partial download or log contents.
+    return {error:'Не удалось собрать PPTX на устройстве. Проверьте доступность сайта и попросите сократить длинные слайды.'};
+  }
+}

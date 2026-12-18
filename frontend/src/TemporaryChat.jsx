@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import {PrivateDeck} from './PrivateAnswer';
 import {turnValues} from './private-chunks';
 import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB} from './officeUpload';
 import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
@@ -122,7 +123,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         if(!privacy&&total>100000)throw Error('Для документов больше 100 000 знаков откройте временный чат с обезличиванием.');
       }
       const prompt=privacy?[text,...docs]:text+docs.join('');
-      let answer, restoration, protectedValues;
+      let answer, restoration, protectedValues, deck;
       if(privacy){
         const result=await privateChat({api,run,task:text,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
@@ -130,6 +131,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
           context:prior.flatMap((v,i)=>[i%2?'\n\nОтвет\n':'\n\nВопрос\n',...[v].flat()]),
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
+        deck=result.deck;
         restoration=result.restoration;
         protectedValues=turnValues(protectedValues,[...prompt,'\n',answer]);
       }else{
@@ -138,7 +140,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       }
       signal.throwIfAborted();
       if(Date.now()>=expires)return end();
-      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,routing:receipt}]);
+      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,deck,routing:receipt}]);
       setText('');setFiles([]);
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
@@ -164,6 +166,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
         {turn.routing&&<RouteReceipt route={turn.routing}/>}
         <Markdown text={turn.answer} sourceUrls={privacy?new Set():undefined}/>
+        <PrivateDeck deck={turn.deck}/>
         {turn.restoration&&<small className="muted">{turn.restoration}</small>}
       </div>)}
     </div>

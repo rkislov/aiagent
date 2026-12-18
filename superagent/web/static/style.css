@@ -612,6 +612,11 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .privacy-setting input[type=checkbox],.private-answer input[type=checkbox]{width:auto;margin:0;accent-color:var(--accent)}
 .private-answer,.privacy-hint{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
 .private-answer{margin-top:12px}
+.private-deck{width:100%;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:6px 0}
+.private-deck .button{padding:10px 14px;gap:12px;text-align:left;max-width:100%}
+.private-deck .button>svg:first-child{color:#d9693a}
+.private-deck .button span{display:grid;gap:2px;min-width:0}
+.private-deck .button span small,.private-deck>small{font-size:12px;font-weight:400;color:var(--muted);margin:0}
 .private-answer .chat-toolbar-button{display:inline-flex;align-items:center;gap:5px}
 .chat-workspace .composer.private-composer,.chat-workspace .composer.private-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 64%,var(--border))}
 .composer-tool.privacy-toggle{font-size:12px;font-weight:550}

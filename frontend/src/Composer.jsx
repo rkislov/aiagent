@@ -133,7 +133,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const FormatIcon=artifactIcons[artifactKind];
  useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
  const [wordChoice,setWordReport]=useState(null);
- const hasSlides=files.some(file=>/\.pptx$/i.test(file.name));
+ const hasSlides=files.some(file=>privateMode ? /\.(?:pptx?|ppsx?|potx?|odp|otp|fodp)$/i.test(file.name) : /\.pptx$/i.test(file.name));
  const wordReport=wordChoice??defaultWordReport(files);
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
@@ -437,9 +437,12 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     }}><X size={14}/></button>
    </span>)}
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
-   {!privateMode&&!artifactKind&&!team&&!draft.trim()&&files.length===1&&hasSlides&&
+   {!draft.trim()&&(privateMode||(!artifactKind&&!team&&files.length===1&&hasSlides))&&
     <div role="group" aria-label="Действия с презентацией" className="slide-actions">
-     {slideActions.map(({label,Icon,task})=><button type="button" key={label} disabled={locked||dictating}
+     {(privateMode ? [{label:hasSlides?'Переоформить PPTX':'Создать PPTX',Icon:Palette,
+       task:hasSlides?'Переоформи презентацию в PPTX. Сохрани количество и порядок слайдов, выводы и ключевые показатели.':
+         'Собери презентацию PowerPoint по вложениям. Выдели главные выводы и подтверждающие их цифры.'}] :
+       slideActions).map(({label,Icon,task})=><button type="button" key={label} disabled={locked||dictating}
        title={task} onClick={()=>{
         setInput(task);
         requestAnimationFrame(()=>messageField.current?.focus());

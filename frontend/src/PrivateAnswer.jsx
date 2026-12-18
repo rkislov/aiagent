@@ -1,9 +1,36 @@
 import React, {useState} from 'react';
-import {PanelRightOpen, Copy, FileDown} from 'lucide-react';
+import {PanelRightOpen, Copy, FileDown, Presentation, Download} from 'lucide-react';
 import {zipSync} from 'fflate';
 import {exportWord} from '../../extensions/desktop-client/src/word-export.mjs';
 
-export default function PrivateAnswer({onPreview, result, restoration, unusedValues, notify, reportError}) {
+const slideForms = {one:'слайд', few:'слайда', many:'слайдов'};
+const forms = new Intl.PluralRules('ru');
+
+export function PrivateDeck({deck}) {
+  const [failed, setFailed] = useState(false);
+  if (!deck) return null;
+  if (deck.error) return <p role="alert">{deck.error}</p>;
+  function download() {
+    try {
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(deck.file);
+      link.href = url;
+      link.download = 'aiagent — презентация.pptx';
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      link.click();
+      setFailed(false);
+    } catch { setFailed(true); }
+  }
+  return <div className="private-deck">
+    <button type="button" className="button secondary" onClick={download}>
+      <Presentation size={21}/><span>Скачать PPTX<small>PowerPoint · {deck.count} {slideForms[forms.select(deck.count)]}</small></span><Download size={17}/>
+    </button>
+    <small className="muted" role="status">{failed ? 'Не удалось скачать файл. Проверьте разрешения браузера.' :
+      'Файл собран на устройстве. Скачайте до закрытия чата.'}</small>
+  </div>;
+}
+
+export default function PrivateAnswer({onPreview, result, restoration, unusedValues, notify, reportError, deck}) {
   const [includeUnused, setIncludeUnused] = useState(false);
   function downloadWord() {
     try {
@@ -25,6 +52,7 @@ export default function PrivateAnswer({onPreview, result, restoration, unusedVal
   }
 
   return <div className="private-answer">
+    <PrivateDeck deck={deck}/>
     {restoration && <small className="muted text-xs w-full" role="status">{restoration}</small>}
     {onPreview&&<button type="button" className="chat-toolbar-button" aria-label="Открыть ответ рядом" title="Открыть ответ рядом" onClick={onPreview}><PanelRightOpen size={16}/></button>}
     <button type="button" className="chat-toolbar-button" title="Скопировать ответ" aria-label="Скопировать ответ"

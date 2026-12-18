@@ -3,6 +3,7 @@ import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {readPrivateText} from './private-text.js';
 import {prepareParts, analyzeParts} from './private-chunks.js';
 import {restorePrivate} from './private-restore.js';
+import {deckPlan, deckInstruction, makePowerPoint} from './private-powerpoint.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
 import {officeText} from './private-office.js';
@@ -167,8 +168,9 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
     return data.entities;
   } : undefined;
   const redactor = settings.model || settings.localModel || 'браузер';
+  const plan = deckPlan(task, extracted);
   const prepared = await prepareParts({
-    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,
+    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
   });
   const {draft}=prepared;
@@ -204,12 +206,17 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
     return answer;
   }
   const answer=await analyzeParts(prepared,runModel,signal,
-    label=>stage('2/3 · '+label+' · '+(routing?'Авто':model)));
+    label=>stage('2/3 · '+(plan?'Презентация · ':'')+label+' · '+(routing?'Авто':model)));
   signal.throwIfAborted();
   if (localOnly) stage('3/3 · Восстанавливаю данные в браузере');
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
   signal.throwIfAborted();
+  if (plan) {
+    stage('3/3 · Собираю PowerPoint на устройстве');
+    result.deck = await makePowerPoint(plan, answer, draft, signal);
+    signal.throwIfAborted();
+  }
   // Temporary chat re-masks previous turns, including hidden Word links.
   if (onProtectedValues) onProtectedValues(draft.protectedValues());
   return {...result, unusedValues:draft.unusedValues(answer), ...(receipt ? {routing:receipt} : {})};

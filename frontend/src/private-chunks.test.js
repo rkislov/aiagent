@@ -4,6 +4,7 @@ import {privateChat, documentText} from './private-chat.js';
 import {turnValues} from './private-chunks.js';
 import {privateSelection} from './chat-documents.js';
 import {TOKEN} from '../../extensions/desktop-client/src/privacy.mjs';
+import {deckPlan} from './private-powerpoint.js';
 
 function fixture(...documents) {
   const connection={connection:'b'.repeat(64),model:'trusted'};
@@ -38,6 +39,58 @@ function fixture(...documents) {
   };
   return {opts,analysis,redacted,restores,stages};
 }
+
+test('only an explicit deck request counts consecutive original slides',()=>{
+  const source=[{text:'Слайд 1\nВведение\nСлайд 2\nРезультаты'}];
+  assert.equal(deckPlan('Проверь данные в презентации',source),null);
+  assert.equal(deckPlan('Переоформи презентацию в PPTX',source).count,2);
+  assert.equal(deckPlan('Переделай презентацию на 6 слайдов',source).count,6);
+  assert.equal(deckPlan('Переделай презентацию',[{text:'Слайд 7\nОшибка'}]).count,null);
+});
+
+test('PowerPoint is built in a local worker only after restoring approved data',async t=>{
+  const {opts,analysis,restores}=fixture('секрет Каштан\n'+'Материал. '.repeat(13000));
+  opts.task='Сделай PPTX, сохрани все шесть слайдов';
+  const original=globalThis.Worker;
+  t.after(()=>{if(original) globalThis.Worker=original; else delete globalThis.Worker;});
+  let pages,closed=false;
+  globalThis.Worker=class {
+    constructor(url){assert.match(url,/^\/static\/private-v1\/powerpoint\.mjs/);}
+    postMessage(slides){
+      assert.ok(restores.length);
+      pages=slides;
+      this.onmessage({data:new Uint8Array([80,75,3,4])});
+    }
+    terminate(){closed=true;}
+  };
+  const poll=opts.poll;
+  opts.poll=async(id,event)=>{
+    const text=analysis.at(-1);
+    if(!text.includes('редактируемый PowerPoint'))return poll(id,event);
+    const tag=text.match(TOKEN)[0];
+    event({type:'done',content:Array.from({length:6},(_,i)=>'# Раздел '+(i+1)+'\n- '+tag).join('\n---\n')});
+  };
+  const result=await privateChat(opts);
+  assert.ok(analysis.length>=3);
+  assert.equal(analysis.filter(s=>s.includes('редактируемый PowerPoint')).length,1);
+  assert.match(analysis.at(-1),/ровно 6/);
+  assert.doesNotMatch(analysis.join(''),/Каштан|private-name/);
+  assert.equal(result.deck.count,6);
+  assert.match(result.deck.file.type,/presentationml/);
+  assert.equal(pages.length,6);
+  assert.equal(pages[5].lines[0],'Каштан');
+  assert.equal(closed,true);
+});
+
+test('private mode never presents a script, refusal or incomplete deck as a download',async()=>{
+  for(const answer of ['В текущем чате я не могу создать и прикрепить бинарный файл .pptx.',
+    'from pptx import Presentation', '# Готово\n- Один тезис']){
+    const {opts}=fixture('Исходные материалы');
+    opts.task='Подготовь презентацию на 6 слайдов';
+    opts.analyze=async()=>answer;
+    await assert.rejects(privateChat(opts),/слайд/);
+  }
+});
 
 test('protects data across boundaries and uses late detections throughout the request',async()=>{
   // The number and identifier straddle a 48k window even without whitespace.
