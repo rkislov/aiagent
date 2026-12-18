@@ -1,8 +1,18 @@
 """Read PowerPoint content without rendering or opening workbook formulas."""
 
+import re
+
 from pptx.oxml.ns import qn
 from pptx.shapes.group import GroupShape
 from pptx.shapes.picture import Picture
+
+
+_SOFT_BREAKS = re.compile(r'\r\n?|\x0b|\x85|\u2028|\u2029|_x000[bB]_')
+
+
+def normalize_breaks(value):
+    """PowerPoint soft returns appear as VT in python-pptx, or as an OOXML escape."""
+    return _SOFT_BREAKS.sub('\n', value) if isinstance(value, str) else value
 
 
 def iter_shapes(shapes):
@@ -86,13 +96,13 @@ def slide_entries(slide, number):
         if shape.has_text_frame:
             # Native accents and timeline nodes have a text frame even when
             # empty. Preserve each real shape's index without paging through art.
-            text = shape.text
+            text = normalize_breaks(shape.text)
             if text.strip():
                 yield f'{path}/text/{index}', text
         elif shape.has_table:
             for r, row in enumerate(shape.table.rows, 1):
                 for c, cell in enumerate(row.cells, 1):
-                    yield f'{path}/table/{index}/{r}/{c}', cell.text
+                    yield f'{path}/table/{index}/{r}/{c}', normalize_breaks(cell.text)
         elif shape.has_chart:
             yield from _chart_entries(shape.chart, f'{path}/chart/{index}')
         elif _is_picture(shape):
@@ -102,4 +112,4 @@ def slide_entries(slide, number):
     if slide.has_notes_slide:
         notes = slide.notes_slide.notes_text_frame
         if notes is not None:
-            yield f'{path}/notes', notes.text
+            yield f'{path}/notes', normalize_breaks(notes.text)

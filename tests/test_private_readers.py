@@ -16,7 +16,7 @@ def test_private_assets_are_local_and_wasm_only_enabled_on_the_workers(platform)
             assert "'unsafe-eval'" not in policy
             assert ('wasm-unsafe-eval' in policy) == (name in ('ocr.js', 'pdf.worker.mjs'))
         assert 'wasm-unsafe-eval' not in client.get('/').headers['content-security-policy']
-        renderer = client.get('/static/private-v1/powerpoint.mjs?v=2')
+        renderer = client.get('/static/private-v1/powerpoint.mjs?v=3')
         assert renderer.status_code == 200 and len(renderer.content) > 1024
         assert 'javascript' in renderer.headers['content-type']
         assert renderer.headers['content-security-policy'] == "default-src 'none'; connect-src 'none'"

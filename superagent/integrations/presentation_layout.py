@@ -5,6 +5,7 @@ import math
 import re
 from decimal import Decimal
 from functools import lru_cache
+from itertools import zip_longest
 
 from PIL import Image, ImageFont, ImageOps
 from pptx.dml.color import RGBColor
@@ -341,11 +342,24 @@ def heading_height(item, slide=None, ink=None, muted=None):
     return y + .34
 
 
+def _fragments(text):
+    return [' '.join(line.split()) for line in text.splitlines() if line.strip()]
+
+
 def _entry(point):
+    # A hard break is meaningful even when the heading contains a colon or dash.
+    rows = _fragments(point)
+    if len(rows) > 1:
+        return rows[0], '\n'.join(rows[1:])
     # Split an explicit heading only. Keep URLs, numeric ranges and times intact.
     point = ' '.join(point.split())
     match = re.fullmatch(r'(.{1,32}?)(?:\s+[—–-]\s+|:\s+)(.+)', point)
     return match.groups() if match else ('', point)
+
+
+def structured_columns(item):
+    return (item.layout == 'columns' and len(item.points) >= 2
+            and all(len(_fragments(p)) >= 2 for p in item.points))
 
 
 def split_text(slide, item, ink, muted, accent, bg):
@@ -375,28 +389,34 @@ def split_text(slide, item, ink, muted, accent, bg):
     return True
 
 
-def _across(entries, top, timeline):
-    """Align the baselines across alternatives or milestones, even with wrapped headings."""
+def _across(entries, top, layout):
+    """Measure paired facts by row so a wrapped line never shifts its neighbours."""
+    timeline = layout == 'timeline'
     count = len(entries)
-    gap = .4 if timeline else .82
+    gap = .4 if timeline or count > 2 else .82
     width = (CONTENT - gap * (count - 1)) / count
     available = HEIGHT - top - .55
-    body_start = 22 if timeline else (25 if entries[0][0] else 31)
+    columns = [[text] if timeline else _fragments(text) for _, text in entries]
+    rows = list(zip_longest(*columns, fillvalue=''))
+    body_start = 22 if timeline or count > 2 else (25 if entries[0][0] else 31)
+    title_start = 31 if timeline or count > 2 else 38
     for step in range(16):
-        title_size = max(18, (31 if timeline else 38) - step * 2)
+        title_size = max(18, title_start - step * 2)
         body_size = max(16, body_start - step)
         heading = max(text_height(name, width, title_size, True) for name, _ in entries)
-        body = max(text_height(text, width, body_size) for _, text in entries)
-        if heading + body + .55 > available:
+        heights = [max(text_height(value, width, body_size) for value in row) for row in rows]
+        free = available - heading - sum(heights) - .55
+        if free < .18 * (len(rows)-1):
             continue
-        if timeline and (heading > 1.15 or body > 2.45):
+        if timeline and (heading > 1.15 or sum(heights) > 2.45):
             # Long milestones are easier to scan in rows than in narrow columns.
             return
-        y = top + (available - heading - body - .55) * .43
+        spacing = min(.46, free / max(1, len(rows)-1))
+        y = top + (free - spacing*(len(rows)-1)) * .43
         parts = []
-        for i, (name, text) in enumerate(entries):
+        for i, (name, _) in enumerate(entries):
             x = MARGIN + (width + gap) * i
-            kind = 'Milestone' if timeline else 'Alternative'
+            kind = {'timeline':'Milestone', 'compare':'Alternative', 'columns':'Column title'}[layout]
             pigment = i % 2
             if name:
                 parts.append((kind, name, x, y, width, heading, title_size, pigment))
@@ -407,7 +427,12 @@ def _across(entries, top, timeline):
                     parts.append(('Track', '', x + .22, line + .067, width + gap - .28, .026, 0, pigment))
             else:
                 parts.append(('Rule', '', x, line, width, .055, 0, pigment))
-            parts.append(('Detail', text, x, y + heading + .55, width, body, body_size, None))
+            row_y = y + heading + .55
+            for j, text in enumerate(columns[i]):
+                if j:
+                    parts.append(('Divider', '', x, row_y - spacing/2 - .007, width, .014, 0, None))
+                parts.append(('Detail', text, x, row_y, width, heights[j], body_size, None))
+                row_y += heights[j] + spacing
         return parts
 
 
@@ -444,7 +469,7 @@ def exhibit_geometry(item, top, index):
     if not all(name for name, _ in entries):
         # No invented dates, categories or labels for unstructured text.
         entries = [(f'{i:02}' if timeline else '', text) for i, text in enumerate(item.points, 1)]
-    parts = _across(entries, top, timeline) if len(entries) < 5 else None
+    parts = _across(entries, top, item.layout) if not timeline or len(entries) < 5 else None
     if not parts and timeline:
         parts = _down(entries, top)
     if not parts:
@@ -453,13 +478,16 @@ def exhibit_geometry(item, top, index):
 
 
 def exhibit(slide, item, top, index, ink, colors, bg):
+    emphasis = [readable(color, bg, 7 if luminance(bg) < .2 else 4.5) for color in colors]
     for role, text, x, y, width, height, size, pigment in exhibit_geometry(item, top, index):
-        color = colors[pigment] if pigment is not None else ink
+        color = emphasis[pigment] if pigment is not None else ink
         if text:
-            label(slide, role, text, x, y, width, height, size, readable(color, bg), bold=pigment is not None)
+            label(slide, role, text, x, y, width, height, size, color, bold=pigment is not None)
             continue
         kind = MSO_SHAPE.OVAL if role == 'Node' else MSO_SHAPE.RECTANGLE
-        _mark(slide.shapes, role, kind, x, y, width, height, mix(bg, color, .52) if role == 'Track' else color)
+        if role in ('Track', 'Divider'):
+            color = mix(bg, color, .52 if role == 'Track' else .2)
+        _mark(slide.shapes, role, kind, x, y, width, height, color)
 
 
 _METRIC = re.compile(
@@ -506,6 +534,36 @@ def columns(slide, item, ink, colors, top):
         label(slide, 'Point', point, x, y+.98, width, height, size, ink)
 
 
+def render_metric(slide, item, top, index, ink=None, emphasis=None):
+    """Keep the original value and qualifiers together. Measure before any image requests."""
+    value, caption, *details = item.points
+    free = HEIGHT - top - .55
+    left = CONTENT * .49 if details else CONTENT
+    right = CONTENT - left - .74
+    for step in range(13):
+        display, body = 92 - 5 * step, max(17, 26 - step)
+        vh = text_height(value, left, display, True)
+        if lines(value, left, display, True) > (1 if display > 42 else 2):
+            continue
+        ch = text_height(caption, left, body)
+        lh = vh + .18 + ch
+        sizes = [text_height(text, right, max(17, body - 3)) for text in details]
+        rh = sum(sizes) + .38 * max(0, len(details)-1)
+        if max(lh, rh) > free:
+            continue
+        if slide is None:
+            return
+        y = top + (free - lh) / 2
+        label(slide, 'Metric', value, MARGIN, y, left, vh, display, emphasis, bold=True)
+        label(slide, 'Caption', caption, MARGIN, y + vh + .18, left, ch, body, ink)
+        y = top + (free - rh) / 2
+        for text, height in zip(details, sizes):
+            label(slide, 'Detail', text, MARGIN + left + .74, y, right, height, max(17, body - 3), ink)
+            y += height + .38
+        return
+    raise ValueError(f'На слайде {index} оставьте число с единицей в первом пункте, а объяснение во втором.')
+
+
 def render(deck, design, item, data, index):
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     dark = design.theme == 'dark'
@@ -526,7 +584,10 @@ def render(deck, design, item, data, index):
         if not cover(slide, design, item, ink, muted, colors):
             if not story(slide, item, MARGIN, CONTENT, ink, colors[1], hero=True):
                 raise ValueError(f'На слайде {index} слишком много текста. Перенесите подробности в заметки.')
-    elif item.layout in ('timeline', 'compare'):
+    elif item.layout == 'metric':
+        render_metric(slide, item, heading_height(item, slide, ink, muted), index, ink,
+                      readable(colors[0], bg, 7 if dark else 4.5))
+    elif item.layout in ('timeline', 'compare') or structured_columns(item):
         exhibit(slide, item, heading_height(item, slide, ink, muted), index, ink, colors, bg)
     elif item.chart or item.table:
         top = heading_height(item, slide, ink, muted)
@@ -628,48 +689,113 @@ def chart(slide, spec, top, ink, bg, colors):
         font_style(labels.font, 13, ink, True)
 
 
+def _numeric_columns(rows):
+    numeric = []
+    for column in zip(*rows[1:]):
+        values = [line for value in column for line in value.splitlines() if line.lower() not in ('—', '–', '-', 'н/д')]
+        numeric.append(bool(values) and all(re.fullmatch(
+            r'[+−–(-]?[₽€$]?\d[\d .,]*\)?(?:[eE][+-]?\d+)?(?:\s*[^\s\d]{1,6}){0,2}', value)
+            for value in values))
+    return numeric
+
+
+def _table_widths(preferred, minimum, size):
+    """Reserve room for units and whole words before distributing spare width."""
+    scale = size / (72 * .945)
+    desired = [length * scale + .34 for length in preferred]
+    widths = [max(1.30, length * scale + .34) for length in minimum]
+    if sum(widths) > CONTENT:
+        # Long identifiers can still wrap; height is checked at the actual width.
+        widths = [1.30] * len(desired)
+    extra = CONTENT - sum(widths)
+    need = [max(0, length-width) for length, width in zip(desired, widths)]
+    missing = sum(need)
+    if missing >= extra and missing:
+        return [w + extra * n / missing for w, n in zip(widths, need)]
+    return [w + n + (extra - missing)/len(widths) for w, n in zip(widths, need)]
+
+
 def table_geometry(spec, top):
     def display(value):
-        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
-    rows = [spec.headers] + [[display(cell) for cell in row] for row in spec.rows]
-    count = len(spec.headers)
-    lengths = [max(measure(row[i], j == 0) for j, row in enumerate(rows)) for i in range(count)]
-    baseline = min(1.48, CONTENT / count)
-    widths = [baseline + (CONTENT - count*baseline)*n/sum(lengths) for n in lengths]
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return '\n'.join(_fragments(str(value)))
+
+    rows = [[display(cell) for cell in row] for row in [spec.headers, *spec.rows]]
+    numeric = _numeric_columns(rows)
+    preferred, minimum = [], []
+    for j, column in enumerate(zip(*rows)):
+        spans = [(line, i == 0 or (j == 0 and not numeric[j]), i > 0 and numeric[j])
+                 for i, cell in enumerate(column) for line in cell.splitlines()]
+        preferred.append(max(measure(line, bold) for line, bold, _ in spans))
+        minimum.append(max(measure(word, bold) for line, bold, number in spans
+                           for word in ([line] if number else line.split())))
     available = HEIGHT - top - .52
-    for size in range(19, 11, -1):
-        heights = [max(text_height(cell, width-.32, size, i == 0)
-                       for cell, width in zip(row, widths)) + .16 for i, row in enumerate(rows)]
+    for size in range(23, 11, -1):
+        widths = _table_widths(preferred, minimum, size)
+        heights = []
+        for i, row in enumerate(rows):
+            height = size*1.25/72
+            for j, cell in enumerate(row):
+                bold = i == 0 or (j == 0 and not numeric[j])
+                height = max(height, sum(text_height(line, widths[j]-.32, size, bold)
+                                         for line in cell.splitlines()))
+            heights.append(height + .16)
         if sum(heights) <= available:
             break
     if sum(heights) > available:
         raise ValueError('Таблица не помещается на слайде. Сократите подписи или разделите строки между слайдами.')
-    extra = max(0, min(.42, (available-sum(heights))/len(rows)))
+    extra = max(0, min(.54, (available-sum(heights))/len(rows)))
     heights = [v+extra for v in heights]
     return rows, widths, heights, size
 
 
+def _cell_edges(cell, separator):
+    # Override Office's theme grid. Keep a single subtle rule between body rows.
+    props = cell._tc.get_or_add_tcPr()
+    for side in ('L', 'R', 'T', 'B'):
+        line = OxmlElement('a:ln' + side)
+        if separator and side == 'B':
+            line.set('w', str(int(Pt(.8))))
+            fill = OxmlElement('a:solidFill')
+            color = OxmlElement('a:srgbClr')
+            color.set('val', separator[1:])
+            fill.append(color)
+            line.append(fill)
+        else:
+            line.append(OxmlElement('a:noFill'))
+        props.append(line)
+
+
 def table(slide, spec, top, ink, bg, accent):
     rows, widths, heights, size = table_geometry(spec, top)
+    top += max(0, HEIGHT - top - .52 - sum(heights)) * .34
     frame = slide.shapes.add_table(len(rows), len(widths), Inches(MARGIN), Inches(top),
                                    Inches(CONTENT), Inches(sum(heights)))
     frame.name = 'Table'
     grid = frame.table
     grid.first_row = grid.horz_banding = False
-    numeric = [all(not value or re.match(r'^[+−–(\d-]', value) for value in col)
-               for col in zip(*rows[1:])]
+    numeric = _numeric_columns(rows)
+    header_ink = INK if luminance(bg) < .2 else WHITE
+    header_fill = readable(accent, header_ink, 7 if header_ink == INK else 5)
+    divider = mix(bg, ink, .16)
     for i, width in enumerate(widths):
         grid.columns[i].width = Inches(width)
     for i, row in enumerate(rows):
         grid.rows[i].height = Inches(heights[i])
         for j, value in enumerate(row):
             cell = grid.cell(i, j)
+            _cell_edges(cell, divider if 0 < i < len(rows)-1 else None)
             cell.margin_top = cell.margin_bottom = Inches(.03)
             cell.margin_left = cell.margin_right = Inches(.15)
+            stub = j == 0 and not numeric[j]
+            tint = (.09 if i%2 else .025) + (.045 if stub else 0)
+            fill = mix(bg, accent, tint) if i else header_fill
             cell.fill.solid()
-            cell.fill.fore_color.rgb = rgb(accent if not i else mix(bg, accent, .11 if i%2 else .035))
+            cell.fill.fore_color.rgb = rgb(fill)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cell.text = ' '.join(value.split())
-            p = cell.text_frame.paragraphs[0]
-            p.alignment = PP_ALIGN.RIGHT if numeric[j] else PP_ALIGN.LEFT
-            font_style(p.font, size, ink if i else readable(WHITE, accent), not i)
+            cell.text = value
+            for p in cell.text_frame.paragraphs:
+                p.space_before = p.space_after = Pt(0)
+                p.alignment = PP_ALIGN.RIGHT if numeric[j] else PP_ALIGN.LEFT
+                font_style(p.font, size, readable(ink, fill) if i else header_ink, not i or stub)

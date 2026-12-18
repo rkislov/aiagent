@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import time
+from codecs import BOM_UTF8
 from contextlib import closing
+from itertools import chain
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -13,7 +15,69 @@ from superagent.core.budgets import estimate_tokens, model_call
 from superagent.core.model_calls import completed_message
 from superagent.core.operations import capture_usage, token_usage
 from .base import TRANSIENT_STATUSES, ProviderError, check_response, retry_same_model, stream_error, stream_with_usage
-from .connection import model_connection
+from .connection import check_stream_cancelled, model_connection
+
+
+_MAX_EVENT_BYTES = 8 * 1024 * 1024  # One SSE event, not the entire reply.
+_INVALID_EVENT = 'Не удалось прочитать фрагмент ответа модели. Поток данных повреждён или оборван.'
+
+
+def _sse_lines(chunks):
+    # HTTPX iter_lines() splits on Unicode separators (including U+2028) even
+    # inside JSON strings. bytes.splitlines only recognises CR, LF and CRLF.
+    pending = bytearray()
+    trailing_cr = False
+    first = True
+    for chunk in chunks:
+        if not chunk:
+            continue
+        if trailing_cr:
+            chunk = chunk.removeprefix(b'\n')
+        trailing_cr = chunk.endswith(b'\r')
+        for part in chunk.splitlines(keepends=True):
+            check_stream_cancelled()
+            if len(pending) + len(part) > _MAX_EVENT_BYTES:
+                raise ProviderError('Слишком большой фрагмент ответа модели.')
+            pending.extend(part)
+            if part.endswith((b'\r', b'\n')):
+                line = bytes(pending).rstrip(b'\r\n')
+                pending.clear()
+                yield line.removeprefix(BOM_UTF8) if first else line
+                first = False
+    if pending:
+        yield bytes(pending).removeprefix(BOM_UTF8) if first else bytes(pending)
+
+
+def _sse_events(response):
+    pending = bytearray()
+    for line in chain(_sse_lines(response.iter_bytes()), (b'',)):
+        if line.startswith(b'data:'):
+            value = line[5:].removeprefix(b' ')
+            if pending:
+                if len(pending) + len(value) + 1 > _MAX_EVENT_BYTES:
+                    raise ProviderError('Слишком большой фрагмент ответа модели.')
+                pending.extend(b'\n')
+                pending.extend(value)
+                continue
+            if value.strip(b' \t') == b'[DONE]':
+                return
+        elif not line and pending:
+            value = pending
+        else:
+            continue
+        # Some compatible endpoints omit blank lines between complete packets.
+        # Only wait for further data fields if the first line needs continuation.
+        try:
+            data = json.loads(value.decode('utf-8'))
+        except (ValueError, RecursionError):
+            if line:
+                pending.extend(value)
+                continue
+            raise ProviderError(_INVALID_EVENT) from None
+        if not isinstance(data, dict):
+            raise ProviderError(_INVALID_EVENT)
+        pending.clear()
+        yield data
 
 
 class OpenAIProvider:
@@ -101,13 +165,7 @@ class OpenAIProvider:
                 try:
                     with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=retry_statuses,
                                            include_usage=self.usage_sink is not None) as response:
-                        for line in response.iter_lines():
-                            if not line.startswith("data:"):
-                                continue
-                            raw = line[5:].strip()
-                            if raw == "[DONE]":
-                                break
-                            data = json.loads(raw)
+                        for data in _sse_events(response):
                             if "error" in data:
                                 raise stream_error("Provider reported a streaming error", data["error"])
                             counts = token_usage(data.get("usage")) or counts

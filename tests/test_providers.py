@@ -1,10 +1,13 @@
 import json
+import threading
 
 import httpx
 import pytest
 
+from superagent.core.cancellation import RunCancelled
 from superagent.core.providers.anthropic import AnthropicProvider, anthropic_messages
-from superagent.core.providers.base import ProviderError
+from superagent.core.providers.base import ProviderError, failover_reason
+from superagent.core.providers.connection import cancel_model_requests
 from superagent.core.providers.ollama import OllamaProvider
 from superagent.core.providers.openai import OpenAIProvider
 
@@ -33,6 +36,96 @@ def test_openai_streaming_tool_fragments(monkeypatch):
     events = list(OpenAIProvider("model", "https://example.test/v1", "private").stream([], []))
     assert events[0] == {"type": "delta", "text": "Привет"}
     assert json.loads(events[-1]["message"]["tool_calls"][0]["function"]["arguments"]) == {"text": "hello"}
+
+
+@pytest.mark.parametrize('cancellable', [False, True])
+@pytest.mark.parametrize('sep', ['\n', '\r', '\r\n'])
+def test_openai_unicode_in_sse_text_and_tool_args_survives_byte_boundaries(monkeypatch, cancellable, sep):
+    text = 'До\u0085сейчас\u2028после\u2029финал'
+    args = json.dumps({'title':text, 'other':'первая\vвторая'}, ensure_ascii=False)
+    call = {'index':0, 'id':'a', 'function':{'name':'presentation_create', 'arguments':args[:10]}}
+    tail = {'index':0, 'function':{'arguments':args[10:]}}
+
+    def packet(**delta):
+        return 'data: ' + json.dumps({'choices':[{'delta':delta}]}, ensure_ascii=False)
+
+    raw = sep.join(['\ufeff: ping', 'event: message', packet(content=text), '',
+                    packet(tool_calls=[call]), packet(tool_calls=[tail]), '',
+                    'data: {"choices": [],', 'data: "usage":{"total_tokens":12}}', '',
+                    'data: [DONE]', '', 'data: invalid', '']).encode()
+
+    class Pieces(httpx.SyncByteStream, httpx.AsyncByteStream):
+        def __iter__(self):
+            for byte in raw:
+                yield bytes([byte])
+
+        async def __aiter__(self):
+            for part in self:
+                yield part
+
+    requests, usage = [], []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, stream=Pieces())
+
+    transport(monkeypatch, handle)
+    provider = OpenAIProvider('chat-latest', 'https://api.openai.com/v1',
+                              usage_sink=lambda model, counts: usage.append(counts))
+    with cancel_model_requests(threading.Event() if cancellable else None):
+        events = list(provider.stream([], []))
+    assert len(requests) == 1
+    assert len(usage) == 1 and usage[0][-1] == 12
+    assert events[0] == {'type':'delta', 'text':text}
+    message = events[-1]['message']
+    assert message['content'] == text
+    assert message['tool_calls'][0]['function']['arguments'] == args
+
+
+@pytest.mark.parametrize('damaged', [
+    b'data: {"choices": ["sensitive',
+    b'data: {"choices": ["sensitive\xff"]}\n\n',
+    b'data: {"choices": ["sensitive\vtext"]}\r\n\r\n',
+    b'data: {"choices":\ndata: ["sensitive"\n\n',
+    b'data: ["sensitive"]\n\n',
+])
+def test_openai_rejects_bad_sse_without_partial_tool_calls_or_retries(monkeypatch, damaged):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        valid = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"x"}}]}}]}\n\n'
+        return httpx.Response(200, content=valid + damaged)
+
+    transport(monkeypatch, handle)
+    with pytest.raises(ProviderError, match='фрагмент ответа модели') as error:
+        OpenAIProvider('chat-latest', 'https://api.openai.com/v1').chat([], [])
+    assert len(calls) == 1 and failover_reason(error.value) is None
+    assert 'sensitive' not in str(error.value)
+
+
+def test_openai_cancellation_between_events_in_same_chunk(monkeypatch):
+    packets = sse([{'choices':[{'delta':{'content':v}}]} for v in ['первый', 'второй']])
+    transport(monkeypatch, lambda request: httpx.Response(200, text=packets))
+    stop = threading.Event()
+    with cancel_model_requests(stop):
+        events = OpenAIProvider('chat', 'https://test.invalid').stream([], [])
+        assert next(events) == {'type':'delta', 'text':'первый'}
+        stop.set()
+        with pytest.raises(RunCancelled):
+            next(events)
+
+
+def test_openai_sse_limit_per_event_not_whole_stream(monkeypatch):
+    monkeypatch.setattr('superagent.core.providers.openai._MAX_EVENT_BYTES', 80)
+    packets = sse([{'choices':[{'delta':{'content': 'ok'}}]}] * 5)
+    responses = iter([packets, 'data: ' + 'x'*90, 'data: {"choices":\n' + 'data:  \n'*50 + '\n'])
+    transport(monkeypatch, lambda request: httpx.Response(200, text=next(responses)))
+    provider = OpenAIProvider('chat', 'https://test.invalid')
+    assert provider.chat([], [])['content'] == 'ok'*5
+    for _ in range(2):
+        with pytest.raises(ProviderError, match='большой фрагмент'):
+            provider.chat([], [])
 
 
 def test_anthropic_translation_and_stream(monkeypatch):

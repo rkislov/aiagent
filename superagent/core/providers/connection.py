@@ -7,7 +7,7 @@ from typing import Callable, Iterator
 
 import httpx
 
-from ..cancellation import until_stopped
+from ..cancellation import RunCancelled, until_stopped
 
 
 _stop_callback = ContextVar('model_stop_callback', default=None)
@@ -22,12 +22,20 @@ def cancel_model_requests(cancelled):
         _stop_callback.reset(token)
 
 
+def check_stream_cancelled():
+    """A single network chunk may contain many buffered events."""
+    stopped = _stop_callback.get()
+    if stopped is not None and stopped():
+        raise RunCancelled()
+
+
 @dataclass(frozen=True)
 class _StreamingResponse:
     status_code: int
     headers: httpx.Headers
     is_error: bool
     iter_lines: Callable[[], Iterator[str]]
+    iter_bytes: Callable[[], Iterator[bytes]]
 
 
 class _CancellableClient:
@@ -43,23 +51,29 @@ class _CancellableClient:
     def stream(self, method, url, **kwargs):
         request = self.client.build_request(method, url, **kwargs)
         response = self._wait(lambda: self.client.send(request, stream=True))
-        lines = response.aiter_lines()
+        parts = None
 
-        async def next_line():
-            return await anext(lines)
+        def iterate(iterator):
+            nonlocal parts
+            parts = iterator
 
-        def iter_lines():
+            async def next_part():
+                return await anext(iterator)
+
             while True:
                 try:
-                    yield self._wait(next_line)
+                    yield self._wait(next_part)
                 except StopAsyncIteration:
                     return
 
         try:
-            yield _StreamingResponse(response.status_code, response.headers, response.is_error, iter_lines)
+            yield _StreamingResponse(response.status_code, response.headers, response.is_error,
+                                     lambda: iterate(response.aiter_lines()),
+                                     lambda: iterate(response.aiter_bytes()))
         finally:
             try:
-                self.loop.run(lines.aclose())
+                if parts is not None:
+                    self.loop.run(parts.aclose())
             finally:
                 self.loop.run(response.aclose())
 

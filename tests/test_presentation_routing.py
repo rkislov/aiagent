@@ -138,6 +138,15 @@ def test_redesign_requires_office_read_of_this_source_in_this_turn(platform):
     assert 'office_read' in outcomes(batched)[-1]['output']['error']
 
 
+def test_followup_redesign_reminds_model_to_read_before_building(platform):
+    fn = {'name': 'presentation_create'}
+    history = [{'role': 'tool', 'name': 'presentation_create'}, {'role': 'assistant', 'content': 'Готово'}]
+    prompt = prepare_presentations([{'function': fn}], platform.config, 'Улучши оформление', {}, history)
+    assert 'прочитай его заново в текущем запросе' in prompt
+    assert 'presentation_create отдельным шагом' in prompt
+    assert 'office_read по этому ID в текущем запросе' in fn['description']
+
+
 @pytest.mark.parametrize(('task', 'word'), [
     ('Сделай презентацию по документу Word', False),
     ('Сделай презентацию и отчёт в Word', True),

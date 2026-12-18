@@ -30,14 +30,19 @@ export function deckInstruction(plan) {
     + profile.direction + ' Учитывай пожелания автора и заданный порядок. '
     + (plan.count === 1 ? 'Для одного слайда сразу покажи суть без отдельной обложки. '
       : 'На обложке дай короткий заголовок и одну фразу о сути. Далее в заголовках формулируй выводы. ')
-    + 'Меняй композицию по смыслу. Для сравнения дай две строки «Вариант — пояснение», '
+    + 'Меняй композицию по смыслу. Сформулируй, какой вопрос слушателя закрывает каждый слайд. '
+    + 'Если несколько слайдов повторяют таблицу, оставь её для точных значений, а на других '
+    + 'выдели различие вариантов, ключевую цифру или динамику. Сохрани все данные и запрошенные таблицы. '
+    + 'Для сравнения дай две строки «Вариант — пояснение», '
     + 'для этапов от двух до пяти строк «Шаг или дата — результат» по порядку. '
     + 'Для диаграммы одного показателя дай от двух до пяти строк «Категория — число единица» '
-    + 'с одинаковой единицей, без прочих строк. Отдельный важный показатель поставь в начало первого тезиса. '
+    + 'с одинаковой единицей, без прочих строк. Для таблицы дай от 3 до 5 строк тезисов, '
+    + 'первой строкой заголовки. В каждой строке от 2 до 4 ячеек через |, например «- Отдел | Май | Июнь». '
+    + 'Отдельный важный показатель поставь в начало первого тезиса. Дай период и базу сравнения, когда они известны. '
     + 'Для главного вывода оставь один сильный аргумент. Убери повторы и общие фразы. '
     + 'Верни только содержимое слайдов в Markdown, без вводных фраз, пояснений, скриптов, картинок и ссылок для скачивания. '
     + 'Начинай каждый слайд строкой «# Заголовок» до 68 знаков. Для особого макета добавь после # '
-    + 'одну метку из списка [сравнение], [этапы], [диаграмма], [число], [вывод]. Например, «# [этапы] Как работает сервис». '
+    + 'одну метку из списка [сравнение], [этапы], [таблица], [диаграмма], [число], [вывод]. Например, «# [этапы] Как работает сервис». '
     + 'Затем от 1 до 5 строк формата «- Тезис» до 90 знаков каждая. '
     + 'Между слайдами ставь отдельную строку из трёх дефисов (---). Один вывод на слайд. Приводи конкретные факты, ключевые показатели и единицы измерения из источника. '
     + 'Не придумывай данные. Копируй метки замен дословно.\n\n';
@@ -47,23 +52,34 @@ export function deckInstruction(plan) {
 // The chat, private history and Word export receive plain Markdown.
 const hints = new Map([
   ['сравнение', 'compare'], ['этапы', 'timeline'], ['число', 'metric'],
-  ['вывод', 'statement'], ['диаграмма', 'chart'],
+  ['вывод', 'statement'], ['диаграмма', 'chart'], ['таблица', 'table'],
 ]);
 
 export function deckAnswer(answer) {
   const layouts = [];
-  const text = answer.replace(/^([ \t]*#{1,6}[ \t]+)(?:\[([а-яё]+)\][ \t]+)?/gimu, (match, prefix, key) => {
-    const layout = hints.get(key?.toLowerCase());
-    layouts.push(layout ?? 'auto');
-    return layout ? prefix : match;
-  });
+  let current;
+  const text = answer.replace(/\x0b|_x000[bB]_/g,' ').split(/\r?\n/).map(line => {
+    const heading = /^([ \t]*#{1,6}[ \t]+)(?:\[([а-яё]+)\][ \t]+)?/iu.exec(line);
+    if (heading) {
+      current = hints.get(heading[2]?.toLowerCase());
+      layouts.push(current ?? 'auto');
+      return current ? heading[1] + line.slice(heading[0].length) : line;
+    }
+    if (line.trim() === '---') current = null;
+    // Also accept a standard Markdown table, but only on a tagged slide.
+    if (current === 'table') {
+      const row = /^\s*(?:[-*•]\s+)?\|(.+\|.+)\|\s*$/.exec(line)?.[1];
+      if (row) return row.split('|').every(cell=>/^:?-{2,}:?$/.test(cell.trim())) ? null : '- ' + row.trim();
+    }
+    return line;
+  }).filter(line => line !== null).join('\n');
   return {text, layouts};
 }
 
 function render(slides, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=2', {type:'module'});
+    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=3', {type:'module'});
     const stop = () => finish(signal.reason);
     function finish(error, bytes) {
       clearTimeout(timer);
@@ -93,6 +109,8 @@ export async function makePowerPoint(plan, answer, draft, signal, layouts = []) 
     let layout = layouts[i] ?? 'auto';
     // Never infer numeric data from restored identifiers or undisclosed values.
     if (layout === 'chart' && restored.some((line, j) => line !== lines[j])) layout = 'text';
+    if (layout === 'table' && restored.some((line, j) =>
+      /[\r\n]/.test(line) || line.split('|').length !== lines[j].split('|').length)) layout = 'text';
     return {title:draft.restore(title), lines:restored, style:plan.style, layout};
   });
   try {

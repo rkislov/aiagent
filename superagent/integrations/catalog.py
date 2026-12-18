@@ -125,10 +125,11 @@ BUILTINS['presentation_create'] = Skill(
     description=(
         'Создаёт редактируемую презентацию или перерабатывает PPTX в новую копию. '
         'name — имя .pptx. design — {topic, style, theme: light или dark, accent, secondary (цвета #RRGGBB), '
-        'source_file_id? (ID исходного PPTX после office_read), slides: 1–20 слайдов}. '
+        'source_file_id? (ID исходного PPTX после успешного office_read отдельным шагом в текущем запросе), slides: 1–20 слайдов}. '
         'Слайд — {layout, title, subtitle?, points?, notes?}. Макеты cover и split поддерживают '
         'illustration (до 5 генераций с подтверждением) или source_slide (номер с 1 для рисунка из исходника). '
-        'Также доступны columns, statement, chart с chart и table с table. Верни file.url, укажи пропуски missing_images.'
+        'Также доступны columns, compare, timeline, metric, statement, chart с chart и table с table. '
+        'Верни file.url, укажи пропуски missing_images.'
     ),
     inputs={'name': 'str', 'design': 'dict'},
     outputs={'file': 'dict', 'slide_count': 'int', 'generated_images': 'int', 'reused_images': 'int', 'missing_images': 'list[dict]'},

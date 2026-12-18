@@ -69,3 +69,13 @@ test('layout hints stay local and restored text cannot create a new chart or sli
   assert.ok(pages.every(p=>p.style==='story'));
   assert.equal(pages[4].lines[0],secret);
 });
+
+test('private table accepts both the compact protocol and a Markdown table with an explicit hint',()=>{
+  const marked = '# [таблица] Сроки\n| Пакет | Дней |\n|:-----|-----:|\n| Склад | 12 |\n| Сервис | 5 |';
+  const compact = '# [таблица] Сроки\n- Пакет | Дней\n- Склад | 12\n- Сервис | 5';
+  const parsed = deckAnswer(marked);
+  assert.deepEqual(parsed,deckAnswer(compact));
+  assert.deepEqual(parsed.layouts,['table']);
+  assert.ok(!parsed.text.includes('[таблица]'));
+  assert.equal(deckAnswer('# Заголовок\n- Пункт\u000Bфакт_x000B_детали').text,'# Заголовок\n- Пункт факт детали');
+});

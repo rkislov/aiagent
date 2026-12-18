@@ -374,7 +374,59 @@ function chart(slide, lines, y, h, theme) {
   return true;
 }
 
-const layouts = new Map(Object.entries({chart, compare, timeline, metric}));
+// The first row is the supplied header. Treat every cell as literal text,
+// including percentages, dates, leading zeros and formula-like strings.
+function table(slide, lines, y, h, theme) {
+  if (lines.length < 3 || lines.length > 5 || lines.some(line => /\n|\\\|/.test(line))) return false;
+  const cells = lines.map(line => line.split('|').map(cell => cell.trim()));
+  const count = cells[0].length;
+  if (count < 2 || count > 4 || cells.some(row => row.length !== count ||
+      row.some(cell => !cell) || row.every(cell => /^:?-{2,}:?$/.test(cell)))) return false;
+  const sum = values => values.reduce((total,value) => total + value, 0);
+  const numeric = cells[0].map((_,col) => col > 0 &&
+    cells.slice(1).every(row => /^[<>≤≥±+−-]?\s*\d/.test(row[col])));
+  const pad = 0.21;
+  for (let size = 23; size >= 17; size--) {
+    // Reserve room for the longest unbreakable word and keep figures whole.
+    // Share remaining space in proportion to each column's wrapping needs.
+    const minimum = Array(count).fill(width / count * 0.51);
+    const ideal = Array(count).fill(0);
+    const data = cells.map((row,i) => row.map((text,j) => {
+      const fontSize = i ? size : Math.max(size-2,17), bold = !i || !j;
+      const box = measure(text,width,fontSize,bold);
+      const span = word => 2*pad + sum(Array.from(word,advance))*fontSize*(bold ? 1.07 : 1)/(72*0.93);
+      const unbroken = i && numeric[j] ? [box.text] : box.text.split(/[ \t]+/);
+      minimum[j] = Math.max(minimum[j], ...unbroken.map(span));
+      ideal[j] = Math.max(ideal[j],span(box.text));
+      return {text:box.text, options:{
+        fontSize, bold, lang:'ru-RU', align:numeric[j] ? 'right' : 'left',
+        color:!i ? theme.bg : !j ? theme.title : theme.text,
+        fill:{color:!i ? theme.accent : i%2 ? theme.bg : mix(theme.bg,theme.accent,0.07)},
+      }};
+    }));
+    const extra = width - sum(minimum);
+    if (extra < 0) continue;
+    const needs = ideal.map((w,j) => Math.max(0, w-minimum[j]));
+    const total = sum(needs);
+    const colW = minimum.map((w,j) => w + Math.min(extra,total)*(total ? needs[j]/total : 0)
+      + Math.max(0,extra-total)/count);
+    const rowH = data.map(row => 0.21 + Math.max(...row.map(({text,options},j) =>
+      measure(text,colW[j]-2*pad,options.fontSize,options.bold).h)));
+    if (sum(rowH) > h) continue;
+    const extraPad = Math.min(0.52,(h-sum(rowH))/rowH.length);
+    for (let i=0; i<rowH.length; i++) rowH[i] += extraPad*(i ? 1 : 0.6);
+    const none = {type:'none'}, edge = {type:'solid',color:theme.rule,pt:0.65};
+    slide.addTable(data,{
+      x:inset, y:y+(h-sum(rowH))/2, w:width, h:sum(rowH), colW, rowH,
+      margin:[0.08,pad,0.08,pad], border:[none,none,edge,none],
+      fontFace:'Arial', valign:'middle', autoPage:false,
+    });
+    return true;
+  }
+  return false;
+}
+
+const layouts = new Map(Object.entries({chart, compare, timeline, metric, table}));
 function fullPage(slide, title, lines, theme, number, layout) {
   for (const max of [38, 28, 21]) {
     const head = heading(title, width, lines.length ? 2.5 : 6, max, 17);

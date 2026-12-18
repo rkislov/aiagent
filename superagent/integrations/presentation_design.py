@@ -8,21 +8,26 @@ from typing import Annotated, Literal
 from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches
-from pydantic import Field, StringConstraints, ValidationError, model_validator
+from pydantic import BeforeValidator, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from superagent.gateway.models import StrictModel
 
 from .model_media import generate_image_bytes
 from .office_files import OfficeFiles
-from .presentation_layout import WIDTH, HEIGHT, exhibit_geometry, heading_height, prepare_picture, render, table_geometry
+from .presentation_content import normalize_breaks
+from .presentation_layout import (
+    WIDTH, HEIGHT, exhibit_geometry, heading_height, prepare_picture, render, render_metric,
+    structured_columns, table_geometry,
+)
 
 _COLOR = Annotated[str, Field(pattern=r'^#[a-fA-F0-9]{6}$')]
-_POINT = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=90)]
+_POINT = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150),
+                   BeforeValidator(normalize_breaks)]
 _INVALID_XML = re.compile(r'[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]')
 _NUMBER = Annotated[float, Field(strict=True, allow_inf_nan=False)]
-_COLUMN = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
-_CATEGORY = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
-_CELL = Annotated[str, StringConstraints(strip_whitespace=True, max_length=52)]
+_COLUMN = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32), BeforeValidator(normalize_breaks)]
+_CATEGORY = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24), BeforeValidator(normalize_breaks)]
+_CELL = Annotated[str, StringConstraints(strip_whitespace=True, max_length=52), BeforeValidator(normalize_breaks)]
 
 
 class Series(StrictModel):
@@ -59,7 +64,7 @@ class Table(StrictModel):
 
 
 class Slide(StrictModel):
-    layout: Literal['cover', 'split', 'columns', 'statement', 'table', 'chart', 'compare', 'timeline']
+    layout: Literal['cover', 'split', 'columns', 'statement', 'table', 'chart', 'compare', 'timeline', 'metric']
     title: str = Field(min_length=1, max_length=90)
     subtitle: str = Field(default='', max_length=155)
     points: list[_POINT] = Field(default_factory=list, max_length=5)
@@ -68,6 +73,8 @@ class Slide(StrictModel):
     table: Table | None = None
     chart: Chart | None = None
     source_slide: int | None = Field(default=None, ge=1, strict=True)
+
+    _text = field_validator('title', 'subtitle', 'notes', 'illustration', mode='before')(normalize_breaks)
 
     @model_validator(mode='after')
     def check_layout(self):
@@ -83,6 +90,8 @@ class Slide(StrictModel):
             raise ValueError('Пояснения к диаграмме или таблице перенесите в subtitle и notes')
         if self.layout == 'compare' and len(self.points) != 2:
             raise ValueError('Для сравнения передайте ровно два варианта в points')
+        if self.layout == 'metric' and (len(self.points) < 2 or not any(c.isdigit() for c in self.points[0])):
+            raise ValueError('В первый пункт поместите число с единицей, во второй — его значение для аудитории')
         if self.layout == 'timeline' and len(self.points) < 2:
             raise ValueError('Для хронологии передайте от двух до пяти этапов в points')
         if self.layout != 'timeline' and len(self.points) > 4:
@@ -98,6 +107,7 @@ class Design(StrictModel):
     secondary: _COLOR
     slides: list[Slide] = Field(min_length=1, max_length=20)
     source_file_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    _text = field_validator('topic', 'style', mode='before')(normalize_breaks)
 
 
 class PresentationPlan(StrictModel):
@@ -126,8 +136,10 @@ class PresentationPlan(StrictModel):
         for index, slide in enumerate(self.design.slides, 1):
             if slide.table:
                 table_geometry(slide.table, heading_height(slide))
-            if slide.layout in ('compare', 'timeline'):
+            if slide.layout in ('compare', 'timeline') or structured_columns(slide):
                 exhibit_geometry(slide, heading_height(slide), index)
+            if slide.layout == 'metric':
+                render_metric(None, slide, heading_height(slide), index)
         return self
 
     def source_pictures(self, root):
