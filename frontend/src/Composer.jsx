@@ -111,7 +111,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -429,7 +429,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   </div>}
   {!enqueue&&!!files.length&&<div className="document-previews">
    {files.map(file=><span key={file.id}>
-    {file.reused?<Files size={17} aria-label="Из библиотеки" aria-hidden={false}/>:isImageFile(file)?<ImagePlus size={17} aria-hidden="true"/>:<FileText size={17} aria-hidden="true"/>}
+    {privateMode&&file.restored?<LockKeyhole size={17} aria-label="Из приватной истории" aria-hidden={false}/>:file.reused?<Files size={17} aria-label="Из библиотеки" aria-hidden={false}/>:isImageFile(file)?<ImagePlus size={17} aria-hidden="true"/>:<FileText size={17} aria-hidden="true"/>}
     {file.pending||privateMode?<span title={file.name}>{file.name}</span>:<a href={file.url} title={file.name}>{file.name}</a>}
     <button disabled={busy||loading} type="button" aria-label={'Убрать '+file.name} onClick={()=>{
       setFiles(current=>current.filter(f=>f.id!==file.id));
@@ -448,7 +448,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
         requestAnimationFrame(()=>messageField.current?.focus());
        }}><Icon size={15} aria-hidden="true"/>{label}</button>)}
     </div>}
-   <small className="muted text-xs" role="status">{privateMode?'Файлы':'Документы'} · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов. Большие документы читаем по частям.':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
+   <small className="muted text-xs" role="status">{privateMode?'Файлы':'Документы'} · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?(filesSaved?' · Зашифровано в истории · Закреплено для следующих вопросов':' · Закреплено для следующих вопросов. Большие документы читаем по частям.'):files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
    {privateMode&&files.length>1&&<button type="button" className="unpin-files" disabled={busy||loading}
      onClick={()=>setFiles([])}>Открепить все</button>}
   </div>}

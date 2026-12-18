@@ -5,11 +5,17 @@ import {deleteVault, hasVault, unlockVault} from './private-history-store.js';
 // Node has WebCrypto but no IndexedDB. This test double serializes IDB
 // transactions, clones values and commits staged changes only on success.
 function memoryDatabase(t) {
-  const data = {vaults:new Map(), dialogs:new Map()};
-  let quota = false;
+  const data = {};
+  const upgrades = [];
+  let quota = false, version = 0;
+  const matches = (key, range) => range.prefix.every((value, i) => JSON.parse(key)[i] === value);
   const db = {
     close() {},
-    createObjectStore() {},
+    createObjectStore(name) {
+      assert.equal(data[name], undefined);
+      data[name] = new Map();
+      upgrades.push(name);
+    },
     transaction(names, mode) {
       const jobs = [];
       let aborted = false;
@@ -26,22 +32,26 @@ function memoryDatabase(t) {
             return req;
           }
           function put(row) {
-            const id = name === 'vaults' ? row.owner : [row.owner, row.id];
-            return request(store => store.set(JSON.stringify(id), structuredClone(row)) && id);
+            const id = name === 'vaults' ? row.owner : name === 'dialogs' ? [row.owner, row.id]
+              : [row.owner, row.id, row.fileId, row.index];
+            return request(store => {
+              store.set(JSON.stringify(id), structuredClone(row));
+              return id;
+            });
           }
           return {
             put, add:put,
             get: key => request(store => store.get(JSON.stringify(key))),
-            getAll: range => request(store => [...store.values()].filter(row => row.owner === range.owner)),
+            getAll: range => request(store => [...store].filter(([key]) => matches(key, range)).map(([, row]) => row)),
             delete: key => request(store => {
-              if (!key.owner) return store.delete(JSON.stringify(key));
-              for (const [id, row] of store) if (row.owner === key.owner) store.delete(id);
+              if (!key.prefix) return store.delete(JSON.stringify(key));
+              for (const id of store.keys()) if (matches(id, key)) store.delete(id);
             }),
           };
         },
       };
       queueMicrotask(() => {
-        const staged = {vaults:new Map(data.vaults), dialogs:new Map(data.dialogs)};
+        const staged = Object.fromEntries(names.map(name => [name, new Map(data[name])]));
         while (jobs.length && !aborted) jobs.shift()(staged);
         if (quota && mode === 'readwrite') {
           tx.error = new DOMException('storage limit', 'QuotaExceededError');
@@ -56,17 +66,35 @@ function memoryDatabase(t) {
   };
   const previous = {indexedDB:globalThis.indexedDB, IDBKeyRange:globalThis.IDBKeyRange};
   globalThis.indexedDB = {
-    open() {
+    open(name, requested) {
       const request = {result:db};
-      queueMicrotask(() => request.onsuccess());
+      queueMicrotask(() => {
+        assert.equal(name, 'aiagent-private-history');
+        assert.equal(requested, 2);
+        if (version < requested) {
+          request.onupgradeneeded({oldVersion:version});
+          version = requested;
+        }
+        request.onsuccess();
+      });
       return request;
     },
   };
-  globalThis.IDBKeyRange = {bound: ([owner]) => ({owner})};
+  globalThis.IDBKeyRange = {bound: (prefix, end) => {
+    assert.deepEqual(end, [...prefix, []]);
+    return {prefix};
+  }};
   t.after(() => Object.assign(globalThis, previous));
   return {
     header: owner => data.vaults.get(JSON.stringify(owner)),
     row: (owner, id) => data.dialogs.get(JSON.stringify([owner, id])),
+    chunks: () => [...data.chunks.values()],
+    v1(header, row) {
+      version = 1;
+      data.vaults = new Map([[JSON.stringify(header.owner), header]]);
+      data.dialogs = new Map([[JSON.stringify([row.owner, row.id]), row]]);
+    },
+    upgrades,
     full: value => { quota = value; },
   };
 }
@@ -205,4 +233,152 @@ test('AES-GCM rejects changed ciphertext, altered versions and records copied ac
   await assert.rejects(other.list(), {code:'corrupt'});
   new Uint8Array(original.ciphertext)[0] ^= 1;
   await assert.rejects(own.list(), {code:'corrupt'});
+});
+
+test('opening a v1 database only adds chunks and preserves the existing verifier and dialog', async t => {
+  const db = memoryDatabase(t);
+  const {pbkdf2Sync, createCipheriv} = await import('node:crypto');
+  const owner = 'local', generation = crypto.randomUUID(), salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = pbkdf2Sync(password, salt, 600_000, 32, 'sha256');
+  function v1encrypt(purpose, data) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.from(JSON.stringify(['aiagent-private-history', 1, owner, generation, ...purpose])));
+    const ciphertext = Buffer.concat([cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+    return {iv, ciphertext};
+  }
+  const {id} = draft;
+  const entry = {messages, updated:123};
+  db.v1({owner, generation, salt, ...v1encrypt(['verifier'], 'aiagent-private-history')},
+    {owner, id, version:3, ...v1encrypt(['dialog', id, 3], JSON.stringify(entry))});
+  const vault = await unlockVault(owner, password);
+  assert.deepEqual(db.upgrades, ['chunks']);
+  const [before] = await vault.list();
+  assert.deepEqual(before, {id, version:3, ...entry});
+  assert.deepEqual(await vault.loadFiles(id, 3), []);
+  await vault.save({...before, files:[new File(['new'], 'file.md')]});
+  assert.equal(await (await vault.loadFiles(id, 4))[0].text(), 'new');
+});
+
+const block = 4 * 1024 * 1024;
+const source = (text, name = 'Секретный файл.txt') =>
+  new File([text], name, {type:'text/plain', lastModified:1700000000000});
+
+test('file names stay encrypted, ordered snapshots reuse unmodified objects and release removed blocks', async t => {
+  const db = memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  const doc = new File([new Uint8Array(block), 'end text'], 'Проект.doc', {type:'application/msword', lastModified:5});
+  const other = source('personal data', doc.name), empty = source('');
+  doc.arrayBuffer = assert.fail;
+  const sliced = t.mock.method(doc, 'slice');
+  const files = [doc, other, empty, doc];
+  const first = await vault.save({...draft, files});
+  assert.deepEqual(first.fileNames, files.map(file => file.name));
+  assert.equal('files' in first, false);
+  assert.deepEqual(await vault.list(), [first]);
+  assert.equal(sliced.mock.callCount(), 2);
+  const blocks = db.chunks();
+  assert.equal(blocks.length, 3);
+  assert.equal(new Set(blocks.map(item => Buffer.from(item.iv).toString('hex'))).size, 3);
+  for (const item of blocks) {
+    assert.deepEqual(Object.keys(item).sort(), ['ciphertext', 'fileId', 'id', 'index', 'iv', 'owner']);
+    assert.ok(item.ciphertext instanceof Blob && item.ciphertext.size <= block + 16);
+    assert.equal(Buffer.from(await item.ciphertext.arrayBuffer()).includes('personal data'), false);
+  }
+  const second = await vault.save({...first, files});
+  assert.equal(sliced.mock.callCount(), 2);
+  assert.deepEqual(db.chunks(), blocks);
+  await assert.rejects(vault.loadFiles(first.id, first.version), {code:'conflict'});
+  const reopened = await unlockVault('local', password);
+  const restored = await reopened.loadFiles(second.id, second.version);
+  const metadata = list => list.map(({name, type, lastModified, size}) => ({name, type, lastModified, size}));
+  assert.deepEqual(metadata(restored), metadata(files));
+  assert.equal(await restored[0].slice(block).text(), 'end text');
+  assert.equal(await restored[1].text(), 'personal data');
+  assert.equal(await restored[2].text(), '');
+  restored[1].slice = assert.fail;
+  const third = await reopened.save({...second, files:[restored[1], restored[2]]});
+  assert.deepEqual(db.chunks(), [blocks[2]]);
+  const fourth = await reopened.save(third);
+  assert.deepEqual(fourth.fileNames, third.fileNames);
+  const fifth = await reopened.save({...fourth, files:[]});
+  assert.equal('fileNames' in fifth, false);
+  assert.deepEqual(db.chunks(), []);
+  assert.deepEqual(await reopened.loadFiles(fifth.id, fifth.version), []);
+});
+
+test('files and dialog commit together on quota, CAS conflicts, remove, clear and reset', async t => {
+  const db = memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  const tab = await unlockVault('local', password);
+  const other = await unlockVault('another', password, true);
+  const first = await vault.save({...draft, files:[source('old')]});
+  db.full(true);
+  await assert.rejects(vault.save({...first, files:[source('quota')]}), {code:'quota'});
+  db.full(false);
+  assert.equal(await (await vault.loadFiles(first.id, 1))[0].text(), 'old');
+  const attempts = await Promise.allSettled([vault.save({...first, files:[source('A')]}),
+    tab.save({...first, files:[source('B')]})]);
+  assert.equal(attempts.find(a => a.status === 'rejected').reason.code, 'conflict');
+  assert.equal(db.chunks().length, 1);
+  assert.equal(await (await tab.loadFiles(first.id, 2))[0].text(), attempts[0].value ? 'A' : 'B');
+  await vault.save({...draft, id:'independent', files:[source('second')]});
+  await other.save({...draft, files:[source('other owner')]});
+  await vault.remove(first.id, 2);
+  assert.equal(db.chunks().length, 2);
+  await assert.rejects(tab.loadFiles(first.id, 2), {code:'conflict'});
+  await vault.clear();
+  assert.equal(db.chunks().length, 1);
+  await assert.rejects(tab.loadFiles('independent', 1), {code:'stale'});
+  await vault.save({...draft, files:[source('new')]});
+  await deleteVault('local');
+  assert.equal(db.chunks().length, 1);
+  await assert.rejects(vault.loadFiles(first.id, 1), {code:'stale'});
+  assert.equal(await (await other.loadFiles(first.id, 1))[0].text(), 'other owner');
+  other.lock();
+  await assert.rejects(other.loadFiles(first.id, 1), {code:'stale'});
+});
+
+test('GCM rejects substituted blocks across file ids, positions and dialogs', async t => {
+  const db = memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  const a = source(new Uint8Array(2 * block)), b = source(new Uint8Array(block));
+  await vault.save({...draft, files:[a, b]});
+  await vault.save({...draft, id:'elsewhere', files:[b]});
+  const [original, ...others] = db.chunks();
+  for (const {iv, ciphertext} of others) {
+    Object.assign(original, {iv, ciphertext});
+    await assert.rejects(vault.loadFiles(draft.id, 1), {code:'corrupt'});
+  }
+  assert.equal((await vault.list()).length, 2);
+  await vault.remove(draft.id, 1);
+  assert.equal(db.chunks().length, 1);
+});
+
+test('a concurrent removal during file decryption cannot revive the dialog', async t => {
+  memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  await vault.save({...draft, files:[source('remove')]});
+  const read = Blob.prototype.arrayBuffer;
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function () {
+    await vault.remove(draft.id, 1);
+    return read.call(this);
+  }, {times:1});
+  await assert.rejects(vault.loadFiles(draft.id, 1), {code:'conflict'});
+  assert.deepEqual(await vault.list(), []);
+});
+
+test('200 MiB source round-trips through bounded slices', {skip:!process.env.TEST_PRIVATE_200MIB}, async t => {
+  const db = memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  const part = new Blob([new Uint8Array(block - 3), 'end']);
+  const file = new File(Array(50).fill(part), 'large.pdf');
+  const tooLarge = new File([file, '!'], 'oversized.pdf');
+  await assert.rejects(vault.save({...draft, files:[tooLarge]}), {code:'size'});
+  file.arrayBuffer = assert.fail;
+  await vault.save({...draft, files:[file]});
+  assert.equal(db.chunks().length, 50);
+  const [restored] = await vault.loadFiles(draft.id, 1);
+  assert.equal(restored.size, 200 * 1024 * 1024);
+  assert.equal(await restored.slice(-3).text(), 'end');
 });

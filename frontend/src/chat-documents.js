@@ -1,4 +1,4 @@
-import {activeLibraryFiles, fileDigest, fileFormat, fileKey, isImageFile, isPrivateFormat, libraryIndex, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB, uploadOfficeFile} from './officeUpload.js';
+import {activeLibraryFiles, fileDigest, fileFormat, fileKey, isImageFile, isPrivateFormat, libraryIndex, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB, stageFile, uploadOfficeFile} from './officeUpload.js';
 
 // Keep repository questions in the chat unless the user asks for an export.
 export function defaultWordReport(files) {
@@ -63,14 +63,18 @@ async function libraryBlob(file, signal, generatedHashes) {
 // A device selection is already byte-identical to the matched library item.
 // Only an explicit library selection needs to download a copy. Fetch lazily
 // so large selections don't retain all uncompressed documents at once.
-export function privateDocument(file, signal, generatedHashes) {
+export function privateDocument(file, signal, generatedHashes, onVerified) {
   if (file.device && privateCompatible(file.device)) return file.device;
   if (file.device || !privateCompatible(file) || !/^[a-f0-9]{32}$/.test(file.id) || (!file.generated && !file.sha256)) {
     throw Error('Для приватного запроса выберите ' + PRIVATE_FILE_HINT + '.');
   }
-  // Give streaming readers the verified Blob itself. Only binary readers
-  // need a contiguous buffer. Neither is retained in the pinned selection.
-  const getBlob = (readSignal=signal) => libraryBlob(file,readSignal,generatedHashes);
+  // Capture exactly the bytes used by the reader, after validation. Saving a
+  // turn must never fetch a later revision or require another download.
+  const getBlob = async (readSignal=signal) => {
+    const blob = await libraryBlob(file,readSignal,generatedHashes);
+    onVerified?.(blob);
+    return blob;
+  };
   return {
     name:file.name, size:file.size, getBlob,
     async arrayBuffer() {return (await getBlob()).arrayBuffer();},
@@ -78,15 +82,19 @@ export function privateDocument(file, signal, generatedHashes) {
 }
 
 // This object is owned by one immutable selection in one private chat.
-// Retain extracted text only, not server downloads, questions or answers.
+// The original Files are isolated from the model input and the conversation.
 export function privateSelection(attachments) {
   const indexed = file=>!file.device&&!file.generated;
   const hasLibrary = attachments.some(indexed);
   const generatedHashes = new Map();
+  const originals = attachments.map(file => file.device);
   let files = attachments;
   return {
     parts:undefined,
     annotations:undefined,
+    originals() {
+      return originals.slice();
+    },
     async open(signal) {
       if (hasLibrary && (this.parts || files.some(file=>indexed(file)&&!file.sha256))) {
         const current = new Map((await activeLibraryFiles(signal)).map(row=>[row.id,row]));
@@ -101,7 +109,9 @@ export function privateSelection(attachments) {
         });
       }
       signal.throwIfAborted();
-      const sources = files.map(file=>privateDocument(file,signal,generatedHashes));
+      const sources = files.map((file,i)=>privateDocument(file,signal,generatedHashes,blob=>{
+        originals[i] = new File([blob], file.name, {type:blob.type, lastModified:0});
+      }));
       // Generated PNGs are outside the upload index. Check access and bytes
       // against their first download before using cached text on a later turn.
       if (this.parts) {
@@ -117,4 +127,17 @@ export function privateSelection(attachments) {
       return sources;
     },
   };
+}
+
+// Restored Files are local-only. Rebuild the same digest used by the picker
+// without consulting the server or restoring a library id or download URL.
+export async function restorePrivateAttachments(files, signal) {
+  const attachments = [];
+  for (const file of files) {
+    signal?.throwIfAborted();
+    if (!(file instanceof File) || !privateCompatible(file)) throw Error('Не удалось восстановить вложение приватного диалога.');
+    const staged = await stageFile(file, new Map(), signal);
+    attachments.push({...staged, restored:true});
+  }
+  return attachments;
 }

@@ -65,7 +65,7 @@ import PrivateAnswer from './PrivateAnswer';
 import {RouteReceipt} from './AutoRouting';
 import {routeFromEvent} from './route-status';
 import {privateChat} from './private-chat';
-import {privateCompatible, privateSelection, publishDocuments} from './chat-documents';
+import {privateCompatible, privateSelection, publishDocuments, restorePrivateAttachments} from './chat-documents';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Activity, ArrowRight, BarChart3, Bot, Check, CheckCircle2, ChevronDown, Code2, FileText, FolderOpen, History, Loader2, Mail, MessageSquare, Plus, Settings2, ShieldCheck, Terminal, Workflow, X, UsersRound, BookOpen} from 'lucide-react';
@@ -176,9 +176,11 @@ function App({accountMenu}) {
   const [unlocked, setUnlocked] = useState(null);
   const vault = owner && owner === unlocked?.owner ? unlocked.vault : null;
   const privateThread = useRef(null);
+  const lastPrivateTurn = useRef(null);
+  const openingHistory = useRef(null);
   const hasPrivate = messages.some(m => m.private && m.role === 'assistant');
   const localOnly = requiredMode === 'local' || (!requiredPrivacy && privateMode && localChoice);
-  // A private selection belongs to this tab and chat. It must never enter a normal chat request.
+  // Neither live nor restored private files may enter a normal chat request.
   const pinned = useMemo(()=>privateSelection(privateFiles), [privateFiles, project?.id, requiredMode, localOnly]);
   useEffect(()=>{if(!privateMode && privateFiles.length)setPrivateFiles([]);},[privateMode,privateFiles]);
   const chatCandidates = (workspace.auto_models || []).filter(row =>
@@ -232,7 +234,7 @@ function App({accountMenu}) {
     setPrivateMode(enabled);
     if (!enabled) {
       setLocalChoice(false);
-      privateThread.current = null;
+      resetPrivateThread();
       setMessages(rows => rows.filter(m => !m.private));
     }
     setPrivateFiles(enabled ? documents : []);
@@ -476,7 +478,7 @@ function App({accountMenu}) {
     return true;
   }
   function resetClientDraft() {
-    privateThread.current = null;
+    resetPrivateThread();
     setPrivateFiles([]);
     setClientDraft(null);
     setDeveloper(null);
@@ -868,8 +870,14 @@ function App({accountMenu}) {
     if (run.private || run.uploading) run.controller.abort();
     if (run.id) void requestStop(run);
   }
-  function clearPrivate() {
+  function resetPrivateThread() {
+    openingHistory.current?.abort();
+    openingHistory.current = null;
+    lastPrivateTurn.current = null;
     privateThread.current = null;
+  }
+  function clearPrivate() {
+    resetPrivateThread();
     setMessages(rows => rows.filter(m => !m.private));
     if (privateMode || hasPrivate) {
       setResultPanel(null);
@@ -897,24 +905,33 @@ function App({accountMenu}) {
       window.removeEventListener('pagehide', hide);
     };
   }, [owner, unlocked, privateMode, hasPrivate]);
-  useEffect(() => () => unlocked?.vault.lock(), [unlocked]);
+  useEffect(() => () => {
+    openingHistory.current?.abort();
+    unlocked?.vault.lock();
+  }, [unlocked]);
   useEffect(() => {
     if (!privateMode && hasPrivate) clearPrivate();
   }, [privateMode, hasPrivate]);
 
   async function saveHistory(store, rows) {
     const current = privateThread.current;
+    const snapshot = lastPrivateTurn.current;
     try {
       const turns = await packPrivate(rows);
-      if (!turns.length || current !== privateThread.current) return;
+      if (!turns.length || !snapshot || snapshot !== lastPrivateTurn.current || current !== privateThread.current) return;
+      // Use the last completed request, even if the user has since changed the draft.
       const {id, version} = await store.save({
-        ...(current || {id:crypto.randomUUID(), version:0}), messages:turns,
+        ...(current || {id:crypto.randomUUID(), version:0}), messages:turns, files:snapshot.files,
       });
-      if (current === privateThread.current) privateThread.current = {id, version};
+      if (current === privateThread.current && snapshot === lastPrivateTurn.current) {
+        privateThread.current = {id, version};
+        snapshot.saved = true;
+      }
     } catch (failure) {
-      if (current !== privateThread.current) return;
+      if (current !== privateThread.current || snapshot !== lastPrivateTurn.current) return;
       // Saving is independent from generating the answer. Preserve it on failure.
-      setError('Приватный диалог не сохранён. ' + (failure.code ? failure.message : 'Проверьте хранилище браузера.'));
+      const reason = typeof failure.code === 'string' ? failure.message : 'Проверьте место в браузере и доступность исходных файлов.';
+      setError('Не удалось обновить приватную историю. ' + reason);
       if (failure.code === 'stale') {
         privateThread.current = null;
         store.lock();
@@ -925,24 +942,46 @@ function App({accountMenu}) {
   }
   async function unlockHistory(store, created) {
     if (activeRun.current) {store.lock(); return;}
-    if (hasPrivate && await saveHistory(store, messages) === false) return;
+    const snapshot = lastPrivateTurn.current;
+    if (hasPrivate && (await saveHistory(store, messages) === false || snapshot !== lastPrivateTurn.current)) {
+      store.lock();
+      return;
+    }
     setUnlocked({owner, vault:store});
     if (created) setHistoryOpen(false);
   }
-  function openPrivate(row) {
+  async function openPrivate(row) {
     if (!vault || activeRun.current || busy) return;
-    if (row.id === privateThread.current?.id && row.version === privateThread.current.version) {
+    if (row.id === privateThread.current?.id && row.version === privateThread.current.version &&
+        lastPrivateTurn.current?.saved && lastPrivateTurn.current.selection === privateFiles) {
       setHistoryOpen(false);
       return;
     }
-    const restored = unpackPrivate(row.messages);
     if (!allowCloseEditor() || ((input.trim() || privateFiles.length || quoteRef.current?.hasDraft()) &&
         !confirm('Открыть приватный диалог? Текущий черновик и вложения будут сброшены.'))) return;
+    const restored = unpackPrivate(row.messages);
+    const wasLocal = restored.at(-2)?.localOnly === true;
+    if (wasLocal && requiredPrivacy && requiredMode !== 'local' &&
+        !confirm('Этот диалог использовал режим «Только локально». Текущая политика требует обезличивания. При следующем вопросе исходный текст получит модель обезличивания. Открыть диалог?')) return;
+    const revision = ++dialogLoad.current;
+    const controller = new AbortController();
+    openingHistory.current = controller;
+    let files, selection;
+    try {
+      files = await vault.loadFiles(row.id, row.version);
+      selection = await restorePrivateAttachments(files, controller.signal);
+    } finally {
+      if (openingHistory.current === controller) openingHistory.current = null;
+    }
+    if (controller.signal.aborted || revision !== dialogLoad.current || activeRun.current) return;
+    // Only replace the visible chat after every attachment has authenticated.
     clearChat();
     // Keep the active project's privacy policy, but never attach its context.
     setProject(project);
     setPrivateMode(true);
-    setLocalChoice(localOnly);
+    setLocalChoice(localOnly || wasLocal);
+    setPrivateFiles(selection);
+    lastPrivateTurn.current = {files, selection, saved:true};
     privateThread.current = {id:row.id, version:row.version};
     setMessages(restored);
     setHistoryOpen(false);
@@ -957,7 +996,7 @@ function App({accountMenu}) {
     setActivityOutcome('');
     setRunStarted(Date.now());
     resetActivity();
-    const question = {id, role:'user', private:true, privateQuestion:task,
+    const question = {id, role:'user', private:true, privateQuestion:task, localOnly,
       text: task + (privateFiles.length ? '\n\n' + privateFiles.map(file => file.name).join(', ') : '')};
     setMessages(current => [...current, question]);
     try {
@@ -974,7 +1013,11 @@ function App({accountMenu}) {
       const answer = {id:crypto.randomUUID(), role:'assistant', private:true, speaker:result.routing?.model || plainModel, ...result};
       setMessages(current => [...current, answer]);
       setInput('');
-      if (vault && !temporary) await saveHistory(vault, [...messages, question, answer]);
+      lastPrivateTurn.current = {files:pinned.originals(), selection:privateFiles, saved:false};
+      if (vault && !temporary) {
+        if (privateFiles.length) setActivity(({steps}) => ({steps:[...steps, 'Сохраняю файлы в зашифрованной истории']}));
+        await saveHistory(vault, [...messages, question, answer]);
+      }
       return true;
     } catch (error) {
       setMessages(current => current.filter(message => message.id !== id));
@@ -1376,6 +1419,7 @@ function App({accountMenu}) {
           policyEmpty={policy?.models?.length===0 || (localOnly&&!hasLocal)} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}
           privateFiles={privateFiles} setPrivateFiles={setPrivateFiles}
+          filesSaved={!!vault && lastPrivateTurn.current?.saved && lastPrivateTurn.current.selection === privateFiles}
           onRemoveInitial={id => setTrialFiles(previous => previous.filter(file => file.id !== id))}
           web={webEnabled} setWeb={changeWeb} webBusy={webBusy||knowledgeBusy||foldersBusy||memoryBusy||contextBusy}
           input={input} setInput={setInput} messageField={messageField} dropArea={chatDropArea}

@@ -15,7 +15,7 @@ async function encodeDeck({file, count}) {
 }
 
 // A normal thread may contain private turns. Persist only finished pairs,
-// excluding attachment captions, original files, routing and replacement maps.
+// keeping the original files in separate encrypted blocks, outside messages.
 export async function packPrivate(messages) {
   const rows = [];
   for (let i = 1; i < messages.length; i++) {
@@ -27,7 +27,7 @@ export async function packPrivate(messages) {
     const output = {role:'assistant', text:answer.text};
     if (typeof answer.speaker === 'string') output.speaker = answer.speaker;
     if (answer.deck?.file instanceof Blob) output.deck = await encodeDeck(answer.deck);
-    rows.push({role:'user', text:question.privateQuestion}, output);
+    rows.push({role:'user', text:question.privateQuestion, ...(question.localOnly ? {localOnly:true} : {})}, output);
   }
   return rows;
 }
@@ -39,7 +39,7 @@ export function unpackPrivate(rows) {
     const role = i % 2 ? 'assistant' : 'user';
     if (row?.role !== role || typeof row.text !== 'string') invalid();
     const message = {role, text:row.text, id:crypto.randomUUID(), private:true};
-    if (role === 'user') return {...message, privateQuestion:row.text};
+    if (role === 'user') return {...message, privateQuestion:row.text, localOnly:row.localOnly === true};
     message.unusedValues = [];
     if (typeof row.speaker === 'string') message.speaker = row.speaker;
     if (row.deck) {

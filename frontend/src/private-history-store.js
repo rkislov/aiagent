@@ -1,6 +1,8 @@
 // Only the owner, random ids and revision numbers are IndexedDB keys/metadata.
-// Questions, answers, dates and generated presentations stay inside authenticated ciphertext.
+// Questions, answers, dates, attachments and names stay inside authenticated ciphertext.
 const DATABASE = 'aiagent-private-history';
+const FILE_LIMIT = 200 * 1024 * 1024;
+const BLOCK = 4 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', {fatal:true});
 const errors = {
@@ -14,6 +16,7 @@ const errors = {
   stale: 'Приватная история заблокирована или сброшена. Откройте её заново.',
   corrupt: 'Не удалось проверить целостность приватной истории.',
   invalid: 'Недопустимые данные приватной истории.',
+  size: 'В приватной истории можно сохранить файлы размером до 200 МиБ каждый.',
 };
 
 class VaultError extends Error {
@@ -34,10 +37,15 @@ function validId(id) {
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('vaults', {keyPath:'owner'});
-      request.result.createObjectStore('dialogs', {keyPath:['owner','id']});
+    const request = indexedDB.open(DATABASE, 2);
+    request.onupgradeneeded = ({oldVersion}) => {
+      if (oldVersion < 1) {
+        request.result.createObjectStore('vaults', {keyPath:'owner'});
+        request.result.createObjectStore('dialogs', {keyPath:['owner','id']});
+      }
+      if (oldVersion < 2) {
+        request.result.createObjectStore('chunks', {keyPath:['owner','id','fileId','index']});
+      }
     };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
@@ -52,9 +60,10 @@ async function transaction(owner, mode, action) {
   try {
     db = await openDatabase();
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(['vaults', 'dialogs'], mode);
+      const tx = db.transaction(['vaults', 'dialogs', 'chunks'], mode);
       const vaults = tx.objectStore('vaults');
       const dialogs = tx.objectStore('dialogs');
+      const chunks = tx.objectStore('chunks');
       let result, failure;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(failure || tx.error);
@@ -68,7 +77,7 @@ async function transaction(owner, mode, action) {
           }
         };
       }
-      read(vaults.get(owner), header => action(header, {vaults, dialogs, read}));
+      read(vaults.get(owner), header => action(header, {vaults, dialogs, chunks, read}));
     });
   } catch (error) {
     throw storageError(error);
@@ -77,8 +86,8 @@ async function transaction(owner, mode, action) {
   }
 }
 
-// Compound string keys [owner, id] sort before the array sentinel [owner, []].
-const ownerRange = owner => IDBKeyRange.bound([owner], [owner, []]);
+// String and numeric key parts sort before the array sentinel.
+const prefix = (...parts) => IDBKeyRange.bound(parts, [...parts, []]);
 const getHeader = owner => transaction(owner, 'readonly', header => header);
 const randomBytes = size => crypto.getRandomValues(new Uint8Array(size));
 
@@ -95,8 +104,11 @@ async function deriveKey(password, salt) {
   }
 }
 
-function params({owner, generation}, iv, record) {
-  const purpose = record ? ['dialog', record.id, record.version] : ['verifier'];
+function params({owner, generation}, iv, record, fileId, index) {
+  // Keep the original verifier and dialog AAD when upgrading a v1 database.
+  // Blocks follow the immutable file id, independent of the dialog revision.
+  const purpose = fileId ? ['source', record.id, fileId, index]
+    : record ? ['dialog', record.id, record.version] : ['verifier'];
   const additionalData = encoder.encode(JSON.stringify([DATABASE, 1, owner, generation, ...purpose]));
   return {name:'AES-GCM', iv, additionalData};
 }
@@ -168,68 +180,199 @@ export async function unlockVault(owner, password, create = false) {
 }
 
 export async function deleteVault(owner) {
-  await transaction(owner, 'readwrite', (_, {vaults, dialogs}) => {
-    dialogs.delete(ownerRange(owner));
+  await transaction(owner, 'readwrite', (_, {vaults, dialogs, chunks}) => {
+    dialogs.delete(prefix(owner));
+    chunks.delete(prefix(owner));
     vaults.delete(owner);
   });
 }
 
+function validFile(file) {
+  return file && typeof file.name === 'string' && typeof file.type === 'string' &&
+    Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= FILE_LIMIT &&
+    Number.isSafeInteger(file.lastModified);
+}
+
+function summary({id, version}, {messages, updated, files}) {
+  const row = {id, version, updated, messages};
+  if (files.length) row.fileNames = files.map(file => file.name);
+  return row;
+}
+
+async function decodeDialog(key, header, row) {
+  const text = await unseal(key, header, row);
+  try {
+    const {messages, updated, files = []} = JSON.parse(text);
+    if (row.owner !== header.owner || !validId(row.id) || !Number.isSafeInteger(row.version) || row.version < 1 ||
+      !Array.isArray(messages) || !Number.isSafeInteger(updated) || !Array.isArray(files) ||
+      !files.every(file => validFile(file) && validId(file.fileId))) throw new VaultError('corrupt');
+    return {messages, updated, files};
+  } catch {
+    throw new VaultError('corrupt');
+  }
+}
+
+// Keep only encrypted Blob handles until the CAS transaction. An interrupted
+// read, a version conflict or a quota failure cannot leave staged rows in IDB.
+async function encryptFile(file, record, header, activeKey, pending) {
+  const {name, type, size, lastModified} = file;
+  const fileId = crypto.randomUUID();
+  for (let index = 0; index * BLOCK < size; index++) {
+    const start = index * BLOCK;
+    const bytes = new Uint8Array(await file.slice(start, start + BLOCK).arrayBuffer());
+    try {
+      if (bytes.length !== Math.min(size - start, BLOCK)) throw new VaultError('invalid');
+      const iv = randomBytes(12);
+      const encrypted = await crypto.subtle.encrypt(params(header, iv, record, fileId, index), activeKey(), bytes);
+      pending.push({owner:header.owner, id:record.id, fileId, index, iv, ciphertext:new Blob([encrypted])});
+    } finally {
+      bytes.fill(0);
+    }
+  }
+  return {fileId, name, type, size, lastModified};
+}
+
+async function decryptFile(file, record, header, activeKey, chunks) {
+  const {fileId, name, type, size, lastModified} = file;
+  const parts = [];
+  for (let index = 0; index * BLOCK < size; index++) {
+    const chunk = chunks.get(fileId)?.get(index);
+    const length = Math.min(BLOCK, size - index * BLOCK);
+    if (!(chunk?.ciphertext instanceof Blob) || chunk.ciphertext.size !== length + 16) {
+      throw new VaultError('corrupt');
+    }
+    const encrypted = await chunk.ciphertext.arrayBuffer();
+    const key = activeKey();
+    try {
+      const plaintext = await crypto.subtle.decrypt(params(header, chunk.iv, record, fileId, index), key, encrypted);
+      const bytes = new Uint8Array(plaintext);
+      try {
+        parts.push(new Blob([bytes]));
+      } finally {
+        bytes.fill(0);
+      }
+    } catch {
+      throw new VaultError('corrupt');
+    }
+  }
+  return new File(parts, name, {type, lastModified});
+}
+
 function session(header, key) {
   const {owner} = header;
+  let references = new WeakMap();
+
+  function activeKey(expected) {
+    checkSession(expected, header, key);
+    return key;
+  }
+
+  function remember(files, manifest, {id, version}) {
+    files.forEach((file, index) => {
+      if (!references.has(file)) references.set(file, new Map());
+      references.get(file).set(id, {version, fileId:manifest[index].fileId});
+    });
+  }
 
   async function list() {
     const expected = header;
     const rows = await transaction(owner, 'readonly', (current, {dialogs, read}) => {
       checkSession(expected, current, key);
-      read(dialogs.getAll(ownerRange(owner)), records => records);
+      read(dialogs.getAll(prefix(owner)), records => records);
     });
     const result = [];
     for (const row of rows) {
-      checkSession(expected, header, key);
-      const {id, version} = row;
-      const text = await unseal(key, expected, row);
-      try {
-        const {messages, updated} = JSON.parse(text);
-        if (row.owner !== owner || !validId(id) || !Number.isSafeInteger(version) || version < 1 ||
-          !Array.isArray(messages) || !Number.isSafeInteger(updated)) throw new VaultError('corrupt');
-        result.push({id, version, updated, messages});
-      } catch {
-        throw new VaultError('corrupt');
-      }
+      result.push(summary(row, await decodeDialog(activeKey(expected), expected, row)));
     }
     checkSession(expected, header, key);
     return result.sort((a, b) => b.updated - a.updated);
   }
 
-  function change(expected, id, version, record) {
-    return transaction(owner, 'readwrite', (current, {dialogs, read}) => {
+  function withDialog(expected, id, version, mode, action) {
+    return transaction(owner, mode, (current, stores) => {
       checkSession(expected, current, key);
-      read(dialogs.get([owner, id]), previous => {
+      stores.read(stores.dialogs.get([owner, id]), previous => {
         checkSession(expected, current, key);
         if ((previous ? previous.version : 0) !== version) throw new VaultError('conflict');
-        if (record) dialogs.put(record);
-        else dialogs.delete([owner, id]);
+        return action(previous, stores);
       });
     });
   }
 
-  async function save({id, version, messages}) {
+  async function loadFiles(id, version) {
+    if (!validId(id) || !Number.isSafeInteger(version) || version <= 0) throw new VaultError('invalid');
+    const expected = header;
+    // IDB returns handles, not the contents of the encrypted Blobs. Read
+    // one block at a time and never allocate a whole-file ArrayBuffer.
+    const snapshot = await withDialog(expected, id, version, 'readonly', (row, {chunks, read}) => {
+      read(chunks.getAll(prefix(owner, id)), blocks => ({row, blocks}));
+    });
+    const {row, blocks} = snapshot;
+    const {files} = await decodeDialog(activeKey(expected), expected, row);
+    const chunks = new Map(), restored = new Map();
+    for (const block of blocks) {
+      if (!chunks.has(block.fileId)) chunks.set(block.fileId, new Map());
+      chunks.get(block.fileId).set(block.index, block);
+    }
+    try {
+      for (const file of files) {
+        if (!restored.has(file.fileId)) {
+          restored.set(file.fileId, await decryptFile(file, row, expected, () => activeKey(expected), chunks));
+        }
+      }
+      // Another tab might have removed or replaced the files during decryption.
+      await withDialog(expected, id, version, 'readonly', () => {});
+      checkSession(expected, header, key);
+      const result = files.map(file => restored.get(file.fileId));
+      remember(result, files, row);
+      return result;
+    } catch (error) {
+      throw storageError(error);
+    }
+  }
+
+  async function save({id, version, messages, files}) {
     const expected = header;
     checkSession(expected, header, key);
     if (!validId(id) || !Number.isSafeInteger(version) || version < 0 ||
-      version === Number.MAX_SAFE_INTEGER || !Array.isArray(messages)) throw new VaultError('invalid');
-    let text;
+      version === Number.MAX_SAFE_INTEGER || !Array.isArray(messages) ||
+      (files !== undefined && !Array.isArray(files))) throw new VaultError('invalid');
+    const sources = files?.slice();
+    for (const file of sources || []) {
+      if (file?.size > FILE_LIMIT) throw new VaultError('size');
+      if (!(file instanceof Blob) || !validFile(file)) throw new VaultError('invalid');
+    }
+    let snapshot;
     try {
-      text = JSON.stringify({updated:Date.now(), messages});
+      snapshot = JSON.parse(JSON.stringify(messages));
     } catch {
       throw new VaultError('invalid');
     }
     const record = {owner, id, version:version + 1};
     try {
-      Object.assign(record, await seal(key, expected, text, record));
-      await change(expected, id, version, record);
+      const old = version ? await withDialog(expected, id, version, 'readonly', row => row) : null;
+      const prior = old ? (await decodeDialog(activeKey(expected), expected, old)).files : [];
+      const pending = [], selected = new Map();
+      for (const file of sources || []) {
+        if (selected.has(file)) continue;
+        const cached = references.get(file)?.get(id);
+        const previous = cached?.version === version && prior.find(item => item.fileId === cached.fileId);
+        selected.set(file, previous || await encryptFile(file, record, expected, () => activeKey(expected), pending));
+      }
+      const manifest = sources ? sources.map(file => selected.get(file)) : prior;
+      const retained = new Set(manifest.map(file => file.fileId));
+      const payload = {updated:Date.now(), messages:snapshot, files:manifest};
+      Object.assign(record, await seal(activeKey(expected), expected, JSON.stringify(payload), record));
+      await withDialog(expected, id, version, 'readwrite', (_, {dialogs, chunks}) => {
+        for (const {fileId} of prior) {
+          if (!retained.has(fileId)) chunks.delete(prefix(owner, id, fileId));
+        }
+        for (const block of pending) chunks.add(block);
+        dialogs.put(record);
+      });
       checkSession(expected, header, key);
-      return {id, version:record.version, ...JSON.parse(text)};
+      if (sources) remember(sources, manifest, record);
+      return summary(record, payload);
     } catch (error) {
       throw storageError(error);
     }
@@ -237,7 +380,10 @@ function session(header, key) {
 
   async function remove(id, version) {
     if (!validId(id) || !Number.isSafeInteger(version) || version <= 0) throw new VaultError('invalid');
-    await change(header, id, version);
+    await withDialog(header, id, version, 'readwrite', (_, {dialogs, chunks}) => {
+      chunks.delete(prefix(owner, id));
+      dialogs.delete([owner, id]);
+    });
   }
 
   async function clear() {
@@ -247,16 +393,18 @@ function session(header, key) {
       // Rotate the authenticated generation without changing the password.
       // Pending saves and unlocked copies in other tabs cannot repopulate it.
       const fresh = await newHeader(owner, key, expected.salt);
-      await transaction(owner, 'readwrite', (current, {vaults, dialogs}) => {
+      await transaction(owner, 'readwrite', (current, {vaults, dialogs, chunks}) => {
         checkSession(expected, current, key);
-        dialogs.delete(ownerRange(owner));
+        dialogs.delete(prefix(owner));
+        chunks.delete(prefix(owner));
         vaults.put(fresh);
       });
       header = fresh;
+      references = new WeakMap();
     } catch (error) {
       throw storageError(error);
     }
   }
 
-  return {list, save, remove, clear, lock() { key = null; }};
+  return {list, save, loadFiles, remove, clear, lock() { key = null; references = new WeakMap(); }};
 }

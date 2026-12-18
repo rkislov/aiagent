@@ -1,15 +1,15 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {History, LockKeyhole, LockKeyholeOpen, MessageSquare, Search, Trash2, X} from 'lucide-react';
+import {History, Loader2, LockKeyhole, LockKeyholeOpen, MessageSquare, Paperclip, Search, Trash2, X} from 'lucide-react';
 import {deleteVault, hasVault, unlockVault} from './private-history-store.js';
 
 const date = new Intl.DateTimeFormat('ru-RU', {dateStyle:'medium', timeStyle:'short'});
-const fold = text => text.toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ').trim();
+const fold = text => text.normalize('NFC').toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ').trim();
 function title(row) {
   const question = row.messages.find(item => item.role === 'user' && item.text?.trim())?.text.trim();
   if (!question) return 'Приватный диалог';
   return question.length > 150 ? question.slice(0, 149) + '…' : question;
 }
-const details = 'В этом браузере хранятся зашифрованные вопросы, ответы и готовые PPTX. Исходные файлы и таблицы замен в историю не входят. История не передаётся модели автоматически.';
+const details = 'Браузер зашифрует и сохранит вопросы, ответы, исходные файлы и готовые PPTX. При открытии чата исходные файлы прикрепятся снова. Их копии хранятся независимо от библиотеки и удаляются вместе с диалогом. Таблицы замен не сохраняются. История не передаётся модели автоматически.';
 const reminder = 'После обновления или закрытия вкладки фразу нужно ввести снова. Очистка данных сайта удалит историю.';
 
 function Confirmation({request, busy, cancel, accept}) {
@@ -17,8 +17,8 @@ function Confirmation({request, busy, cancel, accept}) {
   return <section className="private-history-confirm">
     <h3>{reset ? 'Сбросить хранилище?' : one ? 'Удалить диалог?' : 'Удалить всю приватную историю?'}</h3>
     {one && <strong>{title(request.row)}</strong>}
-    <p>{one ? 'Диалог и сохранённые в нём презентации будут удалены безвозвратно.'
-      : 'Все ваши приватные диалоги и сохранённые презентации в этом браузере будут удалены безвозвратно.'}
+    <p>{one && !request.row.fileNames?.length ? 'Диалог и сохранённые в нём презентации будут удалены безвозвратно.'
+      : (one ? 'Диалог' : 'Все ваши приватные диалоги') + ', локальные копии исходных файлов и готовые презентации будут удалены из этого браузера безвозвратно. Файлы в библиотеке останутся.'}
       {reset && ' После этого можно будет создать новую парольную фразу.'}</p>
     <div className="private-history-actions">
       <button type="button" className="private-history-secondary" autoFocus disabled={busy} onClick={cancel}>Отмена</button>
@@ -32,7 +32,7 @@ function Confirmation({request, busy, cancel, accept}) {
 function Access({create, hasCurrent, busy, submit, reset}) {
   return <>
     <p className="private-history-lead">{hasCurrent
-      ? 'Сохраним уже видимую приватную переписку и следующие приватные диалоги в этой вкладке.'
+      ? 'Сохраним уже видимую приватную переписку с вложениями и следующие приватные диалоги в этой вкладке.'
       : 'Включите сохранение приватных диалогов в этой вкладке.'}</p>
     <p>{details}</p>
     <form className="private-history-form" autoComplete="off" onSubmit={submit}>
@@ -52,24 +52,31 @@ function Access({create, hasCurrent, busy, submit, reset}) {
   </>;
 }
 
-function Conversations({rows, query, setQuery, currentId, busy, open, remove}) {
+function Conversations({rows, query, setQuery, currentId, busy, openingId, open, remove}) {
   const term = fold(query);
-  const matches = term ? rows.filter(row => row.messages.some(item => item.text && fold(item.text).includes(term))) : rows;
+  const match = text => text && fold(text).includes(term);
+  const matches = term ? rows.filter(row => row.fileNames?.some(match) || row.messages.some(item => match(item.text))) : rows;
   return <>
     <label className="private-history-search">
       <Search size={16}/>
       <input type="search" autoComplete="off" autoCorrect="off" spellCheck={false} aria-label="Поиск по приватной истории"
-        placeholder="Поиск по вопросам и ответам" value={query} onChange={event => setQuery(event.target.value)}/>
+        placeholder="Поиск по тексту и именам файлов" disabled={busy} value={query} onChange={event => setQuery(event.target.value)}/>
     </label>
     {!matches.length ? <p className="private-history-empty" role="status">{term ? 'Совпадений нет.' : 'Здесь появятся ваши приватные диалоги.'}</p> :
       <ul className="private-history-list">
         {matches.map(row => {
-          const current = row.id === currentId, question = title(row);
+          const current = row.id === currentId, question = title(row), opening = row.id === openingId;
+          const names = row.fileNames || [];
           return <li key={row.id} aria-current={current || undefined}>
-            <button type="button" className="private-history-item" disabled={busy} onClick={() => open(row)}>
-              <MessageSquare size={17}/>
+            <button type="button" className="private-history-item" disabled={busy} aria-busy={opening} onClick={() => open(row)}>
+              {opening ? <Loader2 className="private-history-spinner" size={17}/> : <MessageSquare size={17}/>}
               <span>
                 <strong>{question}</strong>
+                {opening ? <small role="status">{names.length ? 'Расшифровываем и прикрепляем файлы…' : 'Открываем диалог…'}</small> :
+                  !!names.length && <small className="private-history-files" title={names.join('\n')}>
+                    <Paperclip size={13}/><span>{names.find(match) || names[0]}</span>
+                    {names.length > 1 && <b>+{names.length - 1}</b>}
+                  </small>}
                 <small><time dateTime={new Date(row.updated).toISOString()}>{date.format(row.updated)}</time>{current && <b>Текущий</b>}</small>
               </span>
             </button>
@@ -87,7 +94,8 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
   const [rows, setRows] = useState(null);
   const [query, setQuery] = useState('');
   const [request, setRequest] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(null);
+  const busy = Boolean(pending);
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
 
@@ -112,9 +120,9 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
     return () => {active = false;};
   }, [owner, vault, revision]);
 
-  async function run(task) {
+  async function run(task, openingId) {
     if (busy) return;
-    setBusy(true);
+    setPending({openingId});
     setError('');
     try { await task(); }
     catch (failure) {
@@ -123,7 +131,7 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
         setRequest(null);
         refresh(value => value + 1);
       }
-    } finally {setBusy(false);}
+    } finally {setPending(null);}
   }
 
   function submit(event) {
@@ -172,7 +180,7 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
   function content() {
     if (request) return <Confirmation request={request} busy={busy} cancel={() => confirm(null)} accept={remove}/>;
     if (vault && rows) return <Conversations {...{rows, query, setQuery, currentId, busy}}
-      open={row => run(() => onOpen(row))} remove={row => confirm({kind:'one', row})}/>;
+      openingId={pending?.openingId} open={row => run(() => onOpen(row), row.id)} remove={row => confirm({kind:'one', row})}/>;
     if (!vault && exists !== null) return <Access create={!exists} hasCurrent={hasCurrent}
       busy={busy} submit={submit} reset={() => confirm({kind:'reset'})}/>;
     if (error) return <button className="private-history-secondary" type="button" onClick={() => {

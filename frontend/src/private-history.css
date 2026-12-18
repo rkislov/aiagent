@@ -65,6 +65,14 @@ dialog.private-history {
 .private-history-item strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:550}
 .private-history-item small {display:flex;flex-wrap:wrap;gap:2px 9px;margin-top:3px;font-size:12px;font-weight:400}
 .private-history-item small b,.private-history-item:hover strong {color:var(--accent)}
+.private-history-item .private-history-files {flex-wrap:nowrap;align-items:center;gap:5px}
+.private-history-files span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.private-history-item[aria-busy=true] {opacity:1}
+.private-history-item [role=status],.private-history-item .private-history-spinner {color:var(--accent)}
+@media (prefers-reduced-motion:no-preference) {
+  .private-history-spinner {animation:private-history-spin .9s linear infinite}
+}
+@keyframes private-history-spin {to {transform:rotate(360deg)}}
 .private-history-empty {padding:22px 0;text-align:center}
 .private-history-clear:hover,.private-history-list .private-history-icon:hover {color:var(--history-danger)}
 .private-history footer {border-top:1px solid var(--border);padding-top:13px;gap:8px}

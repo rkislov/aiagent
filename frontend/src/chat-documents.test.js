@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileDigest, libraryIndex, OFFICE_FILE_ACCEPT, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB, stageFile, uploadOfficeFile, WORKSPACE_FILE_ACCEPT} from './officeUpload.js';
-import {defaultWordReport, mergeAttachments, privateCompatible, privateDocument, privateSelection, publishDocuments, splitAttachments} from './chat-documents.js';
+import {defaultWordReport, mergeAttachments, privateCompatible, privateDocument, privateSelection, publishDocuments, restorePrivateAttachments, splitAttachments} from './chat-documents.js';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat.js';
 
 const id='a'.repeat(32), second='b'.repeat(32);
@@ -11,6 +11,42 @@ const sha=data=>createHash('sha256').update(data).digest('hex');
 const original='first@example.org';
 const entry={id, name:'library.txt',sha256:sha(original),size:original.length,extension:'txt'};
 const signal=new AbortController().signal;
+
+test('capture the exact verified original, then resume a mixed private turn without library access or uploads', async t=>{
+  const device = make('документ', 'Рабочая версия.md');
+  const first = await stageFile(device, new Map(), signal);
+  const pinned = privateSelection([first,entry]);
+  const fetcher = t.mock.method(globalThis,'fetch',async(path, init)=>{
+    assert.equal(path,'/api/files/'+id+'/download');
+    assert.equal(init.body,undefined);
+    return new Response(original, {headers:{'Content-Type':'text/plain'}});
+  });
+  const opened = await pinned.open(signal);
+  assert.equal((await opened[1].getBlob()).size, entry.size);
+  const files = pinned.originals();
+  assert.equal(files[0],device);
+  assert.equal(files[1].name,entry.name);
+  assert.equal(files[1].type,'text/plain');
+  assert.equal(await files[1].text(),original);
+  fetcher.mock.mockImplementation(assert.fail);
+  const attachments = await restorePrivateAttachments(files,signal);
+  assert.ok(attachments.every(row => row.pending && row.restored && !row.url && row.id !== id));
+  assert.equal(attachments[1].sha256,entry.sha256);
+  assert.equal(mergeAttachments(attachments,[first,entry]),attachments);
+  const restored = privateSelection(attachments);
+  assert.deepEqual(await restored.open(signal),files);
+  restored.parts = [{text:'документ'},{text:original}];
+  assert.deepEqual(await restored.open(signal),files);
+  assert.equal(restored.originals()[1],files[1]);
+  assert.equal(fetcher.mock.calls.length,1);
+});
+
+test('private history rejects invalid or cancelled inputs before attaching anything',async t=>{
+  t.mock.method(globalThis,'fetch',assert.fail);
+  assert.deepEqual(await restorePrivateAttachments([],signal),[]);
+  await assert.rejects(restorePrivateAttachments([make('a'),make('b','test.exe')],signal),/вложение/);
+  await assert.rejects(restorePrivateAttachments([make('a')],AbortSignal.abort()),{name:'AbortError'});
+});
 
 test('private and temporary pickers accept workspace files and scans, with 200 MiB per file',()=>{
   assert.equal(PRIVATE_FILE_ACCEPT,WORKSPACE_FILE_ACCEPT);

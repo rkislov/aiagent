@@ -5,6 +5,13 @@ import {historyOwner, packPrivate, unpackPrivate} from './private-history.js';
 const user = {role:'user', private:true, privateQuestion:'Вопрос', text:'Вопрос\n\nисходник.docx'};
 const assistant = {role:'assistant', private:true, text:'Ответ', speaker:'Модель'};
 
+test('remember local-only processing for the next private question, without storing files in the message', async () => {
+  const packed = await packPrivate([{...user,localOnly:true,files:['source']},assistant]);
+  assert.deepEqual(packed[0],{role:'user',text:'Вопрос',localOnly:true});
+  assert.equal(unpackPrivate(packed)[0].localOnly,true);
+  assert.equal(unpackPrivate(await packPrivate([user,assistant]))[0].localOnly,false);
+});
+
 test('scope history by stable account, allow local mode only after workspace loaded', () => {
   assert.equal(historyOwner({}), null);
   assert.equal(historyOwner({current_user:{username:'x'}}), null);
