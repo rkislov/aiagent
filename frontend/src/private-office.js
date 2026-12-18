@@ -1,8 +1,9 @@
 // Read document data only. No rendering, formula execution, external parts or network.
 import {unzipSync} from 'fflate';
 
-const MAX_XML = 12 * 1024 * 1024;
-const MAX_TEXT = 100_000;
+// Per-file expansion guards, independent of the model's per-request chunk size.
+const MAX_XML = 64 * 1024 * 1024;
+const MAX_TEXT = 10_000_000;
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const STRICT_REL = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const odf = group => 'urn:oasis:names:tc:opendocument:xmlns:' + group + ':1.0';
@@ -17,10 +18,10 @@ const ODF_BODIES = {
 class OfficeError extends Error {}
 function invalid() { throw new OfficeError('Не удалось прочитать структуру документа. Проверьте формат и защиту файла.'); }
 function checkSize(size) {
-  if (size > MAX_TEXT) throw new OfficeError('Общий объём документов превышает 100 000 знаков.');
+  if (!Number.isSafeInteger(size) || size > MAX_TEXT) throw new OfficeError('Текст файла превышает 10 000 000 знаков. Разделите документ.');
 }
 function checkXml(size) {
-  if (size > MAX_XML) throw new OfficeError('Размер XML документа превышает 12 МиБ. Разделите документ.');
+  if (size > MAX_XML) throw new OfficeError('Размер XML документа превышает 64 МиБ. Разделите документ.');
 }
 
 function xml(bytes) {
@@ -37,18 +38,20 @@ function xml(bytes) {
 
 // Exclude media, notes, embeddings, macros, and unrelated XML before inflation.
 function unpack(bytes, allowed) {
-  const names = new Set();
+  const sizes = new Map();
   let total = 0;
-  return unzipSync(bytes, {filter: part => {
+  const parts = unzipSync(bytes, {filter: part => {
     if (!allowed.test(part.name)) return false;
-    if (names.has(part.name) || names.size >= 4096) invalid();
-    names.add(part.name);
+    if (sizes.has(part.name) || sizes.size >= 4096) invalid();
+    sizes.set(part.name, part.originalSize);
     if (!Number.isSafeInteger(part.originalSize) || part.originalSize < 0 ||
         (!part.compression && part.size !== part.originalSize)) invalid();
     total += part.originalSize;
     checkXml(total);
     return true;
   }});
+  for (const [name, size] of sizes) if (parts[name]?.length !== size) invalid();
+  return parts;
 }
 
 const elements = (node, name) => Array.from(node.getElementsByTagNameNS('*', name));
@@ -85,7 +88,7 @@ function relationships(parts, owner) {
 
 function output() {
   const links = new Set();
-  let text = '', heading = '';
+  let text = '', heading = '', expanded = 0;
   return {
     heading(label) { heading = label; },
     line(value, count = 1) {
@@ -97,8 +100,15 @@ function output() {
     },
     withLinks(value, targets) {
       // Keep runs of a name or email together, append hidden destinations afterwards.
-      checkSize(value.length);
-      for (const url of value.match(/(?:https?:\/\/|mailto:)[^\s<>"«»]+/gi) || []) links.add(url.replace(/[).,]+$/, ''));
+      // Include whitespace-only runs and reused strings in the expansion guard,
+      // even when an empty row would otherwise be discarded before line().
+      expanded += value.length;
+      checkSize(expanded);
+      for (const [url] of value.matchAll(/(?:https?:\/\/|mailto:)[^\s<>"«»]+/gi)) {
+        let end = url.length;
+        while (end && ').,'.includes(url[end - 1])) end--;
+        links.add(url.slice(0, end));
+      }
       for (const target of targets) {
         if (!target) continue;
         links.add(target);

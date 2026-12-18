@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import {turnValues} from './private-chunks';
 import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB} from './officeUpload';
 import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
 import Markdown from './Markdown';
@@ -27,10 +28,11 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   const busy=!!stage;
   const budget=useTokenBudget(api,null,busy);
   const context=React.useMemo(()=>contextTokens(history.slice(-20).flatMap(turn=>[
-    {role:'user',text:turn.prompt},{role:'assistant',text:turn.answer}
+    {role:'user',text:typeof turn.prompt==='string'?turn.prompt:turn.text},{role:'assistant',text:turn.answer}
   ])),[history]);
   const serverMask=privacy&&!localOnly&&!!connection?.connection;
-  const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask});
+  const withoutFiles=privacy && (!!files.length || history.slice(-20).some(turn=>turn.documents.length));
+  const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask,withoutFiles});
   const target=localOnly ? (models.length?'Локально':null) : connection?.localModel || connection?.model;
   const close=useRef(onClose);
   close.current=onClose;
@@ -110,27 +112,26 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       const docs=[],parts=[];
       let total=0;
       for(const {local} of files){
-        const part=await documentText(local,{signal,stage:setStage});
+        const part=await documentText(local,{signal,stage:setStage,segmented:privacy});
         parts.push(part);
-        const content=part.text;
+        const content=part.blocks || [part.text];
         signal.throwIfAborted();
-        if(!content.trim())throw Error('В одном из файлов нет текста.');
-        docs.push(content);
-        total+=content.length;
-        if(total>100000)throw Error('Документы превышают 100 000 знаков.');
+        if(!content.some(s=>s.trim()))throw Error('В одном из файлов нет текста.');
+        docs.push('\n\nПриложенный документ\n',...content);
+        total+=part.size??part.text.length;
+        if(!privacy&&total>100000)throw Error('Для документов больше 100 000 знаков откройте временный чат с обезличиванием.');
       }
-      const prompt=[text,...docs.map(d=>'Приложенный документ\n'+d)].join('\n\n');
+      const prompt=privacy?[text,...docs]:text+docs.join('');
       let answer, restoration, protectedValues;
       if(privacy){
         const result=await privateChat({api,run,task:text,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
           onProtectedValues:values=>{protectedValues=values;},
-          context:prior.map((v,i)=>(i%2?'Ответ':'Вопрос')+'\n'+v).join('\n\n'),
+          context:prior.flatMap((v,i)=>[i%2?'\n\nОтвет\n':'\n\nВопрос\n',...[v].flat()]),
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
         restoration=result.restoration;
-        const turnText=(prompt+'\n'+answer).toLowerCase();
-        protectedValues=protectedValues.filter(value=>turnText.includes(value.toLowerCase()));
+        protectedValues=turnValues(protectedValues,[...prompt,'\n',answer]);
       }else{
         setStage('Модель готовит ответ…');
         answer=await ask([...prior,prompt]);
@@ -153,7 +154,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     <div className="temp-body" ref={list} tabIndex={0}>
       {!history.length?<div className="temp-welcome"><Clock3 size={34}/><h2>Чат на один час</h2>
         <p>Переписка и текст файлов останутся во вкладке до закрытия чата, перезагрузки или истечения часа. В истории, поиске и библиотеке они не появятся.</p>
-        <p>Документы, PDF и фото до {PRIVATE_FILE_LIMIT_MIB} МиБ на файл. Браузер извлечёт текст, в том числе из сканов.</p>
+        <p>Документы, презентации, PDF и фото до {PRIVATE_FILE_LIMIT_MIB} МиБ на файл. Для чтения свыше 100 000 знаков по частям включите обезличивание.</p>
         <p>Модель получит текст и до 20 последних пар сообщений. Выберите модель и режим обезличивания до первого сообщения.</p>
         {routing&&<>
           <p>Для каждого сообщения модель выбирается заново.{routing.trusted_only&&' Только доверенные модели.'}</p>
@@ -197,6 +198,6 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         </div>
       </div>
     </form>
-    <TokenBudget budget={budget} estimate={estimate} calls={serverMask?3:1} serverMask={serverMask} hasFiles={!!files.length}/>
+    <TokenBudget budget={budget} estimate={estimate} calls={serverMask?3:1} serverMask={serverMask} hasFiles={!!files.length} withoutFiles={withoutFiles}/>
   </dialog>;
 }

@@ -46,6 +46,19 @@ test('server masking and team requests include additional calls without opening 
   assert.ok(estimateTokens({draft:'',photos:1}) > base);
 });
 
+test('a partial estimate for private attachments counts the prompt but never blocks by file size',()=>{
+  const draft='Проверить';
+  const files=[{size:200*1024*1024,arrayBuffer:assert.fail},{local:{size:200*1024*1024}}];
+  for(const serverMask of [false,true]){
+    const expected=estimateTokens({draft,serverMask});
+    assert.equal(estimateTokens({draft,files,serverMask,withoutFiles:true}),expected);
+    assert.ok(estimateTokens({draft,files,serverMask})>expected);
+    assert.ok(estimateTokens({draft:'',files,serverMask,withoutFiles:true})>0);
+    assert.equal(budgetStatus({user:{remaining:expected-1}}).blocked,false);
+    assert.equal(budgetStatus({user:{remaining:0}}).blocked,true);
+  }
+});
+
 test('one-time guides count towards the main request only, including with a team',()=>{
   const guides=[{instruction_bytes:181},{instruction_bytes:12}];
   for(const plan of [{draft:'Проверь'},{draft:'Проверь',contract:{size:8192}}]) {

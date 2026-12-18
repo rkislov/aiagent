@@ -25,7 +25,7 @@ function pageText(items) {
     // PDF.js emits spacing and end-of-line information, including whitespace
     // between adjacent glyph runs. Do not split account numbers or email addresses.
     text+=item.str+(item.hasEOL?'\n':'');
-    if(text.length>100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+    if(text.length>10_000_000) throw Error('Извлечено больше 10 млн знаков из PDF. Разделите документ.');
   }
   return text.replaceAll('\u0000','').trim();
 }
@@ -101,7 +101,7 @@ export async function extractPages(pdf,{signal,stage,reader,ops,recognize=scan})
       if(body){
         const value='Страница '+n+'\n'+body;
         total+=value.length+(pages.length?2:0);
-        if(total>100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+        if(total>10_000_000) throw Error('Извлечено больше 10 млн знаков из PDF. Разделите документ.');
         pages.push(value);
       }
     } finally {page.cleanup();}

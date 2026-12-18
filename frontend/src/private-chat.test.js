@@ -88,7 +88,7 @@ test('unsupported, oversize or corrupted attachments stop before analysis', asyn
     await assert.rejects(privateChat(args),error);
     assert.deepEqual(calls,[]);
   }
-  await assert.rejects(documentText({name:'large.pdf',size:30*1024*1024+1,arrayBuffer:assert.fail}),/30 МиБ/);
+  await assert.rejects(documentText({name:'large.pdf',size:200*1024*1024+1,arrayBuffer:assert.fail}),/200 МиБ/);
   await assert.rejects(documentText(new File(['%PDF-'],'cancelled.pdf'),{signal:AbortSignal.abort()}),{name:'AbortError'});
 });
 test('stop while redacting or waiting for the run ID prevents further processing', async () => {

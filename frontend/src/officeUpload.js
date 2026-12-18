@@ -8,7 +8,7 @@ export const IMAGE_FILE_ACCEPT = '.heic,.heif,.jpeg,.jpg,.png,.webp';
 export const WORKSPACE_FILE_ACCEPT = OFFICE_FILE_ACCEPT + ',' + IMAGE_FILE_ACCEPT;
 export const PRIVATE_FILE_ACCEPT = WORKSPACE_FILE_ACCEPT;
 export const PRIVATE_FILE_LABEL = 'Office, PDF, TXT, Markdown или изображение';
-export const PRIVATE_FILE_LIMIT_MIB = 30;
+export const PRIVATE_FILE_LIMIT_MIB = OFFICE_FILE_LIMIT_MIB;
 export const PRIVATE_FILE_HINT = `документ, PDF или фото до ${PRIVATE_FILE_LIMIT_MIB} МиБ`;
 
 const workspaceExtensions = new Set(WORKSPACE_FILE_ACCEPT.split(','));

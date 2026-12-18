@@ -110,13 +110,58 @@ test('ODS ignores hidden repeated columns and their private links', () => {
   assert.deepEqual(open('ods', 'spreadsheet', content), {text:'Лист: Лист\n1\t4', links:[]});
 });
 
-test('Private readers bound XML, visible text and compressed OpenDocument ranges', () => {
-  assert.equal(open('fodt','text','<text:p>' + 'a'.repeat(100000) + '</text:p>').text.length, 100000);
-  assert.throws(() => open('odt','text','<text:p>' + 'a'.repeat(100001) + '</text:p>'), /100 000/);
-  assert.throws(() => open('fodt','text','<text:p><text:s text:c="1000000000"/></text:p>'), /100 000/);
-  assert.throws(() => open('ods','spreadsheet','<table:table-row table:number-rows-repeated="1000000000"><table:table-cell office:value="1"/></table:table-row>'), /100 000/);
-  assert.throws(() => open('ods','spreadsheet','<table:table-row><table:table-cell office:value="1" table:number-columns-repeated="1000000000"/></table:table-row>'), /100 000/);
-  assert.throws(() => officeText('odt', zip({'content.xml':'x'.repeat(12 * 1024 * 1024 + 1)})), /12 МиБ/);
+test('Office and OpenDocument preserve text and links past the first 100,000 characters for chunking', () => {
+  const paragraph = 'Данные '.repeat(4000);
+  const expected = Array(4).fill(paragraph).join('\n') + '\nКонец (' + secret + ')';
+  const content = ('<text:p>' + paragraph + '</text:p>').repeat(4) +
+    '<text:p><text:a xlink:href="' + secret + '">Конец</text:a></text:p>';
+  for (const format of ['odt','fodt']) {
+    assert.deepEqual(open(format, 'text', content), {text:expected, links:[secret]});
+  }
+  const xlsx = spreadsheet(('<row><c t="str"><v>' + paragraph + '</v></c></row>').repeat(4) +
+    '<row><c t="str"><v>Конец ' + secret + '</v></c></row>');
+  const {text, links} = officeText('xlsx', xlsx);
+  assert.ok(text.indexOf('Конец') > 100_000);
+  assert.ok(text.endsWith('Лист: Данные\nЯчейка\t\tTRUE'));
+  assert.deepEqual(links, [secret]);
+  const pptx = zip({
+    'ppt/presentation.xml':'<p:presentation xmlns:p="urn:p" xmlns:r="' + rel + '"><p:sldIdLst><p:sldId r:id="a"/></p:sldIdLst></p:presentation>',
+    'ppt/_rels/presentation.xml.rels':rels([['a','slide','slides/slide1.xml']]),
+    'ppt/slides/slide1.xml':'<p:sld xmlns:p="urn:p" xmlns:a="urn:a" xmlns:r="' + rel + '">' +
+      ('<a:p><a:r><a:t>' + paragraph + '</a:t></a:r></a:p>').repeat(4) +
+      '<a:p><a:r><a:rPr><a:hlinkClick r:id="h"/></a:rPr><a:t>Конец</a:t></a:r></a:p></p:sld>',
+    'ppt/slides/_rels/slide1.xml.rels':rels([['h','hyperlink',secret]]),
+  });
+  assert.deepEqual(officeText('pptx', pptx), {text:'Слайд 1\n' + expected, links:[secret]});
+});
+
+test('OpenDocument checks the 10M expansion boundary before repeating text, rows or columns', () => {
+  const atLimit = open('odt','text','<text:p>А<text:s text:c="9999998"/>Б</text:p>').text;
+  assert.equal(atLimit.length, 10_000_000);
+  assert.ok(atLimit.endsWith('Б'));
+  assert.throws(() => open('odt','text','<text:p>А<text:s text:c="9999999"/>Б</text:p>'), /10 000 000/);
+  assert.throws(() => open('fodt','text','<text:p><text:s text:c="1000000000"/></text:p>'), /10 000 000/);
+  assert.throws(() => open('odt','text','<text:p><text:s text:c="5000001"/></text:p>'.repeat(2)), /10 000 000/);
+  assert.throws(() => open('ods','spreadsheet','<table:table-row table:number-rows-repeated="1000000000"><table:table-cell office:value="1"/></table:table-row>'), /10 000 000/);
+  assert.throws(() => open('ods','spreadsheet','<table:table-row><table:table-cell office:value="1" table:number-columns-repeated="1000000000"/></table:table-row>'), /10 000 000/);
+  const row = '<table:table-row table:number-rows-repeated="500001"><table:table-cell office:value="123456789"/></table:table-row>';
+  assert.throws(() => open('ods', 'spreadsheet', row.repeat(2)), /10 000 000/);
+});
+
+test('Office readers handle XML beyond 12 MiB and preflight the 64 MiB total before inflation', () => {
+  const limit = 64 * 1024 * 1024;
+  const body = '<office:binary-data>' + 'A'.repeat(12 * 1024 * 1024) + '</office:binary-data><text:p>После рисунка</text:p>';
+  assert.equal(open('odt','text',body).text, 'После рисунка');
+  assert.throws(() => officeText('fodt', new Uint8Array(limit + 1)), /64 МиБ/);
+  // Declare a large second XML part in the central directory without allocating
+  // a huge ZIP fixture or deflating tens of megabytes for each test run.
+  const packed = zip({'xl/workbook.xml':'<workbook/>', 'xl/sharedStrings.xml':'<sst/>'});
+  const view = new DataView(packed.buffer,packed.byteOffset,packed.byteLength);
+  const first = view.getUint32(packed.length - 6, true);
+  const second = first + 46 + view.getUint16(first + 28, true);
+  assert.equal(view.getUint32(second, true), 0x02014b50);
+  view.setUint32(second + 24, limit, true);
+  assert.throws(() => officeText('xlsx', packed), /64 МиБ/);
 });
 
 test('Invalid structures, binary files and external entities fail locally with safe messages', () => {

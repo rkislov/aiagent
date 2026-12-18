@@ -47,6 +47,7 @@ export const privateCompatible = file => isPrivateFormat(file) && Number.isSafeI
   && file.size>0 && file.size<=PRIVATE_FILE_LIMIT_MIB*1024*1024 && (!file.generated || /\.png$/i.test(file.name));
 
 async function libraryBlob(file, signal, generatedHashes) {
+  signal?.throwIfAborted();
   const path = file.generated ? '/api/images/'+file.id : '/api/files/'+file.id+'/download';
   const response = await fetch(path, {signal,cache:'no-store',redirect:'error'});
   if (!response.ok) throw Error('Не удалось открыть документ из библиотеки. Выберите его заново.');
@@ -67,9 +68,12 @@ export function privateDocument(file, signal, generatedHashes) {
   if (file.device || !privateCompatible(file) || !/^[a-f0-9]{32}$/.test(file.id) || (!file.generated && !file.sha256)) {
     throw Error('Для приватного запроса выберите ' + PRIVATE_FILE_HINT + '.');
   }
+  // Give streaming readers the verified Blob itself. Only binary readers
+  // need a contiguous buffer. Neither is retained in the pinned selection.
+  const getBlob = (readSignal=signal) => libraryBlob(file,readSignal,generatedHashes);
   return {
-    name:file.name, size:file.size,
-    async arrayBuffer() {return (await libraryBlob(file,signal,generatedHashes)).arrayBuffer();},
+    name:file.name, size:file.size, getBlob,
+    async arrayBuffer() {return (await getBlob()).arrayBuffer();},
   };
 }
 

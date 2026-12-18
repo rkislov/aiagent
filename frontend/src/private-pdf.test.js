@@ -53,8 +53,8 @@ test('rejects empty or oversized PDF instead of sending a partial result', async
   await assert.rejects(extractPages(source([{}]),{ops,recognize:async()=>''}),/не найден текст/);
   await assert.rejects(extractPages({numPages:501},{ops}),/500/);
   await assert.rejects(extractPages(source(Array(101).fill({image:true})),{ops,recognize:async()=>'строка'}),/100 страниц/);
-  const pdf=source([{items:[{str:'a'.repeat(99999)}]}]);
-  await assert.rejects(extractPages(pdf,{ops}),/100 000/);
+  const pdf=source([{items:[{str:'a'.repeat(10_000_000)}]}]);
+  await assert.rejects(extractPages(pdf,{ops}),/10 млн/);
   assert.deepEqual(pdf.cleaned,[1]);
 });
 test('cancelling OCR or Office reading terminates the worker immediately',async t=>{
@@ -74,4 +74,11 @@ test('cancelling OCR or Office reading terminates the worker immediately',async 
     reader.close();
   }
   assert.equal(closed,2);
+});
+
+test('PDF text beyond the former 100k boundary includes the last page',async()=>{
+  const pdf=source([{items:[{str:'а'.repeat(100_001)}]},{items:[{str:'Последнее условие'}]}]);
+  const result=await extractPages(pdf,{ops});
+  assert.ok(result.text.endsWith('Последнее условие'));
+  assert.deepEqual(pdf.cleaned,[1,2]);
 });

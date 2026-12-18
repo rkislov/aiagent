@@ -1,6 +1,6 @@
 import {verifyLocal} from './api.mjs';
 
-const KINDS = ['PERSON', 'ORG', 'ADDRESS', 'EMAIL', 'PHONE', 'REG', 'BANK', 'INTERNAL', 'PRIVATE'];
+export const KINDS = ['PERSON', 'ORG', 'ADDRESS', 'EMAIL', 'PHONE', 'REG', 'BANK', 'INTERNAL', 'PRIVATE'];
 export const TOKEN = /\[\[AIA-[A-F0-9]{12}-[A-Z]+-\d+\]\]/g;
 const SYSTEM = 'Ты проверяешь текст на конфиденциальные данные. ' +
   'Верни {"entities":[]} если нет конкретных персональных данных или частных реквизитов. ' +
@@ -44,6 +44,12 @@ const matchesValue = (text, value) => text.toLowerCase().includes(value.toLowerC
 // Find every occurrence before inserting tokens. A name can abut the next
 // word, and overlapping matches must not leave the tail of either value bare.
 function maskField(text, entries, tokenFor) {
+  return maskSlice(text, entries, tokenFor).value;
+}
+
+// Match into the lookahead, but emit each span exactly once. If a replacement
+// straddles the boundary, consume it whole and advance the next slice past it.
+export function maskSlice(text, entries, tokenFor, limit = text.length) {
   const starts = new Array(text.length);
   const numbers = [];
   function add(start, end, kind) {
@@ -78,7 +84,7 @@ function maskField(text, entries, tokenFor) {
     }
   }
   let result = '', cursor = 0;
-  for (let i = 0; i < starts.length; i++) {
+  for (let i = 0; i < limit; i++) {
     if (!starts[i]) continue;
     const start = i;
     let {end, kind} = starts[i];
@@ -92,21 +98,20 @@ function maskField(text, entries, tokenFor) {
     result += text.slice(cursor, start) + tokenFor(text.slice(start, end), kind);
     cursor = end;
   }
-  return result + text.slice(cursor);
+  return {value:result + text.slice(cursor, limit), consumed:Math.max(cursor, limit)};
 }
 
-export function createDraft(task, document, detected = [], unmatched = 0) {
-  if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
-  const values = new Map();
-  for (const {kind, value} of detected) values.set(value.toLowerCase(), {kind, value});
-  for (const field of [task, document]) {
-    for (const [kind, rule] of RULES) {
-      for (const match of field.matchAll(rule)) {
-        const value = match[1] || match[0];
-        values.set(value.toLowerCase(), {kind, value});
-      }
+export function collectRuleValues(field, values) {
+  for (const [kind, rule] of RULES) {
+    for (const match of field.matchAll(rule)) {
+      const value = match[1] || match[0];
+      values.set(value.toLowerCase(), {kind, value});
     }
   }
+}
+
+// A single, fresh namespace for the entire request, including every chunk.
+export function createMaskTable() {
   const replacements = new Map();
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
   const known = new Map();
@@ -118,9 +123,6 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
     }
     return known.get(original);
   };
-  if (values.size > 2500) throw new Error('В документе слишком много замен для одной проверки. Разделите его на части.');
-  const entries = [...values.values()].sort((a, b) => b.value.length - a.value.length);
-  let masked = [task, document].map(field => maskField(field, entries, tokenFor));
   const restore = (answer, entries) => {
     const restored = answer.replace(TOKEN, token => {
       if (!replacements.has(token)) throw new Error('Модель вернула неизвестную метку. Повторите запрос.');
@@ -133,6 +135,33 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
     }
     return restored;
   };
+  return {
+    tokenFor, known, replacements,
+    restore(answer) {
+      return restore(answer);
+    },
+    restorationEntries(answer) {
+      const entries = new Map();
+      restore(answer, entries);
+      return Array.from(entries, ([token, value]) => ({token, value}));
+    },
+    unusedValues(answer) {
+      const restored = new Set((answer.match(TOKEN) ?? []).map(token => replacements.get(token)));
+      return [...new Set(replacements.values())].filter(value => !restored.has(value));
+    },
+  };
+}
+
+export function createDraft(task, document, detected = [], unmatched = 0) {
+  if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
+  const values = new Map();
+  for (const {kind, value} of detected) values.set(value.toLowerCase(), {kind, value});
+  for (const field of [task, document]) collectRuleValues(field, values);
+  const table = createMaskTable();
+  const {tokenFor, known, replacements} = table;
+  if (values.size > 2500) throw new Error('В документе слишком много замен для одной проверки. Разделите его на части.');
+  const entries = [...values.values()].sort((a, b) => b.value.length - a.value.length);
+  let masked = [task, document].map(field => maskField(field, entries, tokenFor));
   return {
     preview() {
       return {task: masked[0], document: masked[1], count: replacements.size, unmatched};
@@ -159,23 +188,35 @@ export function createDraft(task, document, detected = [], unmatched = 0) {
       if ([...message].length > 100_000) throw new Error('Подготовленный текст превышает лимит aiagent. Разделите документ.');
       return {message, masked_document: true};
     },
-    restore(answer) {
-      return restore(answer);
-    },
-    restorationEntries(answer) {
-      const entries = new Map();
-      restore(answer, entries);
-      return Array.from(entries, ([token, value]) => ({token, value}));
-    },
+    restore:table.restore,
+    restorationEntries:table.restorationEntries,
+    unusedValues:table.unusedValues,
     protectedValues() {
       // Remember the individual detections too. A later turn may mention
       // just one of the values that were combined into an overlapping span.
       return [...new Set([...known.keys(), ...entries.map(entry => entry.value)])];
     },
-    unusedValues(answer) {
-      const restored = new Set((answer.match(TOKEN) ?? []).map(token => replacements.get(token)));
-      return [...new Set(replacements.values())].filter(value => !restored.has(value));
-    },
+  };
+}
+
+export async function localDetector(request, settings, signal) {
+  await verifyLocal(request, settings, signal);
+  return async block => {
+    const reply = await request(settings.localAddress, '/api/chat', {
+      local: true, signal, body: {
+        model: settings.localModel, stream: false, format: SCHEMA,
+        options: {temperature: 0, num_ctx: 8192, num_predict: 2048},
+        messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: block}],
+      },
+    });
+    let items;
+    try {
+      items = JSON.parse(reply.message.content).entities;
+      if (!reply.done || reply.done_reason === 'length' || !Array.isArray(items) || items.length > 350) throw new Error();
+    } catch {
+      throw new Error('Ollama вернула неполную разметку. Выберите другую локальную модель или разделите документ.');
+    }
+    return items;
   };
 }
 
@@ -186,26 +227,7 @@ export async function prepare(request, settings, {
   if (!document && task.length > 100_000) throw new Error('Сообщение превышает 100 000 знаков.');
   if ((document && task.length > 4_000) || document.length > 100_000) throw new Error('Лимит: 100 000 знаков документов и 4 000 знаков задачи.');
   if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
-  if (!detect) {
-    await verifyLocal(request, settings, signal);
-    detect = async block => {
-      const reply = await request(settings.localAddress, '/api/chat', {
-        local: true, signal, body: {
-          model: settings.localModel, stream: false, format: SCHEMA,
-          options: {temperature: 0, num_ctx: 8192, num_predict: 2048},
-          messages: [{role: 'system', content: SYSTEM}, {role: 'user', content: block}],
-        },
-      });
-      let items;
-      try {
-        items = JSON.parse(reply.message.content).entities;
-        if (!reply.done || reply.done_reason === 'length' || !Array.isArray(items) || items.length > 350) throw new Error();
-      } catch {
-        throw new Error('Ollama вернула неполную разметку. Выберите другую локальную модель или разделите документ.');
-      }
-      return items;
-    };
-  }
+  if (!detect) detect = await localDetector(request, settings, signal);
   const entities = [];
   for (const value of protectedValues) {
     if (value.length >= 2 && (matchesValue(task, value) || matchesValue(document, value))) entities.push({kind: 'PRIVATE', value});

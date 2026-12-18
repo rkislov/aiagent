@@ -1,6 +1,7 @@
 import {strFromU8, unzipSync} from 'fflate';
 import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
-import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
+import {readPrivateText} from './private-text.js';
+import {prepareParts, analyzeParts} from './private-chunks.js';
 import {restorePrivate} from './private-restore.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
@@ -21,31 +22,18 @@ function parseWordXml(bytes) {
   return xml;
 }
 
-// Match the server's text reader without rendering Markdown or loading references.
-function decodeText(buffer) {
-  const bytes = new Uint8Array(buffer);
-  const encoding = bytes[0]===0xff && bytes[1]===0xfe ? 'utf-16le'
-    : bytes[0]===0xfe && bytes[1]===0xff ? 'utf-16be' : 'utf-8';
-  let text;
-  try {
-    text = new TextDecoder(encoding, {fatal:true}).decode(bytes);
-  } catch {
-    // 0x98 is undefined in Windows-1251 but some browsers silently accept it.
-    if (encoding !== 'utf-8' || bytes.includes(0x98)) throw Error('Не удалось определить кодировку. Сохраните файл в UTF-8.');
-    text = new TextDecoder('windows-1251', {fatal:true}).decode(bytes);
-  }
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) throw Error('Файл содержит двоичные данные вместо текста.');
-  return text;
-}
-
-export async function documentText(file, {signal, stage} = {}) {
+export async function documentText(file, {signal, stage, segmented=false} = {}) {
   validatePrivateFiles([file]);
   signal?.throwIfAborted();
   const format = fileFormat(file);
-  const bytes = new Uint8Array(await file.arrayBuffer());
+  const plain = ['txt','md','csv','tsv'].includes(format);
+  const bytes = plain ? null : new Uint8Array(await file.arrayBuffer());
   signal?.throwIfAborted();
   let part;
-  if (['txt','md','csv','tsv'].includes(format)) part = {text:decodeText(bytes.buffer), links:[]};
+  if (plain) {
+    part = await readPrivateText(file,{signal,stage,segmented});
+    if (part.blocks) return part;
+  }
   else if (['docx','dotx'].includes(format)) {
     try { part = wordText(bytes); }
     catch (error) {
@@ -58,7 +46,7 @@ export async function documentText(file, {signal, stage} = {}) {
     part = officeText(format,bytes);
   else part = await readBinary(format,bytes,{signal,stage});
   signal?.throwIfAborted();
-  if (part.text.length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+  if (!plain && part.text.length > 10_000_000) throw Error('Извлечено больше 10 млн знаков из файла. Разделите документ.');
   // Protect visible destinations as well as hidden hyperlinks, including OCR text.
   const links = new Set(part.links);
   for (const url of part.text.match(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi) || []) links.add(url.replace(/\)$/, ''));
@@ -72,7 +60,7 @@ function wordText(bytes) {
     if (!Number.isSafeInteger(part.originalSize) || part.originalSize < 0 ||
         (!part.compression && part.size !== part.originalSize)) throw Error();
     totalSize += part.originalSize;
-    if (totalSize > 12 * 1024 * 1024) throw Error('Текст Word превышает допустимый размер.');
+    if (totalSize > 64 * 1024 * 1024) throw Error('Текст Word превышает 64 МиБ распакованного XML. Разделите документ.');
     return true;
   }});
   if (!parts['word/document.xml']) throw Error('Текст Word отсутствует или превышает допустимый размер.');
@@ -142,31 +130,32 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
-  const texts = context ? ['Предыдущие сообщения\n'+context] : [];
+  const texts = context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
   const extracted = [];
-  let total = texts[0]?.length || 0;
   const links = new Set();
   for (const [index,file] of files.entries()) {
     signal.throwIfAborted();
     const progress = label => stage('1/3 · ' + (files.length > 1 ? 'Файл '+(index+1)+' из '+files.length+' · ' : '') + label);
     if (!parts?.[index]) progress('Читаю на устройстве');
-    const part = parts?.[index] ?? await documentText(file, {signal,stage:progress});
-    if (!part.text.trim()) throw Error('Один из документов пуст.');
+    const part = parts?.[index] ?? await documentText(file, {signal,stage:progress,segmented:true});
+    if (!(part.blocks || [part.text]).some(text=>text.trim())) throw Error('Один из документов пуст.');
     extracted.push(part);
-    texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());
-    total += texts.at(-1).length + (texts.length>1 ? 2 : 0);
-    if (total > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+    if (texts.length) texts.push('\n\n');
+    if (files.length>1) texts.push('Документ '+(index+1)+'\n');
+    if (part.blocks) texts.push(...part.blocks);
+    else texts.push(part.text.trim());
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();
   // Reuse only validated document annotations from this exact trusted connection.
   // Always detect the new question and generate a fresh set of replacement tokens.
-  const reuse = pinned && files.length && server && !context;
+  const reuse = pinned && files.length && server && !context.length;
   const previous = reuse && pinned.annotations?.connection === settings.connection
     ? pinned.annotations.blocks : null;
   const blocks = new Map();
-  const detect = localOnly ? async () => [] : server ? async text => {
+  const detect = server ? async text => {
     const isDocument = reuse && text !== task;
+    if (isDocument && blocks.has(text)) return blocks.get(text);
     if (isDocument && previous?.has(text)) {
       blocks.set(text, previous.get(text));
       return previous.get(text);
@@ -178,21 +167,20 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
     return data.entities;
   } : undefined;
   const redactor = settings.model || settings.localModel || 'браузер';
-  const draft = await prepare(request, settings, {
-    task, document:texts.join('\n\n'), linkTargets:[...links], protectedValues, allowTextOnly:true, trustedFirst:!localOnly,
-  }, signal, label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label), detect);
+  const prepared = await prepareParts({
+    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,
+    progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
+  });
+  const {draft}=prepared;
   signal.throwIfAborted();
-  if (draft.preview().unmatched) throw Error('Не удалось точно сопоставить все замены. Анализ не запущен. Уточните текст или смените модель обезличивания.');
-  const {message} = draft.payload();
   if (pinned && files.length) {
     pinned.parts = extracted;
     pinned.annotations = reuse ? {connection:settings.connection,blocks} : undefined;
   }
-  stage('2/3 · Анализ обезличенного текста · ' + (routing ? 'Авто' : model));
-  let answer = '', receipt;
-  if (analyze) {
-    answer = await analyze(message);
-  } else {
+  let receipt;
+  async function runModel(message) {
+    if (analyze) return analyze(message);
+    let answer = '';
     // Wait for the ID even on Stop so that an already accepted job can be cancelled.
     const started = await api('/privacy/runs', post({model, message, ...project, ...(localOnly?{local_only:true}:{}), ...(routing ? {routing} : {}), ...(reasoning == null ? {} : {reasoning})}));
     receipt = started.routing;
@@ -213,9 +201,11 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
       if (event.type === 'done') answer = event.content || '';
     }, signal);
     run.id = null;
+    return answer;
   }
+  const answer=await analyzeParts(prepared,runModel,signal,
+    label=>stage('2/3 · '+label+' · '+(routing?'Авто':model)));
   signal.throwIfAborted();
-  if (!answer.trim()) throw Error('Модель завершила запуск без ответа.');
   if (localOnly) stage('3/3 · Восстанавливаю данные в браузере');
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});

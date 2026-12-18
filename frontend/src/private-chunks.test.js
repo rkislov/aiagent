@@ -1,0 +1,192 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {privateChat, documentText} from './private-chat.js';
+import {turnValues} from './private-chunks.js';
+import {privateSelection} from './chat-documents.js';
+import {TOKEN} from '../../extensions/desktop-client/src/privacy.mjs';
+
+function fixture(...documents) {
+  const connection={connection:'b'.repeat(64),model:'trusted'};
+  const redacted=[],analysis=[],restores=[],stages=[];
+  const files=documents.map((text,i)=>new File([text],'private-name-'+i+'.txt'));
+  const opts={
+    files,connection,task:'Подведи итог по всем материалам',model:'test:analysis',
+    run:{controller:new AbortController()},stage:s=>stages.push(s),
+    async api(path,options){
+      if(path==='/privacy/model') return connection;
+      const body=JSON.parse(options.body);
+      if(path==='/privacy/redact'){
+        redacted.push(body.text);
+        assert.ok([...body.text].length<=5200);
+        return {entities:body.text.includes('секрет Каштан')?[{kind:'PRIVATE',value:'Каштан'}]:[]};
+      }
+      if(path==='/privacy/restore'){
+        restores.push(body);
+        return {text:body.entries.reduce((s,e)=>s.replaceAll(e.token,e.value),body.text)};
+      }
+      assert.equal(path,'/privacy/runs');
+      analysis.push(body.message);
+      return {run_id:'id-'+analysis.length};
+    },
+    async poll(id,event){
+      assert.equal(id,'id-'+analysis.length);
+      const message=analysis.at(-1);
+      const summary=message.match(/НАЧАЛО|КОНЕЦ|СЕРЕДИНА/g)||[];
+      const markers=message.match(TOKEN)||[];
+      event({type:'done',content:['вывод',...summary,...new Set(markers)].join(' ')});
+    }
+  };
+  return {opts,analysis,redacted,restores,stages};
+}
+
+test('protects data across boundaries and uses late detections throughout the request',async()=>{
+  // The number and identifier straddle a 48k window even without whitespace.
+  const source='НАЧАЛО Каштан 📎 '.padEnd(47990,'-')+' СТО АА-127389'+';'.repeat(20000)+
+    'СЕРЕДИНА team@example.org '+'факт '.repeat(13000)+'КОНЕЦ секрет Каштан team@example.org';
+  const {opts,analysis,redacted,restores,stages}=fixture(source);
+  opts.task='Сведения о Каштан';
+  const result=await privateChat(opts);
+  assert.ok(analysis.length>=4);
+  assert.equal(analysis.filter(s=>s.includes('Заметки по всем частям')).length,1);
+  assert.ok(analysis.every(s=>[...s].length<=100000));
+  assert.doesNotMatch(analysis.join('\n'),/Каштан|team@|example\.org|АА-127|private-name/);
+  assert.match(result.text,/НАЧАЛО СЕРЕДИНА КОНЕЦ/);
+  assert.match(result.text,/team@example.org/);
+  assert.match(result.text,/СТО АА-127389/);
+  assert.equal(restores.length,1);
+  assert.equal(restores[0].entries.filter(e=>e.value==='Каштан').length,1);
+  assert.ok(redacted.some(s=>s.includes('СТО АА-127389')));
+  assert.ok(stages.some(s=>s.includes('Анализ части 2 из')));
+  assert.ok(stages.some(s=>s.includes('Собираю итог')));
+});
+
+test('one shared namespace for multiple files, fresh markers and no re-reading on follow-up',async()=>{
+  const {opts,analysis,redacted}=fixture('НАЧАЛО '+'данные '.repeat(9500)+'team@example.org',
+    'факты '.repeat(9800)+'team@example.org КОНЕЦ');
+  opts.pinned=privateSelection(opts.files.map(device=>({device})));
+  const one=await privateChat(opts);
+  const detected=redacted.length;
+  const first=analysis.at(-1).match(TOKEN);
+  assert.match(one.text,/НАЧАЛО КОНЕЦ/);
+  assert.equal(first.length,2);
+  assert.equal(new Set(first).size,1);
+  await privateChat({...opts,task:'Повтори вывод'});
+  assert.equal(redacted.length,detected+1);
+  assert.notEqual(analysis.at(-1).match(TOKEN)[0],first[0]);
+});
+
+test('temporary chat retains sensitive values across decoder boundaries only for the matching turn',()=>{
+  assert.deepEqual(turnValues(['Маяк','Сапфир','Секрет'],['Начало МА','ЯК и Сап','фир']),['Маяк','Сапфир']);
+});
+
+test('incremental decoding keeps a UTF-8 character and URL across a byte slice, including in temporary chat',async()=>{
+  const edge=256*1024;
+  const source='-'.repeat(edge-1)+'🌿НАЧАЛО'+';'.repeat(edge-26)+'https://private.invalid/a КОНЕЦ';
+  const {opts}=fixture(source);
+  const [file]=opts.files;
+  file.arrayBuffer=assert.fail;
+  const part=await documentText(file,{segmented:true});
+  assert.equal(part.blocks.join(''),source);
+  const inputs=[];
+  const result=await privateChat({...opts,files:[],context:['Вопрос\n',...part.blocks],localOnly:true,
+    analyze:async message=>{
+      inputs.push(message);
+      return ['ответ',...message.match(/НАЧАЛО|КОНЕЦ/g)||[],...message.match(TOKEN)||[]].join(' ');
+    }});
+  assert.match(result.text,/НАЧАЛО КОНЕЦ/);
+  assert.match(result.text,/https:\/\/private.invalid\/a/);
+  assert.ok(inputs.every(s=>!s.includes('private.invalid')));
+});
+
+test('hierarchical aggregation bounds every call and carries both ends to the final answer',async()=>{
+  const {opts}=fixture('НАЧАЛО '+'x'.repeat(600_000)+' КОНЕЦ');
+  const sent=[];
+  const result=await privateChat({...opts,localOnly:true,analyze:async m=>{
+    sent.push(m);
+    return [m.includes('НАЧАЛО')?'НАЧАЛО':'',m.includes('КОНЕЦ')?'КОНЕЦ':'','a'.repeat(12000)].join(' ');
+  }});
+  assert.ok(sent.every(m=>m.length<=100000));
+  assert.ok(sent.some(m=>m.includes('Объединение ·')));
+  assert.match(result.text,/НАЧАЛО КОНЕЦ/);
+});
+
+test('no analysis until all parts are validated, no restoration or final answer on interruption',async()=>{
+  for (const reason of ['detect','analysis','abort','forged']) {
+    const {opts,analysis,restores}=fixture('НАЧАЛО '+'a'.repeat(114000)+' КОНЕЦ');
+    const api=opts.api,poll=opts.poll;
+    opts.api=async(path,options)=>{
+      if(reason==='detect'&&path==='/privacy/redact'&&JSON.parse(options.body).text.includes('КОНЕЦ'))
+        return {entities:[{kind:'PERSON',value:'not present'}]};
+      return api(path,options);
+    };
+    opts.poll=async(id,event)=>{
+      if (id==='id-2') {
+        if (reason==='analysis') return event({type:'error',error:'failure'});
+        if (reason==='abort') opts.run.controller.abort();
+        if (reason==='forged') return event({type:'done',content:'[[AIA-111111111111-ORG-1]]'});
+      }
+      await poll(id,event);
+    };
+    await assert.rejects(privateChat(opts),{detect:/сопоставить/,analysis:/failure/,abort:{name:'AbortError'},forged:/неизвестную/}[reason]);
+    assert.equal(analysis.length,reason==='detect'?0:2);
+    assert.deepEqual(restores,[]);
+  }
+});
+
+test('replacement expansion cannot split a token or exceed the per-call budget',async()=>{
+  const {opts,analysis}=fixture('team@example.org '.repeat(5500));
+  const result=await privateChat(opts);
+  assert.ok(analysis.length>=4);
+  for (const message of analysis) {
+    assert.ok(message.length<=100000);
+    assert.doesNotMatch(message.replace(TOKEN,''),/AIA-|team@|\[\[|\]\]/);
+  }
+  assert.match(result.text,/team@example.org/);
+});
+
+test('keeps slide order and shows ranges when a long deck is analyzed by parts',async()=>{
+  const slides=Array.from({length:180},(_,i)=>'Слайд '+(i+1)+'\n'+'содержание '.repeat(84));
+  const {opts,analysis,stages}=fixture(slides.join('\n'));
+  await privateChat(opts);
+  const numbers=analysis.slice(0,-1).flatMap(message=>[...message.matchAll(/^Слайд (\d+)$/gm)].map(m=>Number(m[1])));
+  assert.deepEqual(numbers,Array.from({length:180},(_,i)=>i+1));
+  assert.ok(stages.some(label=>label.includes('слайды 1–')));
+  assert.ok(stages.some(label=>label.includes('–180')));
+  assert.ok(analysis.slice(0,-1).every(message=>/слайды \d+–\d+\nСлайд \d+\n/.test(message)));
+});
+
+test('keeps one analysis when the masked request fits and does not lose Unicode at a boundary',async()=>{
+  const body='a'.repeat(47999)+'🌿'+'y'.repeat(51000);
+  const {opts,analysis}=fixture(body);
+  await privateChat(opts);
+  assert.equal(analysis.length,1);
+  assert.equal(analysis[0],'Задача\n'+opts.task+'\n\nДокумент\n'+body);
+});
+
+test('large contact lists have shared replacements even past 2500 unique values',async()=>{
+  const source=Array.from({length:2600},(_,i)=>'Запись '+i+' user'+i+'@example.test').join('\n');
+  const {opts}=fixture(source);
+  const tokens=new Set();
+  const result=await privateChat({...opts,localOnly:true,analyze:async m=>{
+    assert.doesNotMatch(m,/@example/);
+    const markers=m.match(TOKEN)||[];
+    markers.forEach(x=>tokens.add(x));
+    return 'Итог '+markers.at(-1);
+  }});
+  assert.equal(tokens.size,2600);
+  assert.match(result.text,/user2599@example.test/);
+});
+
+test('trusted redactor overlap covers the end of one part right through the start of the next',async()=>{
+  const value='КонтрольМаркер';
+  const {opts,analysis}=fixture('a'.repeat(47995)+value+'z'.repeat(57000));
+  const api=opts.api;
+  opts.api=async(path,options)=>{
+    if(path==='/privacy/redact'&&JSON.parse(options.body).text.includes(value))
+      return {entities:[{kind:'PRIVATE',value}]};
+    return api(path,options);
+  };
+  const result=await privateChat(opts);
+  assert.doesNotMatch(analysis.join('\n'),/Контр|Маркер/);
+  assert.match(result.text,/КонтрольМаркер/);
+});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {fileDigest, libraryIndex, OFFICE_FILE_ACCEPT, PRIVATE_FILE_ACCEPT, stageFile, uploadOfficeFile, WORKSPACE_FILE_ACCEPT} from './officeUpload.js';
+import {fileDigest, libraryIndex, OFFICE_FILE_ACCEPT, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB, stageFile, uploadOfficeFile, WORKSPACE_FILE_ACCEPT} from './officeUpload.js';
 import {defaultWordReport, mergeAttachments, privateCompatible, privateDocument, privateSelection, publishDocuments, splitAttachments} from './chat-documents.js';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat.js';
 
@@ -12,18 +12,66 @@ const original='first@example.org';
 const entry={id, name:'library.txt',sha256:sha(original),size:original.length,extension:'txt'};
 const signal=new AbortController().signal;
 
-test('private and temporary pickers accept workspace files and scans, with 30 MiB per file',()=>{
+test('private and temporary pickers accept workspace files and scans, with 200 MiB per file',()=>{
   assert.equal(PRIVATE_FILE_ACCEPT,WORKSPACE_FILE_ACCEPT);
+  assert.equal(PRIVATE_FILE_LIMIT_MIB,200);
   for(const ext of WORKSPACE_FILE_ACCEPT.split(',')){
     const name='Вложение'+ext.toUpperCase();
-    assert.ok(privateCompatible({name,size:30*1024*1024}),name);
-    assert.equal(privateCompatible({name,size:30*1024*1024+1}),false,name);
-    validatePrivateFiles([make('content',name)]);
+    const atLimit={name,size:200*1024*1024,arrayBuffer:assert.fail};
+    const overLimit={...atLimit,size:atLimit.size+1};
+    assert.ok(privateCompatible(atLimit),name);
+    assert.equal(privateCompatible(overLimit),false,name);
+    validatePrivateFiles([atLimit]);
+    assert.throws(()=>validatePrivateFiles([overLimit]),/200 МиБ/);
   }
   for(const name of ['file.exe','file.pdf.bin','audio.mp3','file.svg']){
     assert.equal(privateCompatible(make('a',name)),false);
   }
   assert.equal(privateCompatible(make('','file.pdf')),false);
+});
+
+test('private device text retains File.slice past 100,000 characters, without sending or copying all bytes',async t=>{
+  const request=t.mock.method(globalThis,'fetch',assert.fail);
+  for(const name of ['file.txt','README.md','table.csv','table.tsv']){
+    const file=make('a'.repeat(100001)+'конец',name);
+    file.arrayBuffer=assert.fail;
+    const staged=await stageFile(file,new Map(),signal);
+    const [opened]=await privateSelection([staged]).open(signal);
+    assert.equal(opened,file);
+    assert.equal(await opened.slice(100001).text(),'конец');
+  }
+  assert.equal(request.mock.calls.length,0);
+});
+
+test('large private library text exposes the verified Blob once per read, without a whole-file buffer',async t=>{
+  const chunk='a'.repeat(1024*1024);
+  const part=new Blob([chunk]), digest=createHash('sha256');
+  const count=31;
+  for(let i=0;i<count;i++)digest.update(chunk);
+  const data=new Blob([...Array(count).fill(part),'конец']);
+  const row={...entry,size:data.size,sha256:digest.update('конец').digest('hex')};
+  data.arrayBuffer=assert.fail;
+  const read=t.mock.method(data,'slice',function(start,end){
+    assert.ok(end-start<=1024*1024);
+    return Blob.prototype.slice.call(this,start,end);
+  });
+  const request=t.mock.method(globalThis,'fetch',async(path,init)=>{
+    assert.equal(path,'/api/files/'+id+'/download');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.cache,'no-store');
+    assert.equal(init.body,undefined);
+    return {ok:true,blob:async()=>data};
+  });
+  const [file]=await privateSelection([row]).open(signal);
+  await assert.rejects(file.getBlob(AbortSignal.abort()),{name:'AbortError'});
+  assert.equal(request.mock.calls.length,0);
+  const blob=await file.getBlob(signal);
+  assert.equal(blob,data);
+  assert.equal(read.mock.calls.length,count+1);
+  assert.equal(await blob.slice(count*chunk.length,blob.size).text(),'конец');
+  assert.equal(request.mock.calls.length,1);
+  request.mock.mockImplementation(async()=>new Response('x'.repeat(original.length)));
+  await assert.rejects(privateDocument(entry,signal).getBlob(),/изменился/);
 });
 
 test('mixed device drops can switch to private OCR without uploads, even for renamed matching photos',async t=>{
@@ -146,7 +194,7 @@ test('Markdown is a document for chat, library, folder and private pickers, incl
   assert.equal(mergeAttachments([staged],[alias]).length,1);
   assert.equal(request.mock.calls.length,1);
   assert.equal(privateCompatible(alias),true);
-  assert.equal(privateCompatible({...alias,size:30*1024*1024+1}),false);
+  assert.equal(privateCompatible({...alias,size:30*1024*1024+1}),true);
   const spoof=new File([source],'README.md.exe',{type:'text/markdown'});
   await assert.rejects(stageFile(spoof,index,signal),/Выберите/);
   assert.throws(()=>validatePrivateFiles([spoof]),/TXT/);
@@ -184,7 +232,6 @@ test('private Markdown reads UTF-8/16 and legacy Russian text, rejects renamed b
     assert.deepEqual(await documentText(make(bytes,'README.md')),{text,links:[]});
   }
   await assert.rejects(documentText(make('PK\u0003\u0004','archive.md')),/двоичные/);
-  await assert.rejects(documentText(make('а'.repeat(100001),'big.md')),/100 000/);
 });
 
 test('SHA-256 reads a batch incrementally and obeys cancellation',async()=>{

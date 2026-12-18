@@ -16,7 +16,7 @@ const groups = [
 ];
 const group = file=>groups.find(row=>row[3].split(' ').includes(file.extension))||groups[0];
 const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric', month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
-const size = n=>n<1024?n+' Б':n<1048576?Math.ceil(n/1024)+' КБ':(n/1048576).toFixed(1)+' МБ';
+const size = n=>n<1024?n+' Б':n<1048576?Math.ceil(n/1024)+' КиБ':(n/1048576).toFixed(1)+' МиБ';
 const url = file=>file.generated?'/api/images/'+file.id:'/api/files/'+file.id+'/download';
 const attachment = file=>({id:file.id,name:file.name,extension:file.extension,size:file.size,sha256:file.sha256,generated:file.generated,url:url(file)});
 const stateLabels = {running:'В работе',queued:'В очереди',waiting:'Ждёт согласования',done:'Завершён',error:'Ошибка',

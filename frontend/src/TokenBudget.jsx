@@ -93,7 +93,7 @@ function stopReason({user, project, ceiling}) {
   return 'Месячный лимит исчерпан. Увеличьте его или дождитесь начала следующего месяца.';
 }
 
-function BudgetDialog({budget, estimate, hasFiles, calls, serverMask, onClose}) {
+function BudgetDialog({budget, estimate, hasFiles, withoutFiles, calls, serverMask, onClose}) {
   const {data, remaining, error, pending, busy, project} = budget;
   const dialog = useRef(null);
   const [draft,setDraft] = useState({});
@@ -125,11 +125,12 @@ function BudgetDialog({budget, estimate, hasFiles, calls, serverMask, onClose}) 
     </header>
     <form onSubmit={apply}>
       {estimate > 0 && <div className="token-estimate">
-        <strong>На запрос ≈ {count(estimate)}</strong>
+        <strong>{withoutFiles ? 'Оценка без файлов' : 'На запрос'} ≈ {count(estimate)}</strong>
+        {withoutFiles ? <small>Большие документы читаем по частям. Расход на обработку вложений в оценку не входит. Итог зависит от объёма текста, числа обращений к моделям и длины ответов.</small> :
         <small>Учтены текст и контекст{hasFiles && ', а также примерный объём вложений'}.
           {' '}{serverMask ? 'Учтены обезличивание, анализ и восстановление. Большие документы обрабатываются по частям. На ответ заложено ' :
             calls > 1 ? 'В расчёте ' + calls + ' вызова модели, на каждый ответ заложено ' : 'На ответ заложено '}{count(answerAllowance)}.
-          {' '}Фактический расход зависит от инструкций, инструментов и длины ответа.</small>
+          {' '}Фактический расход зависит от инструкций, инструментов и длины ответа.</small>}
       </div>}
       {budget.usdBlocked ? <p role="alert">{data.usd.reserved
         ? 'Свободных средств нет. Дождитесь завершения запросов и обновите остаток.'
@@ -162,21 +163,21 @@ function BudgetDialog({budget, estimate, hasFiles, calls, serverMask, onClose}) 
   </dialog>;
 }
 
-export default function TokenBudget({budget, estimate, hasFiles, calls = 1, serverMask = false}) {
+export default function TokenBudget({budget, estimate, hasFiles, withoutFiles = false, calls = 1, serverMask = false}) {
   const [open,setOpen] = useState(false);
   const id = useId();
   const {blocked, remaining, error} = budget;
   const warning = error || (remaining != null && estimate > remaining);
   const label = budget.usdBlocked ? 'Лимит в USD исчерпан' : blocked ? 'Лимит токенов исчерпан' :
-    estimate ? '≈ ' + count(estimate) + (remaining == null ? '' : ' · доступно ' + number.format(remaining)) :
+    estimate ? (withoutFiles ? 'Оценка без файлов ' : '') + '≈ ' + count(estimate) + (remaining == null ? '' : ' · доступно ' + number.format(remaining)) :
     remaining != null ? 'Доступно ' + count(remaining) : 'Бюджет токенов';
   return <>
     <button type="button" className="token-meter" aria-label="Бюджет токенов" aria-haspopup="dialog" aria-describedby={id}
-      data-warning={!!warning || blocked} title="Лимиты токенов и расходов в USD" onClick={() => setOpen(true)}>
+      data-warning={!!warning || blocked} title={withoutFiles?'Оценка без обработки файлов. Лимиты токенов и расходов в USD':'Лимиты токенов и расходов в USD'} onClick={() => setOpen(true)}>
       {blocked || warning ? <TriangleAlert size={14}/> : <Gauge size={15}/>}
       <span id={id}>{label}{error && ' · проверьте лимиты'}</span>
     </button>
-    {open && <BudgetDialog {...{budget, estimate, hasFiles, calls, serverMask}} onClose={() => setOpen(false)}/>}
+    {open && <BudgetDialog {...{budget, estimate, hasFiles, withoutFiles, calls, serverMask}} onClose={() => setOpen(false)}/>}
   </>;
 }
 

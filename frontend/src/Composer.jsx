@@ -214,7 +214,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const contract=files.find(file=>file.id===contractId)||files[0];
  const teamBlocked=team&&(!contract||!!images.length||routing?.trusted_only||(!routing&&agent?.model?.startsWith('demo:')));
  const serverMask=privateMode&&!localOnly&&!!privacyConnection?.connection;
- const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,files:enqueue?[]:files,
+ const withoutFiles=privateMode&&files.length>0;
+ const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,withoutFiles,files:enqueue?[]:files,
   guides:enqueue||privateMode?[]:selectedGuides,
   photos:enqueue?0:images.length,contract:!enqueue&&team&&contract});
  useEffect(()=>{
@@ -444,7 +445,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
         requestAnimationFrame(()=>messageField.current?.focus());
        }}><Icon size={15} aria-hidden="true"/>{label}</button>)}
     </div>}
-   <small className="muted text-xs" role="status">{privateMode?'Файлы':'Документы'} · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
+   <small className="muted text-xs" role="status">{privateMode?'Файлы':'Документы'} · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов. Большие документы читаем по частям.':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
    {privateMode&&files.length>1&&<button type="button" className="unpin-files" disabled={busy||loading}
      onClick={()=>setFiles([])}>Открепить все</button>}
   </div>}
@@ -528,8 +529,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    <input hidden ref={audioPicker} type="file" accept={AUDIO_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={filePicker} type="file" accept={privateMode?PRIVATE_FILE_ACCEPT:OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
    <ComposerAttachments disabled={locked}>
-     <button type="button" aria-label="Прикрепить документ" title={privateMode?PRIVATE_FILE_HINT:`Документ, PDF или Markdown · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
-       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/><span>Документ или PDF<small>{privateMode?'Включая сканы · до '+PRIVATE_FILE_LIMIT_MIB+' МиБ':'Office, TXT, Markdown'}</small></span></button>
+     <button type="button" aria-label="Прикрепить документ" title={privateMode?`Документы, презентации, таблицы и PDF · до ${PRIVATE_FILE_LIMIT_MIB} МиБ`:`Документ, PDF или Markdown · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
+       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/><span>Документ или PDF<small>{privateMode?'Презентации, сканы · до '+PRIVATE_FILE_LIMIT_MIB+' МиБ':'Office, TXT, Markdown'}</small></span></button>
      <button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
        <Files size={17}/>Из библиотеки</button>
      {!privateMode&&folderPicker&&<button type="button" disabled={foldersDisabled} aria-haspopup="dialog"
@@ -569,7 +570,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  {choosingFolders&&!privateMode&&folderPicker&&<ChatFolderPicker picker={folderPicker} disabled={foldersDisabled}
    close={()=>setChoosingFolders(false)} messageField={messageField}/>}
  <div className="composer-note">
-  <TokenBudget budget={budget} estimate={estimate} calls={(team&&contract&&!enqueue)||serverMask?3:1} serverMask={serverMask}
+  <TokenBudget budget={budget} estimate={estimate} withoutFiles={withoutFiles} calls={(team&&contract&&!enqueue)||serverMask?3:1} serverMask={serverMask}
     hasFiles={!enqueue&&!!(files.length||images.length)}/>
   <div>{privateMode
     ? files.some(f=>isImageFile(f)||/\.pdf$/i.test(f.name))

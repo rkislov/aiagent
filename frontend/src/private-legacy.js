@@ -8,16 +8,19 @@ import * as codepages from '@e965/xlsx/dist/cpexcel.full.mjs';
 import {unzipSync} from 'fflate';
 
 set_cptable(codepages); // BIFF5 workbooks can still use Windows-1251.
-const MAX_TEXT = 100_000;
+// This bounds extraction in the worker, independently of the model's chunk size.
+const MAX_TEXT = 10_000_000;
+const MAX_WORKBOOK_BYTES = 64 * 1024 * 1024;
 export class LegacyError extends Error {}
 function invalid() {
   throw new LegacyError('Не удалось прочитать документ. Проверьте формат файла и защиту паролем.');
 }
 function checkSize(size) {
-  if (size > MAX_TEXT) throw new LegacyError('Общий объём документов превышает 100 000 знаков.');
+  if (size > MAX_TEXT) throw new LegacyError('Текст документа превышает 10 000 000 знаков. Разделите документ.');
 }
 function collectUrls(text, links) {
-  for (const url of text.match(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi) || [])
+  if (!text.includes(':')) return;
+  for (const [url] of text.matchAll(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi))
     links.add(url.replace(/\)$/, ''));
 }
 
@@ -38,7 +41,8 @@ function checkWordSize(ole) {
   const count = header.getUint16(0, true) === 0xa5dc || header.getUint16(2, true) < 193
     ? u32(28) - u32(24)
     : u32(76) + u32(80) + u32(84) + u32(88) + u32(92) + u32(96);
-  if (count < 0 || count > 1_000_000) throw new LegacyError('Текст Word слишком велик или повреждён.');
+  if (count < 0) invalid();
+  checkSize(count);
 }
 
 // Give SheetJS only bounded workbook parts. Never inflate macros, media, embedded
@@ -53,7 +57,7 @@ function binaryWorkbook(bytes, options) {
         part.originalSize < 0 || (!part.compression && part.size !== part.originalSize)) invalid();
     names.add(part.name);
     total += part.originalSize;
-    if (total > 12 * 1024 * 1024) throw new LegacyError('Таблица XLSB слишком велика. Разделите документ.');
+    if (total > MAX_WORKBOOK_BYTES) throw new LegacyError('Данные таблицы XLSB после распаковки превышают 64 МиБ. Разделите документ.');
     return true;
   }});
   if (!parts['xl/workbook.bin'] || !parts['[Content_Types].xml']) invalid();
@@ -88,6 +92,7 @@ function spreadsheet(format, bytes, links) {
       if (sheet['!rows']?.[r]?.hidden || sheet['!cols']?.[c]?.hidden) continue;
       const cell = sheet[ref];
       let value = String(cell.w ?? cell.v ?? '');
+      checkSize(value.length);
       collectUrls(value, links);
       const target = cell.l?.Target;
       if (target && /^(?:https?:\/\/|mailto:)/i.test(target)) {
@@ -114,6 +119,7 @@ function spreadsheet(format, bytes, links) {
 }
 
 function visibleLine(line, links) {
+  if (!line) return '';
   // Keep the label in place even when a link covers only part of a name.
   const targets = new Set();
   let value = line.replace(/\[([^\[\]]*)\]\((?:<([^>]+)>|([^()\s]+))\)/g,
@@ -124,16 +130,46 @@ function visibleLine(line, links) {
     });
   // Rejoin styled fragments of emails/names while preserving literal asterisks.
   value = value.replace(/(?<!\\)(\*{1,3}|~~)(?=\S)([^*~]+?)(?<!\s)\1/g, '$2').replace(/\\([*~])/g, '$1');
-  collectUrls(value, links);
+  const visible = targets.size ? new Set() : links;
+  collectUrls(value, visible);
+  if (visible !== links) for (const url of visible) links.add(url);
   for (const target of targets) {
     links.add(target);
-    if (!value.includes(target)) value += ' (' + target + ')';
+    if (!visible.has(target)) value += ' (' + target + ')';
   }
   return value;
 }
 
+function slideCount(ole) {
+  // Only top-level SlideContainer records count. Masters and notes use other IDs.
+  const stream = ole.readStream('PowerPoint Document');
+  const records = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
+  let count = 0;
+  for (let offset = 0; offset < records.byteLength;) {
+    if (offset + 8 > records.byteLength) return 0;
+    if (records.getUint16(offset + 2, true) === 1006) count++;
+    offset += 8 + records.getUint32(offset + 4, true);
+    if (offset > records.byteLength) return 0;
+  }
+  return count;
+}
+
+function numberSlides(text, count) {
+  if (!count || !text) return text;
+  if (count === 1) return 'Слайд 1\n' + text.replace(/^## /, '');
+  // mdgate flattens the deck. Avoid inventing slide numbers for untitled
+  // slides, multiline titles or incremental saves with obsolete slide records.
+  if (!text.startsWith('## ')) return text;
+  let titles = 0;
+  for (const _ of text.matchAll(/^## /gm)) if (++titles > count) return text;
+  if (titles !== count) return text;
+  let page = 0;
+  return text.replace(/^## /gm, () => 'Слайд ' + (++page) + '\n');
+}
+
 async function richText(format, bytes, links) {
-  let text;
+  const presentation = ['ppt','pps','pot'].includes(format);
+  let text, slides = 0;
   if (format === 'rtf') {
     let start = 0, end = bytes.length;
     while (start < end && [9, 10, 13, 32].includes(bytes[start])) start++;
@@ -145,12 +181,27 @@ async function richText(format, bytes, links) {
     if (format === 'doc' || format === 'dot') {
       checkWordSize(ole);
       text = await readWord(bytes);
-    } else if (['ppt','pps','pot'].includes(format)) {
-      // mdgate emits speaker notes as Markdown block quotes.
-      text = (await readPresentation(bytes)).split('\n').filter(line => !line.startsWith('>')).join('\n');
-    } else invalid();
+    } else if (presentation) {
+      slides = slideCount(ole);
+      text = await readPresentation(bytes);
+    }
+    else invalid();
   }
-  return text.replaceAll('![]()', '').trim().split('\n').map(line => visibleLine(line, links)).join('\n');
+  // Avoid allocating separate arrays for every paragraph and every converted line.
+  // mdgate emits speaker notes as block quotes and images as ![]() placeholders.
+  text = text.trim();
+  let result = '';
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf('\n', start);
+    const line = text.slice(start, end === -1 ? text.length : end);
+    start = end === -1 ? text.length : end + 1;
+    if (presentation && line.startsWith('>')) continue;
+    const value = visibleLine(line.replaceAll('![]()', ''), links);
+    if (result) result += '\n';
+    checkSize(result.length + value.length);
+    result += value;
+  }
+  return numberSlides(result.trim(), slides);
 }
 
 export async function legacyText(format, bytes) {
