@@ -1,5 +1,6 @@
 import {routeFromEvent,routeSwitches} from './route-status.js';
 import {gitActions} from './git-repository.js';
+import {isMailProgress} from './mail-batch.js';
 
 // Display only phases reported by the running task. A phase describes activity,
 // never a model's internal reasoning or the contents of a tool call.
@@ -25,11 +26,19 @@ export const stageLabels = {
   knowledge_forget:'Обновляю базу знаний', dialog_search:'Ищу в диалогах',
   contract_team:'Сверяю договор с приложениями', delegate_tasks:'Работаю с помощниками',
   load_guide:'Читаю инструкцию навыка', imap_read:'Читаю почту', caldav_read:'Смотрю календарь',
+  gmail_read:'Читаю Gmail', mailru_mail_read:'Читаю почту Mail.ru', yandex_mail_read:'Читаю Яндекс Почту',
+  mail_batch:'Разбираю почту', mail_summary:'Объединяю выводы',
   schedule_save:'Настраиваю расписание', schedule_list:'Проверяю расписание', schedule_control:'Меняю расписание',
 };
 
+export function mailProgressText({phase,detail,own}) {
+  if (!isMailProgress(phase)) return '';
+  return (own!==false && typeof detail==='string' && detail.trim()) || stageLabels[phase];
+}
+
 export function phaseLabel(phase) {
   if (phase?.kind==='model_switch') return phase.from+' → '+phase.to+' · '+phase.reason;
+  if (isMailProgress(phase?.kind)) return phase.detail || stageLabels[phase.kind];
   if (Object.hasOwn(stageLabels,phase)) return stageLabels[phase];
   if (/^[123]\/3 · /.test(phase)) return phase; // Local privacy workflow.
   if (phase?.startsWith('mcp_')) return 'Обращаюсь к инструменту MCP';
@@ -65,7 +74,16 @@ export function nextActivity(activity,event) {
       steps=[...steps,...changes.slice(seen).map(change=>({kind:'model_switch',...change}))];
     }
   }
-  if (phase && steps.at(-1)!==phase && !(phase==='model_switch' && changes?.length)) steps=[...steps,phase];
+  if (isMailProgress(phase)) {
+    // Reading and merging alternate many times within a single call. Update
+    // one step, keeping counters on a detail-less snapshot of the same phase.
+    const previous=steps.at(-1);
+    const previousPhase=previous?.kind||previous;
+    const detail=typeof event.detail==='string' ? event.detail.trim() : '';
+    if (previousPhase!==phase || (detail && previous.detail!==detail)) {
+      steps=[...(isMailProgress(previousPhase)?steps.slice(0,-1):steps),detail?{kind:phase,detail}:phase];
+    }
+  } else if (phase && steps.at(-1)!==phase && !(phase==='model_switch' && changes?.length)) steps=[...steps,phase];
   const wordGuideTitle=(event.type==='phase'||event.type==='snapshot'||event.type==='done')
     && typeof event.word_guide_title==='string' && event.word_guide_title
     ? event.word_guide_title : activity.wordGuideTitle;

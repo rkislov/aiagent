@@ -24,6 +24,7 @@
 .activity-line .activity-toggle {min-width:0}
 .activity-line svg {flex:none}
 .activity-line .activity-title {overflow:hidden;text-overflow:ellipsis}
+.activity-line .activity-title[data-mail-progress] {text-align:left;white-space:normal;text-wrap:balance;font-variant-numeric:tabular-nums}
 .activity-line .elapsed,.activity-line .activity-count {
   color:var(--muted);
   font-size:11px;
@@ -104,6 +105,25 @@
 .activity-log summary {cursor:pointer;color:var(--muted)}
 .activity-log pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 .chat-workspace .activity-line + .composer-wrap {padding-top:2px}
+.mail-batch-result {
+  margin:6px 0;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  line-height:1.55;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.mail-batch-result:not([open]) {width:fit-content}
+.mail-batch-result[open] {border:1px solid var(--border);border-radius:12px;padding:0 12px 12px;background:var(--surface)}
+.mail-batch-result summary {display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;cursor:pointer;padding:4px 0}
+.mail-batch-result summary::-webkit-details-marker {display:none}
+.mail-batch-result summary strong {font-weight:550}
+.mail-batch-result .skill-symbol {width:24px;height:24px}
+.mail-batch-result[open] summary>svg {transform:rotate(180deg)}
+.mail-batch-result .mail-warning {display:flex;align-items:center;gap:4px;color:var(--text)}
+.mail-batch-result dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px;margin:6px 0}
+.mail-batch-result dd {margin:0;color:var(--text);font-size:14px;font-weight:600}
+.mail-batch-result .mail-batch-report {white-space:pre-wrap;max-height:min(350px,40dvh);overflow:auto;padding-top:8px;border-top:1px solid var(--border);color:var(--text);font-size:13px}
 .chat-workspace .queue-composer {
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;

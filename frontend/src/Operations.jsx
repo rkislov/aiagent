@@ -1,4 +1,6 @@
 import React, {useEffect, useState} from 'react';
+import {mailProgressText} from './chat-activity';
+import {isMailReader,mailSources} from './mail-batch';
 import {Activity, ArrowUpRight, BarChart3, CheckCircle2, CircleAlert, Clock3, Coins, Download, FileText, RefreshCw, Workflow} from 'lucide-react';
 
 const number = new Intl.NumberFormat('ru-RU');
@@ -101,12 +103,16 @@ function Ranking({title, rows, choose}) {
 function RunRow({row, onOpen, showAccount, display, busy}) {
   const {label, icon: Icon} = statuses[row.status];
   const activity = phases[row.phase];
+  const mailProgress = row.status==='running' && mailProgressText(row);
+  const detail = (row.phase==='tool'||row.phase==='confirmation') && isMailReader(row.detail)
+    ? 'Чтение почты · '+mailSources[row.detail] : row.detail;
   const sessionUrl = row.conversation ? `/api/conversations/${row.session_id}` :
     `/api/sessions/${encodeURIComponent(row.agent)}/${row.session_id}`;
   return <details className="ops-run">
     <summary className="ops-run-summary">
       <span className={`ops-run-icon ops-${row.status}`}><Icon size={18}/></span>
       <span className="ops-run-title"><strong>{row.title || display(row.agent)}</strong>
+        {mailProgress && <small>{mailProgress}</small>}
         <small>{[origins[row.source] || row.source, row.title && display(row.agent), row.versions?.agent && 'Версия '+row.versions.agent, showAccount && row.account, row.model].filter(Boolean).join(' · ')}</small>
       </span>
       <span className={`ops-badge ops-${row.status}`}>{label}</span>
@@ -115,8 +121,8 @@ function RunRow({row, onOpen, showAccount, display, busy}) {
     <div className="ops-run-body">
       {row.versions?.guides && Object.keys(row.versions.guides).length>0&&
         <p>Инструкции Markdown · {Object.entries(row.versions.guides).map(([name,n])=>name+' v'+n).join(', ')}</p>}
-      {activity && <p><strong>{activity}</strong>{row.detail && ` · ${row.detail}`}</p>}
-      {!activity && row.detail && <p role={row.status === 'error' ? 'alert' : undefined}>{row.detail}</p>}
+      {activity && <p><strong>{activity}</strong>{detail && ` · ${detail}`}</p>}
+      {!activity && !mailProgress && detail && <p role={row.status === 'error' ? 'alert' : undefined}>{detail}</p>}
       {row.team.length > 0 && <ul className="ops-team">
         {row.team.map(member => <li key={member.role}><strong>{roles[member.role] || 'Помощник'}</strong>
           {member.agent && <small>{[display(member.agent),member.model, member.tokens!=null&&number.format(member.tokens)+' токенов'].filter(Boolean).join(' · ')}</small>}<span>{stages[member.stage] || member.stage}</span>

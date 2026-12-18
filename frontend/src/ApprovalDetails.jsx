@@ -1,13 +1,16 @@
 import React from 'react';
 import {skillLabel} from './SkillActivity';
 import {gitActions} from './git-repository';
+import {isMailReader,mailApproval} from './mail-batch';
 
 const actionLabels = {
   git_repository: 'прочитать публичный Git-репозиторий',
   smart_folder_read: 'прочитать документы умной папки',
   delegate_tasks: 'передать поручения помощникам',
   contract_team: 'проверить договор и сверить приложения командой',
-  imap_read: 'прочитать письма из вашей почты', caldav_read: 'прочитать события календаря',
+  imap_read: 'прочитать письма по IMAP', gmail_read: 'прочитать письма из Gmail',
+  yandex_mail_read: 'прочитать письма из Яндекс Почты', mailru_mail_read:'прочитать письма из Mail.ru',
+  caldav_read: 'прочитать события календаря',
   rss_read: 'прочитать публикации из RSS', office_read: 'прочитать документ', office_redline: 'сохранить Word с правками',
   office_compare_redline: 'сохранить сравнение документов в Word', office_edit: 'сохранить отредактированную копию',
   image_generate: 'сгенерировать изображение', knowledge_index: 'добавить документ в базу знаний',
@@ -36,6 +39,7 @@ const fields = {
   slide_count: 'Слайдов', image_count: 'Иллюстраций', illustrations: 'Описания для провайдера',
   slide: 'Слайд', topic: 'Документ ГАРАНТа',
 };
+const mailFields = {...fields,account:'Почтовый ящик',query:'Условия поиска',limit:'Сколько писем',batch_size:'Писем за один шаг'};
 
 export function approvalTitle(row) {
   if (row.tool_title) return 'Разрешить вызов «' + row.tool_title + '»?';
@@ -49,9 +53,9 @@ function valueDisplay(value) {
   return value == null || value === '' ? '—' : String(value);
 }
 
-function DataFields({data}) {
+function DataFields({data,labels=fields}) {
   return <dl className="approval-fields">{Object.entries(data).map(([field, value]) => <div key={field}>
-    <dt>{fields[field] || field.replaceAll('_', ' ')}</dt><dd>{valueDisplay(value)}</dd>
+    <dt>{labels[field] || field.replaceAll('_', ' ')}</dt><dd>{valueDisplay(value)}</dd>
   </div>)}</dl>;
 }
 
@@ -72,7 +76,7 @@ export default function ApprovalDetails({row}) {
   const rights = Object.fromEntries(Object.entries(row.permissions || {}).filter(([, value]) => Array.isArray(value) ? value.length : value));
   return <>
     {notice && <p className="approval-notice">{notice}</p>}
-    <DataFields data={row.skill === 'imap_read' && values.query === 'ALL' ? {...values, query: 'Последние письма'} : values}/>
+    {isMailReader(row.skill) ? <DataFields data={mailApproval(values)} labels={mailFields}/> : <DataFields data={values}/>}
     {(request_fields || current || Object.keys(rights).length > 0) && <details className="approval-more">
       <summary>Дополнительные детали и права</summary>
       <DataFields data={{...(request_fields ? {request_fields} : {}), ...(current ? {current} : {}), ...rights}}/>

@@ -1,4 +1,4 @@
-import {phaseLabel} from './chat-activity.js';
+import {mailProgressText,phaseLabel} from './chat-activity.js';
 import {artifactUrl} from './chat-artifacts.js';
 
 // Keep the foreground turn in the chat's own activity line. A request that
@@ -13,7 +13,7 @@ export function runStatus(row) {
   if (!row.done) {
     if (row.phase === 'queued') return ['queued','В очереди'];
     if (row.phase === 'waiting') return ['waiting','Жду подтверждения'];
-    return ['running', phaseLabel(row.phase)];
+    return ['running', mailProgressText(row)||phaseLabel(row.phase)];
   }
   switch (row.outcome) {
     case 'done': return ['ready','Готово'];

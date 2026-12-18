@@ -2,13 +2,13 @@ import json
 import ssl
 import re
 from datetime import datetime
-from email import policy
-from email.parser import BytesParser
 
 import httpx
 import feedparser
 from .catalog import BUILTINS, CONNECTION_FOR
-from .pim import allowed_calendars, caldav_client, imap_session, open_imap_folder
+from .pim import allowed_calendars, caldav_client, imap_session
+from .imap_batches import imap_batches
+from superagent.core.cancellation import RunCancelled
 from .work_tools import WorkTools, WORK_TOOLS
 from .workflows import Workflows, WORKFLOWS
 from .cloud_sources import CLOUD_TOOLS, run_cloud
@@ -89,12 +89,18 @@ class Hub(WorkTools,Workflows):
         if not cfg.enabled:
             raise ValueError('Подключение выключено. Настройте его в разделе «Подключения».')
         limit = payload.get('limit',1)
-        if name not in CLOUD_TOOLS and not 1 <= limit <= (50 if name in WORK_TOOLS else 100 if name in ('caldav_read','one_c_read') else 30 if name == 'rss_read' else 20 if name == 'imap_read' else 10):
+        if name not in CLOUD_TOOLS and not 1 <= limit <= (50 if name in WORK_TOOLS else 100 if name in ('caldav_read','one_c_read','imap_read') else 30 if name == 'rss_read' else 10):
             raise ValueError('Недопустимый limit')
         try:
             if name in CLOUD_TOOLS:
+                if stopped is not None:
+                    return run_cloud(self, name, payload, stopped=stopped)
                 return run_cloud(self, name, payload)
+            if name == 'imap_read' and stopped is not None:
+                return self.imap_read(cfg, payload, stopped=stopped)
             return getattr(self, name)(cfg, payload)
+        except RunCancelled:
+            raise
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if code in (401, 403):
@@ -144,30 +150,15 @@ class Hub(WorkTools,Workflows):
                 entries.extend({'feed': feed.name, 'title': plain(e.get('title', '')), 'url': e.get('link', ''), 'published': e.get('published', e.get('updated', '')), 'text': plain(e.get('summary', ''))} for e in parsed.entries[:p['limit']])
         return {'entries': entries}
 
-    def imap_read(self, cfg, p):
-        if p['folder'] not in cfg.folders:
-            raise ValueError('Нет доступа к этой папке IMAP. Выберите разрешённую папку в настройках подключения.')
-        if any(c in p['query'] for c in '\r\n\x00') or len(p['query']) > 512:
-            raise ValueError('Некорректный запрос IMAP. Допустимо до 512 символов без переноса строки и нулевого байта.')
-        with imap_session(cfg) as mailbox:
-            open_imap_folder(mailbox, p['folder'])
-            status, data = mailbox.uid('search', None, p['query'] or 'ALL')
-            if status != 'OK':
-                raise ValueError('IMAP отклонил критерии поиска')
-            messages = []
-            for uid in reversed(data[0].split()[-p['limit']:]):
-                status, parts = mailbox.uid('fetch', uid, '(BODY.PEEK[]<0.131072>)')
-                if status != 'OK':
-                    continue
-                raw = b''.join(part[1] for part in parts if isinstance(part, tuple))
-                message = BytesParser(policy=policy.default).parsebytes(raw)
-                body = message.get_body(preferencelist=('plain', 'html')) if message.is_multipart() else message
-                try:
-                    text = plain(body.get_content()) if body else ''
-                except Exception:
-                    text = ''
-                messages.append({'uid': uid.decode(), 'subject': str(message.get('subject', '')), 'from': str(message.get('from', '')), 'date': str(message.get('date', '')), 'body': text})
-        return {'messages': messages}
+    def imap_read(self, cfg, p, *, stopped=None):
+        if type(p['limit']) is not int or not 1 <= p['limit'] <= 100:
+            raise ValueError('Недопустимый limit')
+        messages = []
+        for batch in imap_batches(cfg, p, stopped):
+            messages.extend(batch['messages'])
+        if not batch['total']:
+            return {'messages': []}
+        return {**batch, 'messages': messages, 'truncated': batch['selected'] < batch['total']}
 
     def caldav_read(self, cfg, p):
         start, end = datetime.fromisoformat(p['start']), datetime.fromisoformat(p['end'])

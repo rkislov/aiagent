@@ -41,7 +41,8 @@ TOOL_FIELDS = {
                      f'Читает личные контакты из основной папки. offset — 0 для первой страницы, затем next_offset. limit до {READ_LIMIT}.'),
     },
     'imap': {'read': ({'folder': 'str', 'query': 'str', 'limit': 'int'}, 'messages',
-                     'Читает письма. folder — разрешённая папка, обычно INBOX; query — ALL, UNSEEN или критерии IMAP. limit от 1 до 20.')},
+                     'Читает письма без отметки о прочтении. folder — разрешённая папка, обычно INBOX. '
+                     'query — ALL, UNSEEN или критерии IMAP. Для прямого чтения limit от 1 до 100.')},
     'caldav': {'read': ({'start': 'str', 'end': 'str', 'calendar': 'str', 'limit': 'int'}, 'events',
                        'Читает события. start и end — ISO 8601 с часовым поясом, до 93 дней. calendar — имя или пустая строка. limit до 100.')},
     'google_calendar': {
@@ -206,7 +207,7 @@ def mail_config(connections, source):
     return getattr(connections, source).model_copy(update={'host': host, 'port': 993, 'security': 'tls'})
 
 
-def run_cloud(hub, tool, payload):
+def run_cloud(hub, tool, payload, *, stopped=None):
     source, action = CLOUD_TOOLS[tool]
     title, kind, endpoint = SOURCES[source]
     config = getattr(hub.config.connections, source)
@@ -216,10 +217,13 @@ def run_cloud(hub, tool, payload):
         raise ValueError(f'Сохраните учётные данные сервиса «{title}»')
     if kind == 'exchange':
         return run_exchange(config, hub.root, action, payload)
-    if not 1 <= payload.get('limit', 1) <= (20 if kind == 'imap' else 100):
+    if not 1 <= payload.get('limit', 1) <= 100:
         raise ValueError('Недопустимый limit')
     if kind == 'imap':
-        return hub.imap_read(mail_config(hub.config.connections, source), payload)
+        config = mail_config(hub.config.connections, source)
+        if stopped is not None:
+            return hub.imap_read(config, payload, stopped=stopped)
+        return hub.imap_read(config, payload)
     if kind == 'caldav':
         return hub.caldav_read(config.model_copy(update={'url': endpoint}), payload)
     if kind == 'webdav' and not config.username:

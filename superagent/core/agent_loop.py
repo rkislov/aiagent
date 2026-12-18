@@ -268,7 +268,7 @@ class AgentRunner:
         if not shared and len(turns) > self.registry.config.context_turns:
             history = history[turns[-self.registry.config.context_turns]:]
         # Snapshot registry entries and code so an editor save cannot change a pending approval.
-        from .chat_connections import WEB_READ_TOOLS, agent_tool_names, connection_tool
+        from .chat_connections import IMAP_TOOLS, WEB_READ_TOOLS, agent_tool_names, connection_tool
         from superagent.integrations.garant import GARANT_TOOLS, browser_request
         from superagent.integrations.folder_index import FOLDER_CONTEXT_TOOLS
         from superagent.integrations.knowledge import KNOWLEDGE_TOOLS
@@ -281,7 +281,7 @@ class AgentRunner:
             names.difference_update({'presentation_create', 'office_create'})
         skills = {n: self.registry.read_skill(n) for n in sorted(names)}
         tools = [tool for skill, _, _ in skills.values()
-                 if (tool := connection_tool(skill, self.registry.config)) is not None]
+                 if (tool := connection_tool(skill, self.registry.config, mail_analysis=source == 'chat')) is not None]
         mcp = None
         if agent.mcp_tools and not word_file and not code_mode:
             from superagent.integrations.mcp_selection import MCPSelection, MCP_INSTRUCTIONS, SEARCH_INSTRUCTIONS, SEARCH_NAME
@@ -292,6 +292,11 @@ class AgentRunner:
         extra, guides = prepare_guides(self.registry, agent, tools, snapshot=guide_snapshot, selected=selected_guides,
                                        allow_load=not (code_mode or word_file or 'load_guide' in skills))
         instructions = agent.instructions + extra + word_plan.instructions()
+        mail_requests = set()
+        mail_partial = ''
+        if source == 'chat' and any(t['function']['name'] in IMAP_TOOLS for t in tools):
+            from .mail_analysis import MAIL_INSTRUCTIONS
+            instructions += MAIL_INSTRUCTIONS
         if delegation:
             instructions += delegation.prepare(agent, tools)
         if mcp and mcp.grants:
@@ -584,7 +589,8 @@ class AgentRunner:
                         'Не повторяй действия. Явно укажи, какие шаги не были завершены.'}]
                 if step == 0 and quick_action == 'inbox':
                     from .chat_connections import inbox_call
-                    inbox_skill, arguments = inbox_call(self.registry.config, skills)
+                    inbox_skill, arguments = inbox_call(self.registry.config, skills, task)
+                if step == 0 and inbox_skill:
                     message = {'role': 'assistant', 'content': None, 'tool_calls': [{
                         'id': 'inbox_' + uuid4().hex, 'type': 'function', 'function': {'name': inbox_skill,
                         'arguments': json.dumps(arguments)},
@@ -672,6 +678,8 @@ class AgentRunner:
                     yield {'type': 'word_retry'}
                     continue
                 result = {"type": "done", "content": message.get("content") or "", "session_id": session_id, "message_id": message_id}
+                if mail_partial:
+                    result['partial_detail'] = mail_partial
                 if rules:
                     result.update(memory_rules=rules, memory_rule_sources=sources)
                 if mcp and mcp.summary:
@@ -746,6 +754,7 @@ class AgentRunner:
                     continue
                 payload, status, output = None, "ok", None
                 word_review = save_word = None
+                mail = None
                 try:
                     if stopped():
                         status = "denied"
@@ -757,6 +766,24 @@ class AgentRunner:
                     skill, _, code = skills[skill_name]
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
+                    if skill_name in IMAP_TOOLS:
+                        from superagent.integrations.imap_batches import BATCH_SIZE
+                        if source == 'chat':
+                            from .mail_analysis import MailAnalysis, mail_task
+                            from .mail_scope import normalize_scope
+                            request_text = mail_task(task, history)
+                            payload = normalize_scope(payload, request_text)
+                        if payload['limit'] == 0 or payload['limit'] > BATCH_SIZE:
+                            if source != 'chat':
+                                status = 'denied'
+                                raise PermissionError('Для массового разбора почты требуется подтверждение в чате.')
+                            mail_ref = agent.skill_models.get(skill_name, agent.model)
+                            mail = MailAnalysis(self.builtins, IMAP_TOOLS[skill_name], payload, mail_ref)
+                            key = (skill_name, payload['folder'], payload['query'].strip(), payload['limit'])
+                            if key in mail_requests:
+                                status = 'denied'
+                                raise PermissionError('Эта выборка уже запрашивалась. Используй имеющийся результат.')
+                            mail_requests.add(key)
                     if skill_name == 'office_create' and payload['format'] == 'docx' and word_plan.layout:
                         payload['content'] = {**payload['content'], 'layout': word_plan.layout}
                     garant_action = browser_request(skill_name, payload) if use_garant_browser and skill_name in GARANT_TOOLS else None
@@ -852,6 +879,8 @@ class AgentRunner:
                             approval['preview'] = {'folder': folder_scope['name'],
                                                    'notice': 'Разрешение действует на чтение всех документов этой папки в текущем запросе. Смысловой поиск передаёт формулировку поиска настроенной embedding-модели.'}
                         if write_plan is not None: approval['preview'] = write_plan.preview
+                        if mail is not None:
+                            approval['preview'] = mail.preview
                         if presentation is not None:
                             approval['preview'] = presentation_preview
                         if word_review is not None:
@@ -894,7 +923,9 @@ class AgentRunner:
                             output = {'error': 'Пользователь просит исправить проблемные правки и повторно представить весь пакет для подтверждения. Готовые правки сохрани в предложении. Файл ещё не сохранён.',
                                       'issues': issues, 'repair_requested': True}
                             raise ValueError(output['error'])
-                        if not decision or decision == 'repair' or stopped() or (garant_action is not None and not isinstance(decision, dict)):
+                        if (not decision or decision == 'repair' or stopped()
+                                or (mail is not None and decision is not True)
+                                or (garant_action is not None and not isinstance(decision, dict))):
                             status = "denied"
                             raise PermissionError("Action denied: explicit confirmation was not received")
                     progress('skill', skill_name)
@@ -903,6 +934,16 @@ class AgentRunner:
                     from superagent.integrations.catalog import BUILTINS
                     if garant_action is not None:
                         output = decision
+                    elif mail is not None:
+                        analyst = model if mail_ref == agent.model else make_provider(mail_ref, self.registry.config)
+                        output = yield from mail.run(request_text, analyst, stopped, self.operations,
+                                                     getattr(cancelled, 'model_plan', None))
+                        if mail_ref != agent.model:
+                            output['analysis_model'] = mail_ref
+                        budget_stop = output.get('budget_stop')
+                        if output['partial']:
+                            mail_partial = output['notice']
+                        findings.append((output['notice'] + '\n\n' + output['report']).strip())
                     elif skill_name == 'folder_documents':
                         output = folder_store.documents(payload['folder_id'], payload['offset'], limit=30)
                     elif skill_name == 'folder_search':
@@ -937,7 +978,7 @@ class AgentRunner:
                     if skill_name == 'folder_analyze' and output.get('report'):
                         budget_stop = output.get('budget_stop')
                         findings.append(output['report'])
-                    if skill_name in agent.skill_models and write_plan is None and not budget_stop:
+                    if skill_name in agent.skill_models and write_plan is None and mail is None and not budget_stop:
                         yield {'type': 'phase', 'phase': 'analysis'}
                         ref = agent.skill_models[skill_name]
                         specialist = make_provider(ref, self.registry.config)
@@ -989,6 +1030,10 @@ class AgentRunner:
                 if word_review is not None and status == 'error' and 'issues' in output:
                     event['word_review'] = word_review
                 yield event
+                if mail is not None and status == 'ok':
+                    # The normal synthesis step handles zero matches, failures and the
+                    # report. A batch never puts the original message array into history.
+                    continue
                 if step == 0 and skill_name == inbox_skill:
                     count = len(output.get('messages', []))
                     if status == 'denied':

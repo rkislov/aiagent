@@ -198,6 +198,7 @@ class BrowserRunEvents:
         self.lock = threading.Lock()
         self.position = 0
         self.phase = 'thinking'
+        self.phase_detail = None
         self.team = None
         self.partial = []
         self.length = 0
@@ -269,6 +270,7 @@ class BrowserRunEvents:
                     self.length += len(text)
             elif kind == 'phase':
                 self.phase = event['phase']
+                self.phase_detail = event.get('detail') if self.phase in ('mail_batch', 'mail_summary') else None
             elif kind == 'team_progress':
                 self.team = event['members']
             elif kind == 'confirmation':
@@ -294,12 +296,18 @@ class BrowserRunEvents:
             if after < start:
                 # A new reader or a tab that fell behind the ring buffer.
                 batch = [self.terminal] if self.terminal else [
-                    {'type': 'snapshot', 'phase': self.phase, 'text': ''.join(self.partial), 'team': self.team,
+                    {'type': 'snapshot', **self.activity(), 'text': ''.join(self.partial), 'team': self.team,
                      **({'routing': self.routing} if self.routing else {})}]
             else:
                 batch = list(self.events)[after-start:] if after != self.position else []
             return {'events': batch, 'cursor': self.position, 'done': finished.is_set(),
                     'gap': 0 <= after < start}
+
+    def activity(self):
+        phase = self.phase
+        if phase in ('mail_batch', 'mail_summary') and self.phase_detail:
+            return {'phase': phase, 'detail': self.phase_detail}
+        return {'phase': phase}
 
     def compact(self):
         # Once the result is seen only the terminal event is needed for lagging tabs.
@@ -1623,7 +1631,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         user = request.state.user if auth else {}
         with streams_lock:
             rows = [{**item['resume'], 'run_id': key, 'done': item['done'].is_set(),
-                     'phase': item['events'].phase, 'can_clarify': item['events'].can_clarify and not item['done'].is_set(),
+                     **item['events'].activity(), 'can_clarify': item['events'].can_clarify and not item['done'].is_set(),
                      'outcome': (item['events'].terminal or {}).get('type')}
                     for key, item in reversed(poll_runs.items())
                     if item.get('resume') and not item.get('seen') and item['owner'] == user.get('id')

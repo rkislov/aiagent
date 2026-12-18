@@ -5,6 +5,8 @@ TITLES = {
     'git_repository': 'прочитать публичный репозиторий Git',
     'smart_folder_read': 'прочитать документы умной папки',
     'imap_read': 'прочитать письма из вашей почты', 'caldav_read': 'прочитать события календаря',
+    'gmail_read': 'прочитать письма из Gmail', 'yandex_mail_read': 'прочитать письма из Яндекс Почты',
+    'mailru_mail_read': 'прочитать письма из Mail.ru',
     'rss_read': 'прочитать публикации RSS', 'web_read': 'открыть веб-страницу', 'web_search': 'выполнить поиск в интернете',
     'office_read': 'прочитать документ', 'office_edit': 'сохранить отредактированную копию',
     'office_create': 'создать документ', 'office_compare': 'сравнить документы', 'image_generate': 'сгенерировать изображение',
@@ -22,6 +24,7 @@ for source in ('exchange_online', 'exchange_server'):
         f'{source}_contacts': 'прочитать личные контакты Exchange',
     })
 LABELS = {'folder': 'Папка', 'query': 'Запрос', 'limit': 'Максимум записей', 'name': 'Название', 'file_id': 'Файл',
+          'batch_size': 'Писем за один шаг', 'account': 'Почтовый ящик',
           'start': 'Начало периода', 'end': 'Конец периода', 'notice': 'Что произойдёт', 'input': 'Параметры запроса',
           'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер',
           'action': 'Действие', 'ref': 'Версия', 'path': 'Путь', 'page': 'Страница',
@@ -51,7 +54,7 @@ def approval_message(event):
     skill = event['skill']
     action = TITLES.get(skill, 'выполнить действие «' + skill.replace('_', ' ') + '»')
     preview = event.get('preview') or event.get('input') or {}
-    if skill == 'imap_read' and preview.get('query') == 'ALL':
+    if skill in {'imap_read', 'gmail_read', 'yandex_mail_read', 'mailru_mail_read'} and preview.get('query') == 'ALL':
         preview = {**preview, 'query': 'Последние письма'}
     details = '\n'.join(_preview_lines(preview)).replace('`', 'ˋ')
     if len(details) > 4000:

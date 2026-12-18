@@ -26,6 +26,8 @@ import Audit from './Audit';
 import Operations from './Operations';
 import PendingApprovals from './PendingApprovals';
 import WordReviewResult from './WordReviewResult';
+import MailBatchResult from './MailBatchResult';
+import {isMailReader} from './mail-batch';
 import Schedules from './Schedules';
 import Releases from './Releases';
 import {readEvents, readPollingEvents} from './stream';
@@ -528,7 +530,8 @@ function App({accountMenu}) {
   async function followExisting(item,path,shared){
     const run={id:item.run_id,canClarify:item.can_clarify,controller:new AbortController()};
     activeRun.current=run;
-    setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);resetActivity([item.phase]);
+    setBusy(true);setRunStarted(item.started);setCanDetach(!item.done);
+    setActivity(nextActivity({steps:[]},{type:'snapshot',phase:item.phase,detail:item.detail}));
     setActivityOutcome('');
     const onEvent=event=>{
       run.routing=routeFromEvent(run.routing,event);
@@ -1246,7 +1249,8 @@ function App({accountMenu}) {
 {m.memoryRules?.length > 0 && <AppliedRules message={m} memory={ruleControls} onEdit={editId=>setReuseDraft({kind:'manage',editId})}/>}
 {m.private && <PrivateAnswer onPreview={()=>openPreview({message:m})} result={m.text} restoration={m.restoration} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} wordLayout={m.wordLayout} wordGuideTitle={m.wordGuideTitle} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? 'Действие разрешено' : m.decision === 'denied' ? 'Действие отклонено' : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}>
-{m.skill==='office_redline'?<WordReviewResult message={m}/>:<details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>}
+{m.output?.mail_batch===true&&isMailReader(m.skill)?<MailBatchResult message={m}/>:
+ m.skill==='office_redline'?<WordReviewResult message={m}/>:<details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>}
 {!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
         </ChatScroll>
         <SkillActivity tool={currentTool} steps={activity.steps} wordGuideTitle={activity.wordGuideTitle}

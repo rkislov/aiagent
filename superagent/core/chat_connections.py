@@ -29,7 +29,7 @@ IMAP_TOOLS = {tool: name for name, tool in INBOX_TOOLS.items()
               if name == 'imap' or SOURCES[name][1] == 'imap'}
 
 
-def connection_tool(skill, config):
+def connection_tool(skill, config, *, mail_analysis=False):
     tool = skill.tool()
     if skill.name == 'git_repository':
         from superagent.integrations.git_repository import ACTIONS
@@ -43,6 +43,13 @@ def connection_tool(skill, config):
     connection = getattr(config.connections, source)
     if not connection.enabled:
         return None
+    fields = tool['function']['parameters']['properties']
+    if mail_analysis:
+        tool['function']['description'] = (
+            'Читает почту по IMAP без отметки о прочтении. Для анализа за период задай обе даты и limit=0. '
+            'При limit=0 или больше 20 сервер сам разберёт письма по частям и вернёт report и счётчики охвата.')
+        fields['limit'].update(minimum=0, maximum=10000, description='0 — весь период, иначе число последних писем.')
+        fields['query']['description'] = 'ALL, UNSEEN или критерии IMAP. Для limit=0 нужны SINCE и BEFORE (день после конца периода).'
     folder = tool['function']['parameters']['properties']['folder']
     folder.update(enum=list(dict.fromkeys(connection.folders)), description=(
         'Используй только точные названия из списка. Если нужной папки нет, сообщи об ограничении '
@@ -56,13 +63,18 @@ def available(config):
              'tools': tools[:], 'inbox': name in INBOX_TOOLS} for name, (title, tools) in CONNECTIONS.items()]
 
 
-def inbox_call(config, allowed):
+def inbox_call(config, allowed, task=''):
     for source, tool in INBOX_TOOLS.items():
         connection = getattr(config.connections, source)
         if tool in allowed and connection.enabled:
-            arguments = ({'folder': connection.folders[0], 'query': 'ALL', 'limit': 10}
-                         if hasattr(connection, 'folders') else {'unread': False, 'limit': 10})
-            return tool, arguments
+            if not hasattr(connection, 'folders'):
+                return tool, {'unread': False, 'limit': 10}
+            from .mail_scope import inbox_scope
+            scope = inbox_scope(task)
+            if scope is None:
+                # Let the model resolve relative dates against the current time.
+                return None, None
+            return tool, {'folder': connection.folders[0], **scope}
     raise ValueError('Включите почтовое подключение в настройках диалога.')
 
 
