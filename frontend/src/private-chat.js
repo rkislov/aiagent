@@ -4,7 +4,8 @@ import {readPrivateText} from './private-text.js';
 import {prepareParts, analyzeParts} from './private-chunks.js';
 import {restorePrivate} from './private-restore.js';
 import {presentationBrief} from './presentation-profiles.js';
-import {deckPlan, deckInstruction, deckAnswer, makePowerPoint} from './private-powerpoint.js';
+import {deckPlan, deckInstruction, deckAnswer, makePowerPoint, copyPowerPoint} from './private-powerpoint.js';
+import {selectSlide} from './private-slide.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
 import {officeText} from './private-office.js';
@@ -113,13 +114,22 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the pinned private model gets originals. Never pass the draft to analysis.
-export async function privateChat({api, run, task, files, pinned, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   if (pinned) {
     files = await pinned.open(signal);
     parts = pinned.parts;
   }
   validatePrivateFiles(files);
+  // An unchanged pinned selection accompanies every private follow-up.
+  // Continue from the finished copy unless the user requests the original.
+  const sameSelection = pinned && previousDeck?.file && !/(?:исходн|оригинал)/i.test(task);
+  const edit = await selectSlide(task, sameSelection ? [] : files, previousDeck, signal);
+  if (edit?.styleOnly) {
+    stage('3/3 · Переношу оформление текста на устройстве');
+    const deck = await copyPowerPoint(edit, edit.updates, signal);
+    return {text:'Перенёс оформление ' + (edit.headOnly?'заголовка':'текста') + ' на слайд ' + edit.index + '. Остальные слайды сохранены.',deck,unusedValues:[]};
+  }
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
   stage('1/3 · Проверяю приватное подключение');
   const project = projectId ? {project_id:projectId} : {};
@@ -132,10 +142,10 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
-  const texts = context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
+  const texts = edit ? [edit.text] : context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
   const extracted = [];
   const links = new Set();
-  for (const [index,file] of files.entries()) {
+  for (const [index,file] of (edit ? [] : files).entries()) {
     signal.throwIfAborted();
     const progress = label => stage('1/3 · ' + (files.length > 1 ? 'Файл '+(index+1)+' из '+files.length+' · ' : '') + label);
     if (!parts?.[index]) progress('Читаю на устройстве');
@@ -151,10 +161,10 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   signal.throwIfAborted();
   // Reuse only validated document annotations from this exact trusted connection.
   // Always detect the new question and generate a fresh set of replacement tokens.
-  const plan = deckPlan(task, extracted);
+  const plan = edit ? null : deckPlan(task, extracted);
   // Keep the entire private question allowance for the user's own text.
   if (plan) task = presentationBrief(task);
-  const reuse = pinned && files.length && server && !context.length;
+  const reuse = !edit && pinned && files.length && server && !context.length;
   const previous = reuse && pinned.annotations?.connection === settings.connection
     ? pinned.annotations.blocks : null;
   const blocks = new Map();
@@ -173,12 +183,12 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   } : undefined;
   const redactor = settings.model || settings.localModel || 'браузер';
   const prepared = await prepareParts({
-    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:deckInstruction(plan),
+    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
   });
   const {draft}=prepared;
   signal.throwIfAborted();
-  if (pinned && files.length) {
+  if (!edit && pinned && files.length) {
     pinned.parts = extracted;
     pinned.annotations = reuse ? {connection:settings.connection,blocks} : undefined;
   }
@@ -216,7 +226,11 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
   signal.throwIfAborted();
-  if (plan) {
+  if (edit) {
+    stage('3/3 · Обновляю слайд ' + edit.index + ' на устройстве');
+    result.deck = await copyPowerPoint(edit, edit.apply(answer,draft), signal);
+    result.text = 'Обновил слайд ' + edit.index + '. Остальные слайды сохранены.\n\n' + result.text;
+  } else if (plan) {
     stage('3/3 · Собираю PowerPoint на устройстве');
     result.deck = await makePowerPoint(plan, answer, draft, signal, layouts);
     signal.throwIfAborted();

@@ -564,8 +564,9 @@ def render_metric(slide, item, top, index, ink=None, emphasis=None):
     raise ValueError(f'На слайде {index} оставьте число с единицей в первом пункте, а объяснение во втором.')
 
 
-def render(deck, design, item, data, index):
-    slide = deck.slides.add_slide(deck.slide_layouts[6])
+def render(deck, design, item, data, index, *, slide=None):
+    if slide is None:
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
     dark = design.theme == 'dark'
     hero = item.layout in ('cover', 'statement')
     graphic_cover = item.layout == 'cover' and not data and len(_paragraphs(item)[2]) <= 2
@@ -625,8 +626,9 @@ def render(deck, design, item, data, index):
             fits = item.layout == 'split' and split_text(slide, item, ink, muted, colors[0], bg)
             if not fits and not story(slide, item, MARGIN, CONTENT-.25, ink, colors[1], hero=hero):
                 raise ValueError(f'На слайде {index} слишком много текста. Перенесите подробности в заметки.')
-    if item.notes:
-        slide.notes_slide.notes_text_frame.text = item.notes
+    if item.notes.strip():
+        from .presentation_notes import write_notes
+        write_notes(slide, item.notes)
 
 
 def chart(slide, spec, top, ink, bg, colors):

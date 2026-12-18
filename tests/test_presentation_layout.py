@@ -111,7 +111,9 @@ def test_native_covers_use_distinct_editable_artwork_for_each_scenario(tmp_path)
         payload = design({'layout':'cover', 'title':'Проект', 'subtitle':'Итоги года'},
                          **{key:profile[key] for key in ('accent', 'secondary', 'theme')})
         raw = create(tmp_path, payload)
-        assert [entry['value'] for entry in extract('pptx', raw)] == ['', 'Проект', 'Итоги года']
+        entries = extract('pptx', raw)
+        assert [e['value'] for e in entries if not e['path'].endswith('/notes')] == ['', 'Проект', 'Итоги года']
+        assert any(e['path'] == 'slide/1/notes' and e['value'] for e in entries)
         deck = Presentation(io.BytesIO(raw))
         slide = deck.slides[0]
         group = next(s for s in slide.shapes if s.shape_type == MSO_SHAPE_TYPE.GROUP)

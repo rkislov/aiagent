@@ -80,6 +80,7 @@ def add_slide(presentation,spec):
     from pptx.dml.color import RGBColor
     from pptx.enum.text import MSO_AUTO_SIZE
     from .presentation_layout import text_height
+    from .presentation_notes import basic_speaker_notes, write_notes
     fields(spec,{'title','text','rows','notes'})
     # Imported decks may have a custom slide master or a 4:3 canvas.
     layouts = presentation.slide_layouts
@@ -118,6 +119,7 @@ def add_slide(presentation,spec):
         for i,line in enumerate(lines):
             p=frame.paragraphs[0] if not i else frame.add_paragraph()
             p.text=text(line);p.font.size=Pt(20)
+    data = []
     if spec.get('rows'):
         data=rows(spec['rows'])
         width=max(map(len,data))
@@ -128,7 +130,33 @@ def add_slide(presentation,spec):
             for j,value in enumerate(row):
                 target=table.cell(i,j);target.text='' if value is None else str(value)
                 for paragraph in target.text_frame.paragraphs:paragraph.font.size=Pt(min(18,max(11,int(table_height/len(data)*34))))
-    if spec.get('notes'):slide.notes_slide.notes_text_frame.text=text(spec['notes'])
+    notes = text(spec.get('notes', ''))
+    write_notes(slide, notes if notes.strip() else basic_speaker_notes(title, lines, data))
+
+
+def _edit_speaker_notes(document, edits, original):
+    from .presentation_content import normalize_breaks
+    from .presentation_notes import write_notes
+    from .presentation_patch import changed_notes, slide_at
+
+    ids = document._element.sldIdLst
+    count = len(ids) if ids is not None else 0
+    if not isinstance(edits, list) or not 1 <= len(edits) <= count:
+        raise ValueError('Укажите список заметок, не более одной на слайд')
+    seen, changed = set(), set()
+    for edit in edits:
+        fields(edit, {'slide', 'text'})
+        number = edit.get('slide')
+        slide = slide_at(document, number)
+        if number in seen:
+            raise ValueError(f'Заметка для слайда {number} указана дважды')
+        seen.add(number)
+        message = text(normalize_breaks(edit.get('text')))
+        if not message.strip() or re.search(r'[\uD800-\uDFFF\uFFFE\uFFFF]', message):
+            raise ValueError('Укажите текст заметки докладчика без недопустимых символов')
+        changed.update(changed_notes(slide, original))
+        write_notes(slide, message)
+    return changed
 
 
 def add_excel_charts(sheet, specs, data):
@@ -355,31 +383,46 @@ def edit_bytes(extension,data,changes):
     elif extension=='pptx':
         from pptx import Presentation
         from .presentation_content import iter_shapes
-        fields(changes,{'replace','append_slides'})
+        from .presentation_patch import save_patch, slide_at
+        fields(changes,{'replace','append_slides','notes'})
         document=Presentation(stream)
+        original = set(document.part.package.iter_parts())
+        original_rels = {part: part.rels.xml for part in original if part.rels}
+        changed = set()
         replacements=changes.get('replace',[])
         if not isinstance(replacements,list) or len(replacements)>100:raise ValueError('До 100 замен')
         for entry in replacements:
             fields(entry,{'old','new','slide'})
-            targets = document.slides
+            # Accessing document.slides renumbers the parts of imported decks.
             if 'slide' in entry:
                 number = entry['slide']
-                if type(number) is not int or not 1 <= number <= len(targets):
-                    raise ValueError(f'Укажите номер слайда от 1 до {len(targets)}')
-                targets = [targets[number - 1]]
+                count = len(document._element.get_or_add_sldIdLst())
+                if type(number) is not int or not 1 <= number <= count:
+                    raise ValueError(f'Укажите номер слайда от 1 до {count}')
+                targets = [slide_at(document, number)]
+            else:
+                targets = (document.part.related_part(item.rId).slide
+                           for item in document._element.get_or_add_sldIdLst())
             old=text(entry.get('old',''));new=text(entry.get('new',''))
             if not old or old==new:raise ValueError('Для замены нужны разные old и new')
             found=0
             for slide in targets:
+                before = found
                 for shape in iter_shapes(slide.shapes):
                     if shape.has_text_frame:
                         found += sum(replace_text(p, old, new) for p in shape.text_frame.paragraphs)
                     if shape.has_table:
                         found += sum(replace_text(p, old, new) for cell in shape.table.iter_cells()
                                      for p in cell.text_frame.paragraphs)
+                if found > before:
+                    changed.add(slide.part)
             if not found:raise ValueError('Текст для замены не найден')
+        if 'notes' in changes:
+            changed.update(_edit_speaker_notes(document, changes['notes'], original))
         slides=changes.get('append_slides',[])
-        if not isinstance(slides,list) or len(slides)+len(document.slides)>50:raise ValueError('До 50 слайдов')
+        if not isinstance(slides,list) or (slides and len(slides)+len(document.slides)>50):raise ValueError('До 50 слайдов')
+        if not slides:
+            return save_patch(stream, document, original, changed, original_rels).getvalue()
         for spec in slides:add_slide(document,spec)
     else:raise ValueError('Неподдерживаемый формат')
     output=io.BytesIO();document.save(output)

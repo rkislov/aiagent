@@ -1,4 +1,4 @@
-import {parseDeck, requestedDeck} from './private-deck.js';
+import {parseDeck, requestedDeck, speakerRequest} from './private-deck.js';
 import {presentationBrief, profileFor, profiles} from './presentation-profiles.js';
 
 // Only a trusted profile ID and the count may affect the formatting instruction.
@@ -8,6 +8,7 @@ export function deckPlan(task, documents) {
   const plan = requestedDeck(brief);
   if (!plan) return null;
   plan.style = profileFor(task).id;
+  if (speakerRequest(brief)) plan.notes = true;
   if (plan.count || documents.length !== 1) return plan;
   const document = documents[0];
   let count = 0;
@@ -44,6 +45,9 @@ export function deckInstruction(plan) {
     + 'Начинай каждый слайд строкой «# Заголовок» до 68 знаков. Для особого макета добавь после # '
     + 'одну метку из списка [сравнение], [этапы], [таблица], [диаграмма], [число], [вывод]. Например, «# [этапы] Как работает сервис». '
     + 'Затем от 1 до 5 строк формата «- Тезис» до 90 знаков каждая. '
+    + 'После тезисов каждого слайда обязательна строка «> Заметки: текст выступления». '
+    + (plan.notes ? 'Дай развёрнутое пояснение с опорой на материал. ' : 'Дай две короткие фразы для выступающего. ')
+    + 'Пиши так, чтобы текст можно было произнести вслух. Объясни значение фактов, свяжи со следующим слайдом, в конце подведи итог. '
     + 'Между слайдами ставь отдельную строку из трёх дефисов (---). Один вывод на слайд. Приводи конкретные факты, ключевые показатели и единицы измерения из источника. '
     + 'Не придумывай данные. Копируй метки замен дословно.\n\n';
 }
@@ -79,7 +83,7 @@ export function deckAnswer(answer) {
 function render(slides, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=3', {type:'module'});
+    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=4', {type:'module'});
     const stop = () => finish(signal.reason);
     function finish(error, bytes) {
       clearTimeout(timer);
@@ -100,18 +104,41 @@ function render(slides, signal) {
   });
 }
 
+export async function copyPowerPoint({source,count}, updates, signal) {
+  try {
+    const bytes=await render({source,updates},signal);
+    signal.throwIfAborted();
+    return {count,file:new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'})};
+  } catch {
+    signal.throwIfAborted();
+    throw Error('Не удалось сохранить копию PPTX на устройстве. Проверьте формат, защиту и размер файла.');
+  }
+}
+
 export async function makePowerPoint(plan, answer, draft, signal, layouts = []) {
   // Parse before replacing placeholders so a restored string containing Markdown
   // can never introduce slide boundaries, formatting, URLs or instructions.
   const pages = parseDeck(answer, plan.count);
-  const slides = pages.map(({title, lines}, i) => {
+  const slides = pages.map(({title, lines, notes}, i) => {
     const restored = lines.map(line => draft.restore(line));
     let layout = layouts[i] ?? 'auto';
     // Never infer numeric data from restored identifiers or undisclosed values.
     if (layout === 'chart' && restored.some((line, j) => line !== lines[j])) layout = 'text';
     if (layout === 'table' && restored.some((line, j) =>
       /[\r\n]/.test(line) || line.split('|').length !== lines[j].split('|').length)) layout = 'text';
-    return {title:draft.restore(title), lines:restored, style:plan.style, layout};
+    return {title:draft.restore(title), lines:restored, style:plan.style, layout,
+      ...(notes ? {notes:draft.restore(notes)} : {})};
+  });
+  // Speaker cues stay local. The model may omit a note even when the slide
+  // itself is complete. Use a fact from this page, never a new assertion.
+  slides.forEach((page, i) => {
+    if (page.notes?.trim()) return;
+    const next = slides[i + 1]?.title;
+    const fact = page.lines.find(line => /\d/.test(line)) || page.lines[0] || page.title;
+    const cue = page.layout === 'chart' || page.layout === 'table'
+      ? 'Сопоставьте значения и поясните, что они означают для слушателей.\n' + page.lines.join('\n')
+      : 'Обратите внимание слушателей на тезис «' + fact + '». Объясните, почему это важно для них.';
+    page.notes = next ? cue + '\nПерейдите к теме «' + next + '».' : cue;
   });
   try {
     const bytes = await render(slides, signal);

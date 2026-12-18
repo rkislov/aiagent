@@ -294,15 +294,28 @@ function slideText(slide, rels, out) {
   });
 }
 
-function presentation(bytes, out) {
-  const parts = unpack(bytes, /^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels))$/);
+// Both extraction and editing follow the actual order in p:sldIdLst.
+export function presentationPages(bytes, edit = false) {
+  const allowed = /^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels))$/;
+  const parts = unpack(bytes, edit ? {test:name => allowed.test(name) ||
+    /^(?:\[Content_Types\]\.xml|ppt\/notesSlides\/(?:[^/]+\.xml|_rels\/[^/]+\.xml\.rels))$/.test(name)} : allowed);
   const deck = xml(parts['ppt/presentation.xml']);
   const slides = relationships(parts, 'ppt/presentation.xml');
   const visited = new Set();
-  for (const [index, item] of children(first(deck, 'sldIdLst'), 'sldId').entries()) {
+  const pages = children(first(deck, 'sldIdLst'), 'sldId').map(item => {
     const name = slides.get(relId(item))?.name;
     if (!name?.startsWith('ppt/slides/') || visited.has(name)) invalid();
     visited.add(name);
+    return name;
+  });
+  return {parts, pages};
+}
+
+export {xml as readOfficeXml, children, first, walk, relationships};
+
+function presentation(bytes, out) {
+  const {parts, pages} = presentationPages(bytes);
+  for (const [index, name] of pages.entries()) {
     const slide = xml(parts[name]);
     if (no(slide.getAttribute('show'))) continue;
     out.heading('Слайд ' + (index + 1));

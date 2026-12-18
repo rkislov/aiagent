@@ -132,6 +132,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       let answer, restoration, protectedValues, deck;
       if(privacy){
         const result=await privateChat({api,run,task,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
+          previousDeck:files.length ? undefined : history.at(-1)?.deck,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
           onProtectedValues:values=>{protectedValues=values;},
           context:prior.flatMap((v,i)=>[i%2?'\n\nОтвет\n':'\n\nВопрос\n',...[v].flat()]),

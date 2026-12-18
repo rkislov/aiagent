@@ -19,7 +19,7 @@ from .model_calls import model_events
 from .model_timings import record_timing, timing_key
 from .providers.base import ProviderError
 from .providers.connection import cancel_model_requests
-from .presentation_tools import prepare_presentations, wants_word_copy
+from .presentation_tools import check_slide_scope, prepare_presentations, refused_slide_edit, slide_edit_reminder, wants_word_copy
 from .word_guides import WordPlan, choose_word_plan
 from .providers.factory import make_provider
 
@@ -532,6 +532,7 @@ class AgentRunner:
         word_read = word_saved = word_declined = word_retried = False
         # A previous turn's history or mere possession of an ID is not a current read grant.
         read_presentations = {}
+        slide_edit_attempted = False
         separate_word = bool(word_plan.layout or wants_word_copy(task)
                              or (word_report and 'pptx' in attachments.values()))
         report_tools = {'office_create', 'office_edit', 'office_redline', 'office_compare_redline', 'office_export_pdf'}
@@ -668,6 +669,14 @@ class AgentRunner:
                     continue
             if not calls and citations is not None and isinstance(message.get('content'), str):
                 message = {**message, 'content': citations.resolve(message['content'])}
+            if (not calls and read_presentations and 'presentation_create' in names and not slide_edit_attempted
+                    and not finishing_recovery and step + 1 < agent.max_steps
+                    and refused_slide_edit(message.get('content'))):
+                # Previous conversations may include a refusal from an older toolset.
+                # Reconsider the stale capability claim once, before saving a final answer.
+                slide_edit_attempted = True
+                messages.append({'role': 'system', 'content': slide_edit_reminder()})
+                continue
             report = word_report and not word_file and not has_report_file and not calls and bool(message.get('content'))
             message_id = append(message, report=report)
             if not calls:
@@ -697,6 +706,8 @@ class AgentRunner:
                 started = time.monotonic()
                 fn = call.get("function", {})
                 skill_name = fn.get("name", "")
+                if skill_name not in ('office_read', 'office_list'):
+                    slide_edit_attempted = True
                 budget_stop = budget_stop or exhausted_reason(self.operations)
                 if budget_stop:
                     output = {'error': budget_stop, 'cancelled': True}
@@ -769,6 +780,9 @@ class AgentRunner:
                     skill, _, code = skills[skill_name]
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
+                    if (skill_name in ('office_create', 'office_edit', 'presentation_create')
+                            and (read_presentations or 'pptx' in attachments.values())):
+                        check_slide_scope(task, skill_name, payload)
                     if skill_name in IMAP_TOOLS:
                         from superagent.integrations.imap_batches import BATCH_SIZE
                         if source == 'chat':
@@ -1011,6 +1025,7 @@ class AgentRunner:
                 finally:
                     save_word = None
                 if skill_name == 'office_read' and status == 'denied' and payload:
+                    slide_edit_attempted = True
                     auto_redline.discard(payload['file_id'])
                     read_presentations.pop(payload['file_id'], None)
                 if (skill_name == 'office_read' and status == 'ok' and (output.get('file') or {}).get('extension') == 'pptx'

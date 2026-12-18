@@ -369,8 +369,6 @@ function chart(slide, lines, y, h, theme) {
     dataLabelFormatCode:format, dataLabelPosition:'outEnd', dataLabelFontFace:'Arial',
     dataLabelFontSize:19, dataLabelColor:theme.title, dataLabelFontBold:true,
   });
-  // Keep the original phrasing and decimal separators alongside editable data.
-  slide.addNotes(lines.join('\n'));
   return true;
 }
 
@@ -438,10 +436,7 @@ function fullPage(slide, title, lines, theme, number, layout) {
     if (!lines.length) return;
     rule(slide, inset, top - 0.33, width, theme.rule);
     rule(slide, inset, top - 0.33, 1.08, theme.a, 3);
-    if (layouts.get(layout)?.(slide,lines,top,h,theme)) {
-      if (layout !== 'chart') slide.addNotes(lines.join('\n'));
-      return;
-    }
+    if (layouts.get(layout)?.(slide,lines,top,h,theme)) return;
     list(slide, boxes, inset, top, h, theme, true);
     return;
   }
@@ -452,6 +447,30 @@ function clean(value) {
   if (typeof value !== 'string') throw new TypeError('Неверный формат текста слайда.');
   // Keep the content as plain text. PptxGenJS escapes XML metacharacters.
   return value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, ' ');
+}
+
+// Run in the local worker. Keep the uncompressed bytes of every unrelated
+// part exactly as they were, including masters, media, notes and animations.
+export async function patchDeck({source,updates}) {
+  const paths=new Set();
+  let total=0;
+  const parts=unzipSync(new Uint8Array(await source.arrayBuffer()), {filter:part=>{
+    const key=part.name.toLowerCase();
+    if (paths.has(key) || paths.size>=16384 || !Number.isSafeInteger(part.originalSize)
+        || part.originalSize<0 || (!part.compression && part.size!==part.originalSize)
+        || /(^\/|\\|(?:^|\/)(?:\.{1,2}|__proto__|constructor|prototype)(?:\/|$)|^_xmlsignatures\/|vbaproject\.bin$)/.test(key))
+      throw Error();
+    paths.add(key);
+    total+=part.originalSize;
+    if (total>300*1024*1024) throw Error();
+    return true;
+  }});
+  for (const [path,content] of Object.entries(updates)) {
+    if (!/^(?:\[Content_Types\]\.xml|ppt\/(?:slides|notesSlides)\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?)$/.test(path)
+        || (!parts[path] && paths.has(path.toLowerCase()))) throw Error();
+    parts[path]=content;
+  }
+  return zipSync(parts, {level:1});
 }
 
 export async function exportDeck(slides) {
@@ -478,6 +497,9 @@ export async function exportDeck(slides) {
       else if (theme.id === 'training') layout = 'timeline';
       else if ([2,4].includes(lines.length)) layout = 'compare';
     }
+    // Keep source phrasing and units available in the presenter view even
+    // when the model did not include a separate spoken explanation.
+    slide.addNotes(item.notes ? clean(item.notes) : lines.join('\n') || title);
     if (layout === 'cover' && cover(slide,title,lines,theme)) continue;
     if (layout === 'statement' && statement(slide,title,lines,theme)) continue;
     fullPage(slide, title, lines, theme, index + 1, layout);

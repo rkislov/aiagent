@@ -169,3 +169,68 @@ def test_explicit_slides_artifact_stays_in_chat(platform, monkeypatch):
     assert 'office_read' in tools
     assert 'presentation_create' not in tools and 'office_create' not in tools
     assert '```slides' in prompt and 'presentation_create' not in prompt
+
+
+def test_one_slide_retries_stale_capability_refusal_and_returns_whole_copy(platform):
+    from pptx import Presentation
+    from superagent.integrations.office_files import OfficeFiles
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    source = run_office(platform.root, 'office_create', {
+        'name':'Исходный.pptx', 'format':'pptx', 'content': {'slides': [
+            {'title': f'Раздел {i}', 'text':['Пример'], 'notes':f'Пояснение {i}'} for i in range(1, 11)
+        ]},
+    })['file']['id']
+    refuse = 'Редактор не поддерживает изменение оформления одного кадра.'
+
+    class PreviousAnswer(Model):
+        def chat(self, messages, tools):
+            if len(self.requests) == 1:
+                self.requests.append((messages[0]['content'], {}))
+                return {'role':'assistant', 'content':refuse}
+            return super().chat(messages, tools)
+
+    content = {'layout':'columns','title':'Итоги работы',
+               'points':['Команда А\nВыпустили приложение', 'Команда Б\nОткрыли филиал', 'Команда В\nПровели обучение']}
+    update = create(source_file_id=source, replace_slide=6, slides=[content])
+    model = PreviousAnswer([read(source)], [update])
+    events = run(platform, model, 'Поправь только шестой кадр', chat_attachments={source:'pptx'})
+    assert [r['status'] for r in outcomes(events)] == ['ok', 'ok']
+    assert refuse not in str(events[-1])
+    prompt, tools = model.requests[0]
+    assert 'изменить оформление одного кадра' in prompt
+    props = tools['presentation_create']['parameters']['properties']['design']['properties']
+    assert {'replace_slide', 'style_from_slide'} <= props.keys()
+    result = outcomes(events)[-1]['output']
+    assert result['updated_slide'] == 6 and result['slide_count'] == 10
+    files = OfficeFiles(platform.root)
+    old = files.read(source)[1]
+    new = files.read(result['file']['id'])[1]
+    with ZipFile(BytesIO(old)) as a, ZipFile(BytesIO(new)) as b:
+        assert set(a.namelist()) == set(b.namelist())
+        assert [p for p in a.namelist() if a.read(p) != b.read(p)] == ['ppt/slides/slide6.xml']
+    slide = Presentation(BytesIO(new)).slides[5]
+    assert slide.notes_slide.notes_text_frame.text == 'Пояснение 6'
+    assert sum(s.name == 'Rule' for s in slide.shapes) == 3
+
+
+def test_single_slide_edit_rejects_rebuild_wrong_number_and_unscoped_text(platform):
+    file_id = original(platform)
+    task = 'Исправь только слайд №1'
+    for tool in (create(source_file_id=file_id), create(source_file_id=file_id, replace_slide=2),
+                 ('office_edit', {'name': 'Копия.pptx', 'file_id':file_id,
+                                  'changes':{'replace':[{'old':'Заголовок','new':'Итоги'}]}})):
+        result = outcomes(run(platform, Model([read(file_id)], [tool]), task, chat_attachments={file_id:'pptx'}))
+        assert result[-1]['status'] == 'error'
+        assert 'только один слайд' in result[-1]['output']['error']
+
+
+def test_slide_notes_edit_requires_no_rebuild(platform):
+    file_id = original(platform)
+    tool = ('office_edit', {'name':'Итоги.pptx','file_id':file_id,
+                            'changes':{'notes':[{'slide':1,'text':'Речь к открытию.'}]}})
+    events = run(platform, Model([read(file_id)],[tool]), 'Добавь аннотации для выступающего',
+                 chat_attachments={file_id:'pptx'}, confirm=lambda approval: approval['skill'] == 'office_edit')
+    assert [r['status'] for r in outcomes(events)] == ['ok', 'ok']
+    assert outcomes(events)[-1]['output']['file']['source'] == file_id

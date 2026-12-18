@@ -37,11 +37,12 @@ const fields = {
   web_reading: 'Веб-доступ', action: 'Операция', operation: 'Операция', network: 'Сетевые адреса',
   filesystem: 'Пути к файлам', subprocess: 'Запуск программы', inventory: 'Список адресов и ожидаемых портов',
   slide_count: 'Слайдов', image_count: 'Иллюстраций', illustrations: 'Описания для провайдера',
-  slide: 'Слайд', topic: 'Документ ГАРАНТа',
+  slide: 'Слайд', replace_slide: 'Изменить только слайд', style_from_slide: 'Образец оформления', topic: 'Документ ГАРАНТа',
 };
 const mailFields = {...fields,account:'Почтовый ящик',query:'Условия поиска',limit:'Сколько писем',batch_size:'Писем за один шаг'};
 
 export function approvalTitle(row) {
+  if (row.skill === 'presentation_create' && row.preview?.replace_slide) return `Изменить слайд № ${row.preview.replace_slide} в копии презентации?`;
   if (row.tool_title) return 'Разрешить вызов «' + row.tool_title + '»?';
   return actionLabels[row.skill] ? `Разрешить агенту ${actionLabels[row.skill]}?` : `Разрешить действие «${skillLabel(row.skill)}»?`;
 }

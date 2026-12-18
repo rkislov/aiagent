@@ -107,7 +107,23 @@ class Design(StrictModel):
     secondary: _COLOR
     slides: list[Slide] = Field(min_length=1, max_length=20)
     source_file_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
+    replace_slide: int | None = Field(default=None, ge=1, strict=True)
+    style_from_slide: int | None = Field(default=None, ge=1, strict=True)
     _text = field_validator('topic', 'style', mode='before')(normalize_breaks)
+
+    @model_validator(mode='after')
+    def check_target(self):
+        if self.replace_slide is not None:
+            if not self.source_file_id or len(self.slides) != 1:
+                raise ValueError('Для замены одного слайда нужны source_file_id и ровно один слайд в slides')
+        if self.style_from_slide is not None:
+            if not self.replace_slide or self.style_from_slide == self.replace_slide:
+                raise ValueError('Для style_from_slide укажите replace_slide и другой слайд в качестве образца')
+            slide = self.slides[0]
+            if slide.layout not in ('compare', 'columns') or not all(
+                    len(point.splitlines()) >= 2 for point in slide.points) or len(slide.points) < 2:
+                raise ValueError('Для оформления по образцу используйте compare или columns и отделите название каждой колонки от текста переносом строки')
+        return self
 
 
 class PresentationPlan(StrictModel):
@@ -134,6 +150,7 @@ class PresentationPlan(StrictModel):
             raise ValueError('В одну презентацию можно включить до пяти генерируемых иллюстраций')
         # Check the densest exhibits before requesting any paid illustrations.
         for index, slide in enumerate(self.design.slides, 1):
+            index = self.design.replace_slide or index
             if slide.table:
                 table_geometry(slide.table, heading_height(slide))
             if slide.layout in ('compare', 'timeline') or structured_columns(slide):
@@ -151,6 +168,14 @@ class PresentationPlan(StrictModel):
         with OfficeFiles(root).open(self.design.source_file_id) as (row, stream):
             if row['extension'] != 'pptx':
                 raise ValueError('Для переноса иллюстраций выберите исходную презентацию PPTX')
+            if self.design.replace_slide:
+                # Check the target before asking a provider for any artwork.
+                from .presentation_patch import slide_at
+                deck = Presentation(stream)
+                slide_at(deck, self.design.replace_slide)
+                if self.design.style_from_slide:
+                    slide_at(deck, self.design.style_from_slide)
+                stream.seek(0)
             if not any(item.source_slide for item in self.design.slides):
                 return {}
             slides = Presentation(stream).slides
@@ -200,6 +225,11 @@ class PresentationPlan(StrictModel):
     def preview(self, config):
         jobs = self.image_jobs()
         preview = {'name': self.name, 'slide_count': len(self.design.slides), 'image_count': 0}
+        if self.design.replace_slide:
+            preview['replace_slide'] = self.design.replace_slide
+            preview.pop('slide_count')
+            if self.design.style_from_slide:
+                preview['style_from_slide'] = self.design.style_from_slide
         if not jobs:
             return preview
         provider = _illustration_provider(config)
@@ -211,7 +241,7 @@ class PresentationPlan(StrictModel):
             'image_count': len(jobs),
             'provider': settings.provider, 'model': settings.model, 'api_url': provider.base_url,
             'illustrations': [
-                {'slide': indices[0] if len(indices) == 1 else ', '.join(map(str, indices)),
+                {'slide': self.design.replace_slide or (indices[0] if len(indices) == 1 else ', '.join(map(str, indices))),
                  'size': request['size'], 'prompt': request['prompt']}
                 for request, indices in jobs
             ],
@@ -301,18 +331,30 @@ def presentation_events(root, config, plan, stopped):
             generated += 1
     ensure_running()
     yield {'type': 'phase', 'phase': 'presentation_layout'}
-    deck = Presentation()
-    deck.slide_width, deck.slide_height = Inches(WIDTH), Inches(HEIGHT)
-    deck.core_properties.title = plan.design.topic
-    for index, slide in enumerate(plan.design.slides, 1):
-        ensure_running()
-        render(deck, plan.design, slide, pictures.get(index) or source_pictures.get(index), index)
-    stream = io.BytesIO()
-    deck.save(stream)
+    target = plan.design.replace_slide
+    if target:
+        from .presentation_patch import replace_slide
+        with OfficeFiles(root).open(plan.design.source_file_id) as (_, original):
+            stream, count = replace_slide(original, plan.design, pictures.get(1) or source_pictures.get(1))
+    else:
+        from .presentation_notes import speaker_notes
+        deck = Presentation()
+        deck.slide_width, deck.slide_height = Inches(WIDTH), Inches(HEIGHT)
+        deck.core_properties.title = plan.design.topic
+        count = len(plan.design.slides)
+        for index, slide in enumerate(plan.design.slides, 1):
+            ensure_running()
+            if not slide.notes.strip():
+                next_title = plan.design.slides[index].title if index < count else ''
+                slide = slide.model_copy(update={'notes': speaker_notes(slide, next_title)})
+            render(deck, plan.design, slide, pictures.get(index) or source_pictures.get(index), index)
+        stream = io.BytesIO()
+        deck.save(stream)
     ensure_running()
     return {
         'file': OfficeFiles(root).save_stream(plan.name, stream, source=plan.design.source_file_id or ''),
-        'slide_count': len(plan.design.slides), 'generated_images': generated,
+        'slide_count': count, 'generated_images': generated,
+        **({'updated_slide': target} if target else {}),
         'reused_images': len(source_pictures),
-        'missing_images': [{'slide': index, 'reason': reason} for index, reason in sorted(missing.items())],
+        'missing_images': [{'slide': target or index, 'reason': reason} for index, reason in sorted(missing.items())],
     }

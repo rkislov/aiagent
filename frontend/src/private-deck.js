@@ -1,4 +1,10 @@
 // Only the user's task determines the output format. Never infer it from a file or model reply.
+export function speakerRequest(text) {
+  const subject='(?:заметк[а-яё]*|ан{1,2}отаци[а-яё]*|текст выступления|для (?:спикера|докладчика|выступающего)|speaker notes)';
+  return new RegExp(subject,'i').test(text) &&
+    !new RegExp('(?:не (?:меняй|трогай|добавляй|изменяй)|сохрани|оставь|без(?: изменения)?) (?:старые |исходные )?'+subject+
+      '|'+subject+' (?:оставь|сохрани|не трогай|не меняй|не изменяй)','i').test(text);
+}
 const slide = /^(?:слайд(?:а|ов|ы|ам|ами|ах|е|у|ом)?|slides?)$/;
 const deck = /^(?:презентаци(?:я|ю|и|ей|й|ями|ям|ях)|пптх|п(?:ове|ау)рпоинте?|pptx?|powerpoint|presentations?|decks?)$/;
 const create = /^(?:сдела(?:й|ть|йте)|созда(?:й|ть|йте)|состав(?:ь|ить|ьте)|напиш(?:и|ите)|собер(?:и|ите)|собрать|подготов(?:ь|ить|ьте)|сгенерир(?:уй|уйте|овать)|сформир(?:уй|уйте|овать)|нуж(?:на|ны|ен|но)|хочу|нарису(?:й|йте)|сверста(?:й|йте)|make|create|build|prepare|generate|produce|design|write|need|want)$/;
@@ -121,6 +127,12 @@ export function parseDeck(answer, count = null) {
       slides.push(current);
       continue;
     }
+    const speaker = /^>\s*(?:заметки(?: докладчика)?|notes)\s*:\s*(.+)$/i.exec(line);
+    if (speaker && !current.notes && current.lines.length && speaker[1].length <= 2500) {
+      current.notes = speaker[1];
+      continue;
+    }
+    if (current.notes) malformed();
     const bullet = /^[-*•]\s+(.+)$/.exec(line);
     if (!bullet) malformed();
     const value = clean(bullet[1]);

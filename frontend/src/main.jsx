@@ -1002,6 +1002,8 @@ function App({accountMenu}) {
     try {
       const result = await privateChat({
         api, run, task, reasoning, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
+        previousDeck: lastPrivateTurn.current?.selection === privateFiles && messages.at(-1)?.private &&
+          messages.at(-2)?.localOnly === localOnly ? messages.at(-1).deck : undefined,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         onRoute: receipt => {
           run.routing=receipt;
