@@ -20,6 +20,8 @@ def test_presentation_creates_editable_pptx_after_one_approval(platform, monkeyp
         return {'data': [{'b64_json': base64.b64encode(color.getvalue()).decode()}]}
 
     monkeypatch.setattr('superagent.integrations.model_media.model_post', fake)
+    monkeypatch.setattr(platform.config.providers['openai'], 'api_key_env', None)
+    monkeypatch.setattr(platform.config.providers['openai'], 'base_url', 'http://127.0.0.1:8000/v1')
     payload = {'name': 'Полярная экспедиция.pptx', 'design': {
         'topic': 'Полярная экспедиция', 'style': 'Фотореализм, полярные сумерки', 'theme': 'dark',
         'accent': '#F1B443', 'secondary': '#505BD5',

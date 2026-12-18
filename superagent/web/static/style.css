@@ -1401,3 +1401,6 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
  .vault-preview[open]{width:100%;max-width:100%;max-height:100dvh;height:100dvh;border:0;border-radius:0}
  .vault-preview>footer,.version-preview>footer.version-attach{padding-bottom:max(10px,env(safe-area-inset-bottom))}
 }
+.chat-workspace .slide-actions{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+.chat-workspace .document-previews .slide-actions button{display:inline-flex;align-items:center;gap:6px;width:auto;padding:5px 9px;background:color-mix(in srgb,var(--accent) 10%,var(--surface));color:var(--accent);line-height:1.35;font-size:12px;font-weight:600}
+.chat-workspace .document-previews .slide-actions button:hover{background:color-mix(in srgb,var(--accent) 17%,var(--surface))}

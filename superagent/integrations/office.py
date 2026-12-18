@@ -76,33 +76,56 @@ def add_blocks(document,blocks, *, paragraph_alignment=None, body_tabs=False):
 def add_slide(presentation,spec):
     from pptx.util import Inches,Pt
     from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_AUTO_SIZE
+    from .presentation_layout import text_height
     fields(spec,{'title','text','rows','notes'})
-    slide=presentation.slides.add_slide(presentation.slide_layouts[5])
+    # Imported decks may have a custom slide master or a 4:3 canvas.
+    layouts = presentation.slide_layouts
+    layout = next((s for s in layouts if s._element.get('type') == 'titleOnly'),
+                  min(layouts, key=lambda s: len(s.placeholders)))
+    slide = presentation.slides.add_slide(layout)
+    sw, sh = presentation.slide_width.inches, presentation.slide_height.inches
+    margin = sw * .055
+    usable = sw - 2*margin
     title=text(spec.get('title',''))
     if len(title)>160:raise ValueError('Заголовок слайда: до 160 символов')
-    slide.shapes.title.text=title
-    slide.shapes.title.text_frame.paragraphs[0].font.size=Pt(30)
-    slide.shapes.title.text_frame.paragraphs[0].font.color.rgb=RGBColor.from_string('1B365D')
+    heading = slide.shapes.title
+    if heading is None:
+        heading = slide.shapes.add_textbox(0, 0, Inches(usable), Inches(1))
+    heading.left, heading.top, heading.width = Inches(margin), Inches(sh*.055), Inches(usable)
+    height = min(sh*.27, max(.75, text_height(title, usable-.2, 31, True)+.16))
+    heading.height = Inches(height)
+    heading.text = title
+    heading.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    heading.text_frame.word_wrap = True
+    for paragraph in heading.text_frame.paragraphs:
+        paragraph.font.size = Pt(31)
+        paragraph.font.bold = True
+        paragraph.font.color.rgb = RGBColor.from_string('1B365D')
+    top = sh*.055 + height + .18
+    available = sh*.93 - top
     lines=spec.get('text',[])
     if not isinstance(lines,list) or len(lines)>(4 if spec.get('rows') else 12):raise ValueError('До 12 пунктов на слайде (до 4 при наличии таблицы); подробности перенесите в notes')
     if sum(len(text(line)) for line in lines)>(360 if spec.get('rows') else 1200):raise ValueError('Слишком много текста для одного слайда; разделите его на несколько')
     if lines:
-        frame=slide.shapes.add_textbox(Inches(.6),Inches(1.4),Inches(12),Inches(2.2 if spec.get('rows') else 5)).text_frame
+        body_height = min(available*.45, .2 + sum(text_height(line,usable-.2,20) for line in lines)) if spec.get('rows') else available
+        frame=slide.shapes.add_textbox(Inches(margin),Inches(top),Inches(usable),Inches(body_height)).text_frame
         frame.word_wrap=True
-        from pptx.enum.text import MSO_AUTO_SIZE
         frame.auto_size=MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+        top += body_height + .15
         for i,line in enumerate(lines):
             p=frame.paragraphs[0] if not i else frame.add_paragraph()
             p.text=text(line);p.font.size=Pt(20)
     if spec.get('rows'):
         data=rows(spec['rows'])
         width=max(map(len,data))
-        if len(data)>8 or width>8:raise ValueError('Таблица на слайде: до 8 строк и 8 колонок')
-        table=slide.shapes.add_table(len(data),width,Inches(.6),Inches(3.8 if lines else 1.5),Inches(12),Inches(2.5)).table
+        if len(data)>8 or not 1<=width<=8:raise ValueError('Таблица на слайде: до 8 строк и 8 колонок')
+        table_height = min(sh*.93-top, len(data)*.78)
+        table=slide.shapes.add_table(len(data),width,Inches(margin),Inches(top),Inches(usable),Inches(table_height)).table
         for i,row in enumerate(data):
             for j,value in enumerate(row):
                 target=table.cell(i,j);target.text='' if value is None else str(value)
-                for paragraph in target.text_frame.paragraphs:paragraph.font.size=Pt(11)
+                for paragraph in target.text_frame.paragraphs:paragraph.font.size=Pt(min(18,max(11,int(table_height/len(data)*34))))
     if spec.get('notes'):slide.notes_slide.notes_text_frame.text=text(spec['notes'])
 
 
@@ -329,20 +352,29 @@ def edit_bytes(extension,data,changes):
             target.value=cell(entry.get('value'))
     elif extension=='pptx':
         from pptx import Presentation
+        from .presentation_content import iter_shapes
         fields(changes,{'replace','append_slides'})
         document=Presentation(stream)
         replacements=changes.get('replace',[])
         if not isinstance(replacements,list) or len(replacements)>100:raise ValueError('До 100 замен')
         for entry in replacements:
-            fields(entry,{'old','new'})
+            fields(entry,{'old','new','slide'})
+            targets = document.slides
+            if 'slide' in entry:
+                number = entry['slide']
+                if type(number) is not int or not 1 <= number <= len(targets):
+                    raise ValueError(f'Укажите номер слайда от 1 до {len(targets)}')
+                targets = [targets[number - 1]]
             old=text(entry.get('old',''));new=text(entry.get('new',''))
             if not old or old==new:raise ValueError('Для замены нужны разные old и new')
             found=0
-            for slide in document.slides:
-                for shape in slide.shapes:
-                    frames=([shape.text_frame] if shape.has_text_frame else [])+([c.text_frame for row in shape.table.rows for c in row.cells] if shape.has_table else [])
-                    for frame in frames:
-                        for p in frame.paragraphs:found+=replace_text(p,old,new)
+            for slide in targets:
+                for shape in iter_shapes(slide.shapes):
+                    if shape.has_text_frame:
+                        found += sum(replace_text(p, old, new) for p in shape.text_frame.paragraphs)
+                    if shape.has_table:
+                        found += sum(replace_text(p, old, new) for cell in shape.table.iter_cells()
+                                     for p in cell.text_frame.paragraphs)
             if not found:raise ValueError('Текст для замены не найден')
         slides=changes.get('append_slides',[])
         if not isinstance(slides,list) or len(slides)+len(document.slides)>50:raise ValueError('До 50 слайдов')
@@ -399,16 +431,12 @@ def extract(extension,data):
         finally:document.close()
     else:
         from pptx import Presentation
+        from .presentation_content import slide_entries
         document=Presentation(stream)
         if len(document.slides)>100:raise ValueError('Презентация содержит более 100 слайдов')
-        for i,slide in enumerate(document.slides):
-            add(f'slide/{i+1}', '')
-            for j,shape in enumerate(slide.shapes):
-                if shape.has_text_frame:add(f'slide/{i+1}/text/{j+1}',shape.text)
-                if shape.has_table:
-                    for r,row in enumerate(shape.table.rows):
-                        for c,value in enumerate(row.cells):add(f'slide/{i+1}/table/{j+1}/{r+1}/{c+1}',value.text)
-            if slide.has_notes_slide:add(f'slide/{i+1}/notes',slide.notes_slide.notes_text_frame.text)
+        for i, slide in enumerate(document.slides, 1):
+            for path, value in slide_entries(slide, i):
+                add(path, value)
     return entries
 
 
@@ -503,6 +531,11 @@ def run_office(root,name,payload):
                 scope = 'Распознанный текст изображения. image_empty — текст не распознан.'
             else:
                 scope = 'PDF по страницам. pdf_ocr — результат распознавания, pdf_empty — страница без распознанного текста.'
+        elif CONVERT_FORMATS.get(row['extension'], row['extension']) == 'pptx':
+            stop = start + limit
+            scope = ('Текст слайдов, таблицы, заметки и сохранённые значения диаграмм. '
+                     'Путь slide/N/images показывает число встроенных растровых иллюстраций. '
+                     'Содержимое изображений не распознаётся, формулы не пересчитываются.')
         else:
             stop = start + limit
             scope = 'Текст, таблицы и формулы. Формулы не пересчитываются.'

@@ -98,9 +98,9 @@ BUILTINS['folder_documents'] = Skill(name='folder_documents',
 for name,description,inputs,outputs in [
     ('office_list','Список личных Office-файлов текущего пользователя с точными ID и ссылками скачивания.',{}, {'files':'list[dict]'}),
     ('office_read','Читает Word, Excel, PowerPoint, OpenDocument, RTF, CSV, TSV, TXT и PDF. PDF возвращает текст с номерами страниц, распознаёт сканы на русском и английском. Используй file_id вложения, offset=0, limit=1..500 и продолжай по next_offset. Формулы не пересчитываются.',{'file_id':'str','offset':'int','limit':'int'},{'file':'dict','entries':'list[dict]'}),
-    ('office_create','Создаёт новый файл и ссылку скачивания. format: docx/xlsx/pptx/pdf; name с тем же расширением. Для PDF A4 content: {markdown:"текст с заголовками, таблицами, ссылками и блоками кода"}. Вставляй нужное сгенерированное изображение Markdown-ссылкой ![Описание](/api/images/ID) с точным URL инструмента. content DOCX: {title,layout:"auto"|"standard"|"report"|"resume",header:"колонтитул со второй страницы",page_numbers:true,blocks:[{type:"heading",text,level:1},{type:"paragraph",text},{type:"table",header:true,rows:[[...]]}]}. Блоки subtitle, contact, role, date, caption принимают text, списки bullets и numbered — items:["Пункт","Пункт"]. Для текстовых блоков доступны page_break_before и keep_with_next (bool), **полужирный** в тексте абзацев. XLSX: {sheets:[{name,rows:[["Статья","Сумма"],["Товар",100],["Итого","=SUM(B2:B2)"]]}]}; PPTX: {slides:[{title,text:["Пункт"],rows:[[...]],notes:"Текст докладчика"}]}. В XLSX лист может содержать charts:[{type:"bar" или "line",title,categories_col:1,values_cols:[2]}]. Столбцы нумеруются с единицы, первая строка содержит заголовки. Необязательные поля можно пропускать. До 50 слайдов, 20 листов, 200 КБ входных данных. Записывает только новую личную версию.',{'format':'str','name':'str','content':'dict'},{'file':'dict'}),
+    ('office_create','Создаёт новый файл и ссылку скачивания. format: docx/xlsx/pptx/pdf; name с тем же расширением. Для PDF A4 content: {markdown:"текст с заголовками, таблицами, ссылками и блоками кода"}. Вставляй нужное сгенерированное изображение Markdown-ссылкой ![Описание](/api/images/ID) с точным URL инструмента. content DOCX: {title,layout:"auto"|"standard"|"report"|"resume",header:"колонтитул со второй страницы",page_numbers:true,blocks:[{type:"heading",text,level:1},{type:"paragraph",text},{type:"table",header:true,rows:[[...]]}]}. Блоки subtitle, contact, role, date, caption принимают text, списки bullets и numbered — items:["Пункт","Пункт"]. Для текстовых блоков доступны page_break_before и keep_with_next (bool), **полужирный** в тексте абзацев. XLSX: {sheets:[{name,rows:[["Статья","Сумма"],["Товар",100],["Итого","=SUM(B2:B2)"]]}]}. Для презентаций используй presentation_create. Простой PPTX на 21–50 слайдов: {slides:[{title,text:["Пункт"],rows:[[...]],notes:"Текст докладчика"}]}. В XLSX лист может содержать charts:[{type:"bar" или "line",title,categories_col:1,values_cols:[2]}]. Столбцы нумеруются с единицы, первая строка содержит заголовки. Необязательные поля можно пропускать. До 50 слайдов, 20 листов, 200 КБ входных данных. Записывает только новую личную версию.',{'format':'str','name':'str','content':'dict'},{'file':'dict'}),
     ('office_export_pdf','Сохраняет PDF-копию личного документа Word, Excel или PowerPoint. file_id — точный ID исходного файла, name — имя с расширением .pdf. Сохраняет оформление и рисунки исходника. Верни ссылку из file.url.',{'file_id':'str','name':'str'},{'file':'dict'}),
-    ('office_edit','Создаёт изменённую копию файла, исходник сохраняется. name с расширением DOCX, XLSX или PPTX. Для старых форматов Office, OpenDocument и RTF используется соответствующий современный формат. changes DOCX: {replace:[{old,new}],append_blocks:[блоки как office_create]}; XLSX: {cells:[{sheet:"Лист1",cell:"B2",value:123}]}; PPTX: {replace:[{old,new}],append_slides:[слайды как office_create]}. Сначала прочитай файл и используй точные имена листов/текст. Формулы не вычисляются; сложное оформление может измениться библиотекой.',{'file_id':'str','name':'str','changes':'dict'},{'file':'dict'}),
+    ('office_edit','Создаёт изменённую копию файла, исходник сохраняется. name с расширением DOCX, XLSX или PPTX. Для старых форматов Office, OpenDocument и RTF используется соответствующий современный формат. changes DOCX: {replace:[{old,new}],append_blocks:[блоки как office_create]}; XLSX: {cells:[{sheet:"Лист1",cell:"B2",value:123}]}; PPTX: {replace:[{old,new,slide?}],append_slides:[слайды как office_create]}. slide — номер с 1 для замены только на указанном слайде, без него меняется весь файл. Сначала прочитай файл и используй точные имена листов/текст. Формулы не вычисляются; сложное оформление может измениться библиотекой.',{'file_id':'str','name':'str','changes':'dict'},{'file':'dict'}),
     ('office_compare','Возвращает текстовый отчёт об изменениях двух личных файлов одного формата по позиции. total_changes и truncated указывают полноту. Если нужен DOCX с нативными исправлениями прямо в тексте, вызывай office_compare_redline.',{'file_id':'str','other_id':'str'},{'equal':'bool','changes':'list[dict]','total_changes':'int','truncated':'bool'})]:
     BUILTINS[name]=Skill(name=name,description=description,inputs=inputs,outputs=outputs)
 
@@ -108,19 +108,15 @@ BUILTINS['image_generate']=Skill(name='image_generate',description='Генери
 BUILTINS['presentation_create'] = Skill(
     name='presentation_create',
     description=(
-        'Создаёт редактируемую презентацию PowerPoint с дизайном и оригинальными иллюстрациями по запросу. '
-        'name — имя .pptx. design — {topic, style, theme, accent, secondary, slides}. '
-        'topic до 160, style до 350 символов; theme: light или dark; accent и secondary — цвета #RRGGBB. '
-        'slides — от 1 до 20 слайдов {layout, title, subtitle?, points?, illustration?, notes?}. '
-        'layout: cover (обложка), split (текст и изображение), columns (2–4 тезиса), statement (ключевая мысль). '
-        'title до 90, subtitle до 155 символов, points до 4 тезисов по 90 символов, notes до 2500. '
-        'Для cover и split задай illustration — бриф генерации до 1400 символов. Лимит 5 иллюстраций на файл. '
-        'Включи иллюстрации для обложки и смысловых слайдов, если пользователь не просит презентацию без картинок. '
-        'Подбирай палитру, композицию и стиль иллюстраций под тему, аудиторию и требования. '
-        'После выполнения верни file.url. Если missing_images не пуст, сообщи, какие слайды остались без картинок.'
+        'Создаёт редактируемую презентацию или перерабатывает PPTX в новую копию. '
+        'name — имя .pptx. design — {topic, style, theme: light или dark, accent, secondary (цвета #RRGGBB), '
+        'source_file_id? (ID исходного PPTX после office_read), slides: 1–20 слайдов}. '
+        'Слайд — {layout, title, subtitle?, points?, notes?}. Макеты cover и split поддерживают '
+        'illustration (до 5 генераций с подтверждением) или source_slide (номер с 1 для рисунка из исходника). '
+        'Также доступны columns, statement, chart с chart и table с table. Верни file.url, укажи пропуски missing_images.'
     ),
     inputs={'name': 'str', 'design': 'dict'},
-    outputs={'file': 'dict', 'slide_count': 'int', 'generated_images': 'int', 'missing_images': 'list[dict]'},
+    outputs={'file': 'dict', 'slide_count': 'int', 'generated_images': 'int', 'reused_images': 'int', 'missing_images': 'list[dict]'},
 )
 BUILTINS['folder_search'] = Skill(
     name='folder_search',

@@ -16,7 +16,7 @@ import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releas
 import {AudioResult} from './AudioResult';
 import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
-import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download} from 'lucide-react';
+import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download, Palette, TextSelect} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload';
@@ -32,6 +32,13 @@ const dictationStatus = {
 };
 
 const noFiles = [];
+const slideActions = [
+ {label:'Обновить дизайн',Icon:Palette,
+  task:'Прочитай презентацию и собери отдельную копию PPTX в новом оформлении. Сохрани ключевые выводы, цифры, единицы измерения и источники. Подбери палитру по теме. Используй подходящие иллюстрации из исходника. На каждом слайде раскрой одну мысль, подробности перенеси в заметки.'},
+ {label:'Сократить текст',Icon:TextSelect,
+  task:'Сократи текст на слайдах презентации. Убери повторы и общие фразы, сохрани смысл, факты, оговорки, цифры и источники. Внеси точечные замены с сохранением исходной вёрстки и верни отдельный файл PPTX.'},
+];
+
 function AudioProgress({progress, onStop}) {
  const {name,index,total,status,percent,preview,choose,localAllowed,server,size,duration,loaded,speed,eta,cached}=progress;
  const recording=(total>1?`${index+1} из ${total} · `:'')+name;
@@ -102,7 +109,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const artifactKind=allowArtifacts&&!privateMode?format:null;
  const FormatIcon=artifactIcons[artifactKind];
  useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
- const [wordReport,setWordReport]=useState(true);
+ const [wordChoice,setWordReport]=useState(null);
+ const hasSlides=files.some(file=>/\.pptx$/i.test(file.name));
+ const wordReport=wordChoice??!hasSlides;
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
@@ -370,7 +379,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   setFormat(null);setSelectedGuides([]);
   clearRecordings();
   if(!privateMode)setOrdinaryFiles([]);
-  setTranscripts([]);setImages([]);setWordReport(true);setContractId('');setTeam(false);
+  setTranscripts([]);setImages([]);setWordReport(null);setContractId('');setTeam(false);
  }
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
   {(privateMode||policyEmpty)&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
@@ -400,6 +409,14 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     }}><X size={14}/></button>
    </span>)}
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
+   {!privateMode&&!artifactKind&&!team&&!draft.trim()&&files.length===1&&hasSlides&&
+    <div role="group" aria-label="Действия с презентацией" className="slide-actions">
+     {slideActions.map(({label,Icon,task})=><button type="button" key={label} disabled={locked||dictating}
+       title={task} onClick={()=>{
+        setInput(task);
+        requestAnimationFrame(()=>messageField.current?.focus());
+       }}><Icon size={15} aria-hidden="true"/>{label}</button>)}
+    </div>}
    <small className="muted text-xs" role="status">Документы · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
    {privateMode&&files.length>1&&<button type="button" className="unpin-files" disabled={busy||loading}
      onClick={()=>setFiles([])}>Открепить все</button>}

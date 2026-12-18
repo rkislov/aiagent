@@ -3,14 +3,18 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import sqlite3
 import time
 import zipfile
 import zlib
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 from threading import BoundedSemaphore
+from urllib.parse import unquote
 from uuid import uuid4
 
 from defusedxml import ElementTree
@@ -43,7 +47,93 @@ def check_package(data, extension):
     _check_package(io.BytesIO(data), len(data), extension)
 
 
-def _check_package(stream, size, extension):
+@dataclass
+class _PackageBudget:
+    parts: int = 0
+    expanded: int = 0
+
+    def include(self, entries):
+        self.parts += len(entries)
+        self.expanded += sum(x.file_size for x in entries)
+        if self.parts > 2000:
+            raise OfficeFileError('Внутри Office-документа больше 2000 частей')
+        if self.expanded > MAX_EXPANDED_MIB * 1024 * 1024:
+            raise OfficeFileError(f'Распакованный документ превышает {MAX_EXPANDED_MIB} МиБ')
+
+
+_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+_CHART_NS = '{http://schemas.openxmlformats.org/drawingml/2006/chart}'
+_SHEET_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+_RID = f'{{{_REL_NS}}}id'
+
+
+class _ChartBooks:
+    """Only allow embedded XLSX data reached through slide → chart → externalData."""
+
+    def __init__(self, names):
+        if not all(re.fullmatch(r'ppt/embeddings/[^/\\]+\.xlsx', name) for name in names):
+            raise OfficeFileError('Документ содержит встроенный объект')
+        self.names = set(names)
+        self.data = {}
+        self.charts = {}
+        self.shapes = set()
+        self.links = []
+
+    def inspect(self, path, node):
+        if node.tag == _CHART_NS + 'chartSpace':
+            for ref in node.findall(_CHART_NS + 'externalData'):
+                self.data[path] = ref.get(_RID)
+        if re.fullmatch(r'ppt/slides/slide\d+\.xml', path):
+            self.shapes.update((path, ref.get(_RID)) for ref in node.iter(_CHART_NS + 'chart') if ref.get(_RID))
+        if not path.endswith('.rels'):
+            return
+        folder, _, part = path.rpartition('_rels/')
+        owner = folder + part.removesuffix('.rels')
+        for rel in node:
+            kind = rel.get('Type', '')
+            target = unquote(rel.get('Target', ''))
+            if rel.get('TargetMode') == 'External':
+                continue  # Standard external-link restrictions below.
+            target = posixpath.normpath(posixpath.join(folder, target)).lstrip('/')
+            if kind == _REL_NS + '/chart':
+                self.charts[owner, rel.get('Id')] = target
+            if target in self.names or kind.endswith(('/package', '/oleObject')):
+                if (kind != _REL_NS + '/package' or target not in self.names
+                        or not re.fullmatch(r'ppt/charts/chart\d+\.xml', owner)):
+                    raise OfficeFileError('Документ содержит встроенный объект')
+                self.links.append((owner, rel.get('Id'), target))
+
+    def check(self, archive, budget):
+        used = {self.charts.get(ref) for ref in self.shapes}
+        if ({book for _, _, book in self.links} != self.names or
+                any(not rid or chart not in used or self.data.get(chart) != rid
+                    for chart, rid, _ in self.links)):
+            raise OfficeFileError('Встроенная книга не является источником диаграммы')
+        for name in self.names:
+            # Randomly seeking an inner ZIP via ZipExtFile can repeatedly inflate it.
+            with archive.open(name) as source, SpooledTemporaryFile(max_size=COPY_CHUNK_SIZE) as workbook:
+                while chunk := source.read(COPY_CHUNK_SIZE):
+                    workbook.write(chunk)
+                _check_package(workbook, workbook.tell(), 'xlsx', parent_budget=budget)
+
+
+def _check_data_part(path, node):
+    """Embedded chart workbooks may contain only local, passive spreadsheet data."""
+    if path == 'xl/workbook.xml' and (node.tag != _SHEET_NS + 'workbook'
+                                      or node.find(f'{_SHEET_NS}sheets/{_SHEET_NS}sheet') is None):
+        raise OfficeFileError('Некорректная книга диаграммы')
+    if path.endswith('.rels') and any(
+        rel.get('TargetMode') == 'External' or rel.get('Type', '').endswith(('/package', '/oleObject'))
+        for rel in node
+    ):
+        raise OfficeFileError('В книге диаграммы есть внешние связи или встроенные объекты')
+    if (path.startswith(('xl/activex/', 'xl/connections', 'xl/querytables/', 'xl/macrosheets/'))
+            or node.find('.//' + _SHEET_NS + 'f') is not None
+            or node.find('.//' + _SHEET_NS + 'externalReferences') is not None):
+        raise OfficeFileError('Встроенная книга диаграммы должна содержать только данные без формул и подключений')
+
+
+def _check_package(stream, size, extension, *, parent_budget=None):
     if extension not in MIME:
         raise OfficeFileError('Неподдерживаемый формат документа')
     if not 0 < size <= MAX_FILE:
@@ -54,10 +144,8 @@ def _check_package(stream, size, extension):
             return
         with zipfile.ZipFile(stream) as archive:
             entries=archive.infolist()
-            if len(entries) > 2000:
-                raise OfficeFileError('Внутри Office-документа больше 2000 частей')
-            if sum(x.file_size for x in entries) > MAX_EXPANDED_MIB * 1024 * 1024:
-                raise OfficeFileError(f'Распакованный документ превышает {MAX_EXPANDED_MIB} МиБ')
+            budget = parent_budget or _PackageBudget()
+            budget.include(entries)
             names=[x.filename for x in entries]
             if len(set(names)) != len(names):
                 raise OfficeFileError('Внутри Office-документа есть части с одинаковыми именами')
@@ -68,14 +156,18 @@ def _check_package(stream, size, extension):
                     raise OfficeFileError('Формат содержимого не соответствует расширению файла')
             elif OOXML_PARTS[extension] not in names or '[Content_Types].xml' not in names:
                 raise OfficeFileError('Формат содержимого не соответствует расширению файла')
+            embedded = [name for name in names if '/embeddings/' in name.lower()]
+            if embedded and extension != 'pptx':
+                raise OfficeFileError('Документ содержит встроенный объект')
+            books = _ChartBooks(embedded) if embedded else None
             for entry in entries:
                 name=entry.filename.lower()
                 if entry.flag_bits & 1:
                     raise OfficeFileError('В Office-документе есть зашифрованная часть')
                 if 'vbaproject' in name or (extension in ODF_MIME and name.startswith(('basic/', 'scripts/'))):
                     raise OfficeFileError('Документ содержит макросы')
-                if '/embeddings/' in name:
-                    raise OfficeFileError('Документ содержит встроенный объект')
+                if parent_budget and not name.endswith(('.xml', '.rels')):
+                    raise OfficeFileError('Встроенная книга содержит недопустимое вложение')
                 if '/externallinks/' in name:
                     raise OfficeFileError('Документ содержит внешние связи')
                 if entry.file_size > MAX_FILE:
@@ -84,6 +176,10 @@ def _check_package(stream, size, extension):
                     if entry.file_size > 10_000_000:
                         raise OfficeFileError('В документе слишком большой раздел XML. Разделите документ на несколько файлов.')
                     node=ElementTree.fromstring(archive.read(entry))
+                    if books:
+                        books.inspect(entry.filename, node)
+                    if parent_budget:
+                        _check_data_part(name, node)
                     if extension in ODF_MIME and any(
                         item.tag.endswith('}encryption-data') for item in node.iter()
                     ):
@@ -103,6 +199,8 @@ def _check_package(stream, size, extension):
                                 continue
                             if 'macroenabled' in content_type:
                                 raise OfficeFileError('Документ содержит макросы')
+            if books:
+                books.check(archive, budget)
     except DefusedXmlException as exc:
         raise OfficeFileError('Документ содержит запрещённую разметку XML') from exc
     except ElementTree.ParseError as exc:
