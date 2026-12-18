@@ -528,23 +528,42 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 .template-close{position:absolute;top:14px;right:14px;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:9px;background:var(--surface-raised);color:var(--text)}
 .template-search{position:relative;display:block;margin:0 0 12px}
 .template-search svg{position:absolute;top:13px;left:12px;color:var(--muted);pointer-events:none}
-.template-search input{padding-left:39px}
+.template-search input{padding-left:39px;font-size:14px}
 .template-categories{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}
+.template-categories .button{min-height:34px;padding:6px 12px;border-radius:20px;font-size:13px}
 .template-categories button[aria-pressed=true]{color:var(--accent);border-color:var(--accent);background:var(--surface-raised)}
 .template-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
-.template-card{display:flex;flex-direction:column;gap:8px;min-width:0;text-align:left;padding:16px;border:1px solid var(--border);border-radius:14px;color:var(--muted);background:var(--input)}
+.template-card{display:flex;flex-direction:column;gap:10px;min-width:0;text-align:left;padding:15px;border:1px solid var(--border);border-radius:14px;color:var(--muted);background:var(--input);line-height:1.45;overflow-wrap:anywhere}
 .template-card:hover{border-color:var(--accent);background:var(--surface-raised)}
 .template-card strong{color:var(--text);font-size:15px}
-.template-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--surface-raised);color:var(--accent)}
-.template-card-link{display:flex;align-items:center;gap:7px;margin-top:auto;padding-top:5px;color:var(--accent);font-weight:600}
+.template-card-title,.template-preview>h2{display:flex;align-items:center;gap:11px;line-height:1.25}
+.template-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--template-tint,var(--accent)) 13%,var(--surface));color:color-mix(in srgb,var(--template-tint,var(--accent)) 68%,var(--text))}
+.template-card-link{display:flex;align-items:center;justify-content:space-between;gap:7px;margin-top:auto;color:var(--accent);font-size:12px;font-weight:550}
+.template-preview{overflow-wrap:anywhere}
 .template-preview>h2{margin-top:16px}
-.template-preview dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:10px}
+.template-preview dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:10px;margin-bottom:18px}
 .template-preview dl>div,.template-rule-options>section{min-width:0;padding:13px;border:1px solid var(--border);border-radius:12px;background:var(--input)}
+.template-preview .template-wide{grid-column:1/-1}
 .template-preview dd{margin:5px 0 0;color:var(--muted)}
 .template-preview dd small{display:block;margin-top:8px}
 .template-preview ul{margin:0;padding-left:17px}
-.template-preview dt{font-weight:650}
-.template-preview form select{max-width:440px}
+.template-preview dt{display:flex;align-items:center;gap:7px;font-weight:650}
+.template-preview dt svg{color:var(--accent)}
+.template-preview .template-guides,.template-preview .template-tools{list-style:none;padding:0;margin-top:10px;font-size:13px;line-height:1.45}
+.template-guides strong{display:block;font-weight:550;color:var(--text)}
+.template-guides li+li{margin-top:8px}
+.template-tools{display:flex;flex-wrap:wrap;gap:6px}
+.template-tools li{padding:4px 9px;border-radius:8px;background:var(--surface-raised);color:var(--text)}
+.template-preview form{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.template-preview form label{display:flex;align-items:center;gap:10px;flex:1 1 260px;min-width:0;margin:0;color:var(--muted);font-size:13px}
+.template-preview form select{min-width:0;max-width:440px;font-size:14px}
+.template-preview .button{font-size:13px}
+.template-preview .button-row{flex-wrap:wrap}
+@media(max-width:600px){
+  .template-preview form .button,.template-preview .button-row .button{width:100%}
+  .template-preview form select,.template-search input{max-width:100%;font-size:16px}
+  .template-preview dl{grid-template-columns:minmax(0,1fr)}
+}
 .template-automation{max-width:660px}
 .template-rule-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
 .template-rule-options h3{display:flex;align-items:center;gap:8px;margin:0 0 8px}

@@ -36,7 +36,7 @@ for source, service, noun in [('jira', 'Jira', 'issue'), ('redmine', 'Redmine', 
     _TITLES[f'{source}_update_{noun}'] = 'Изменение задачи ' + service
 
 
-def _title(name):
+def skill_title(name):
     if name in CLOUD_TOOLS:
         source, action = CLOUD_TOOLS[name]
         title, kind, _ = SOURCES[source]
@@ -102,7 +102,7 @@ def _skill(registry, agent, name):
         details.append('Действие отмечено как необратимое')
     if name in agent.skill_models and name not in WRITE_TOOLS:
         details.append('Задача и результат передаются дополнительной модели · ' + agent.skill_models[name])
-    return dict(kind='skill', name=name, title=_title(name), details=details, approval=approval)
+    return dict(kind='skill', name=name, title=skill_title(name), details=details, approval=approval)
 
 
 def studio_permissions(registry: Registry, agent: Agent) -> list[dict]:

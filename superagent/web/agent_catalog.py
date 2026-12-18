@@ -10,7 +10,9 @@ from pydantic import Field
 from superagent.core.chat_connections import CONNECTIONS
 from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.pool import effective_providers
+from superagent.core.studio_permissions import skill_title
 from superagent.gateway.chat_guides import instruction_info
+from superagent.gateway.engineering_guides import ENGINEERING_GUIDES
 from superagent.gateway.markdown import Guide, as_markdown, markdown_fields
 from superagent.gateway.models import Agent, StrictModel
 from superagent.gateway.template_catalog import CATALOG
@@ -64,6 +66,16 @@ class MarkdownDraft(StrictModel):
 
 
 def register_agent_catalog(app, owner_root, service, registry_lock):
+    # Use the same built-in profiles as installation. Never preview personal
+    # workspace files or require a configured provider to browse the catalog.
+    capabilities = {}
+    for key, guides in ENGINEERING_GUIDES.items():
+        profile = CATALOG[key].agent(owner_root, key, 'demo:office')
+        capabilities[key] = {
+            'guides': [{'name': g.name, 'description': g.description} for g in guides.values()],
+            'tools': [{'name': name, 'title': skill_title(name)} for name in profile.skills],
+        }
+
     @app.post('/api/markdown/preview')
     def preview(draft: MarkdownDraft):
         return markdown_fields(draft.text, guide=draft.guide)
@@ -122,7 +134,7 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
     def catalog():
         return [{'id': item.id, 'title': item.title, 'category': item.category, 'input': item.input,
                  'result': item.result, 'trial': item.trial, 'samples': [sample.name for sample in item.samples],
-                 'folder': item.folder, 'schedule': item.schedule,
+                 'folder': item.folder, 'schedule': item.schedule, **capabilities.get(item.id, {}),
                  'sources': [{'id': source, 'title': CONNECTIONS[source][0],
                               'enabled': getattr(service.config.connections, source).enabled}
                              for source in item.sources]}
@@ -140,7 +152,8 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
                 if not path.exists() and not path.is_symlink():
                     break
             agent = template.agent(owner_root, name, draft.model)
-            service.registry.save_agent(agent)
+            guides = list(ENGINEERING_GUIDES.get(template_id, {}).values())
+            agent = service.registry.install_profile(agent, guides)
         return agent.model_dump()
 
     @app.post('/api/agents/{name}/trial')

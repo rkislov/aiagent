@@ -4,6 +4,7 @@ import ast
 import os
 import re
 import tempfile
+from itertools import count
 from threading import RLock
 from functools import wraps
 from pathlib import Path
@@ -270,6 +271,59 @@ class Registry:
         text = as_markdown(guide)
         markdown_fields(text, guide=True)
         self._save_definition('guides', target, text, guide, expected)
+
+    @synchronized
+    def install_profile(self, agent: Agent, guides: list[Guide]) -> Agent:
+        """Create an independent catalog copy, including editable Markdown skills."""
+        if not guides:
+            self.save_agent(agent, create_only=True)
+            return agent
+        if (agent.mcp_tools or agent.guides or agent.name.startswith('shared_')
+                or set(agent.skills) - BUILTINS.keys()):
+            raise ValueError('Шаблон не должен зависеть от личных подключений или навыков.')
+        created, directories, names = [], [], []
+        try:
+            with history(self.root) as db:
+                # Check the final name inside the same writer lock as the files.
+                path = self.path('agents', agent.name)
+                if path.exists() or path.is_symlink():
+                    raise ValueError('Имя агента занято. Обновите список и повторите создание.')
+                for guide in guides:
+                    # Do not silently adopt a user's guide or Python skill, even
+                    # when the existing name matches a trusted catalog entry.
+                    for number in count(1):
+                        suffix = '' if number == 1 else f'_{number}'
+                        name = guide.name[:64 - len(suffix)] + suffix
+                        folder = self.root / 'skills' / name
+                        if name not in BUILTINS and name not in STARTERS and not folder.exists() and not folder.is_symlink():
+                            break
+                    if not folder.resolve().is_relative_to(self.root / 'skills'):
+                        raise ValueError('Недопустимый путь навыка Markdown.')
+                    copy = guide.model_copy(update={'name': name})
+                    content = as_markdown(copy)
+                    markdown_fields(content, guide=True)
+                    folder.mkdir(parents=True, mode=0o700)
+                    directories.append(folder)
+                    target = folder / 'SKILL.md'
+                    atomic_write(target, content)
+                    created.append(target)
+                    remember(db, 'guides', copy, self.author)
+                    names.append(name)
+                self.scan()
+                profile = Agent.model_validate({**agent.model_dump(), 'guides': names})
+                self.build(profile.name, profile)
+                atomic_write(path, yaml.safe_dump(profile.model_dump(), allow_unicode=True, sort_keys=False))
+                created.append(path)
+                remember(db, 'agents', profile, self.author)
+            return profile
+        except Exception:
+            for target in reversed(created):
+                target.unlink(missing_ok=True)
+            for folder in reversed(directories):
+                folder.rmdir()
+            raise
+        finally:
+            self.scan()
 
     @synchronized
     def save_agent(self, agent: Agent, *, markdown=False, create_only=False, expected=None):
