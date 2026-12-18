@@ -101,9 +101,9 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
         {!privateMode && <>
           <div role="separator"/>
           <button type="button" role="menuitemcheckbox" tabIndex={-1} aria-checked={web} disabled={webBusy}
-            aria-label="Веб-поиск и чтение страниц" title="Веб-поиск и чтение страниц"
+            aria-label="Веб-поиск и чтение страниц, GitHub и GitLab" title="Веб-поиск, чтение страниц и публичных репозиториев GitHub и GitLab"
             onClick={() => {close();setWeb(!web);}}>
-            <Globe size={17}/><span>Веб-поиск</span><i aria-hidden="true"/>
+            <Globe size={17}/><span>Веб-поиск<small>Страницы, GitHub и GitLab</small></span><i aria-hidden="true"/>
           </button>
           {allowTeam && <button type="button" role="menuitemcheckbox" tabIndex={-1} aria-checked={team}
             aria-label="Командная проверка договора" title="Командная проверка договора"

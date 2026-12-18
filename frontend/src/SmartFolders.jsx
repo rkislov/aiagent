@@ -288,7 +288,7 @@ export default function SmartFolders({api, folders, reload, reportError, onConne
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => run('Подключаем папку', () => onConnect(folderId))}>
             {selected.includes(folderId) ? 'Перейти в диалог' : 'Подключить к диалогу'}</button>
         </div>
-        <p className="muted">Документы и фото HEIC, HEIF, JPEG, PNG или WebP до {OFFICE_FILE_LIMIT_MIB} МиБ на файл.</p>
+        <p className="muted">Документы Office, PDF, TXT, Markdown и фото HEIC, HEIF, JPEG, PNG или WebP до {OFFICE_FILE_LIMIT_MIB} МиБ на файл.</p>
         <FolderQuestion key={folderId + ':' + folder.count + ':' + localOnly} folder={folder} api={api}
           models={questionModels} defaultModel={defaultModel} localOnly={localOnly} disabled={!!busy}/>
         <FolderReview key={'review:'+folderId} api={api} folder={folderId} reportError={reportError} agents={agents}

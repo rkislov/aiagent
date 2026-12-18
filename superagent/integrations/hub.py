@@ -72,6 +72,9 @@ class Hub(WorkTools,Workflows):
         if name == 'web_read':
             from .web_read import read_page
             return read_page(payload['url'])
+        if name == 'git_repository':
+            from .git_repository import git_repository
+            return git_repository(**payload)
         from . import garant
         if name in garant.GARANT_TOOLS:
             action = {'garant_search': garant.search, 'garant_info': garant.document_info,

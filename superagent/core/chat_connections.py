@@ -2,6 +2,8 @@
 from superagent.integrations.cloud_sources import SOURCES, TOOL_FIELDS
 from superagent.integrations.garant import GARANT_TOOLS
 
+WEB_READ_TOOLS = frozenset({'web_read', 'web_search', 'git_repository'})
+
 CONNECTIONS = {
     'imap': ('Почта IMAP', ['imap_read']),
     'caldav': ('Календарь CalDAV', ['caldav_read']),
@@ -29,6 +31,12 @@ IMAP_TOOLS = {tool: name for name, tool in INBOX_TOOLS.items()
 
 def connection_tool(skill, config):
     tool = skill.tool()
+    if skill.name == 'git_repository':
+        from superagent.integrations.git_repository import ACTIONS
+        fields = tool['function']['parameters']['properties']
+        fields['action']['enum'] = list(ACTIONS)
+        fields['page'].update(minimum=1, maximum=10000)
+        return tool
     source = IMAP_TOOLS.get(skill.name)
     if not source:
         return tool
@@ -96,11 +104,10 @@ def agent_tool_names(agent, config, *, chat_connections=None, garant_browser=Fal
     names |= KNOWLEDGE_TOOLS | {'image_generate', 'presentation_create'}
     if not knowledge:
         names -= KNOWLEDGE_TOOLS
-    web_tools = {'web_search', 'web_read', 'topic_monitor'}
     if web_enabled is False:
-        names -= web_tools
+        names -= WEB_READ_TOOLS | {'topic_monitor'}
     elif web_enabled is True:
-        names.add('web_read')
+        names.update({'web_read', 'git_repository'})
         if config.connections.search.enabled:
             names.add('web_search')
     if word_file:

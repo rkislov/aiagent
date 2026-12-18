@@ -2,12 +2,25 @@ import {sha256} from "@noble/hashes/sha2";
 import {bytesToHex} from "@noble/hashes/utils";
 
 export const OFFICE_FILE_LIMIT_MIB = 200;
-export const OFFICE_FILE_ACCEPT = '.doc,.docx,.dot,.dotx,.rtf,.xls,.xlsx,.xlsb,.xlt,.xltx,.ppt,.pptx,.pps,.ppsx,.pot,.potx,.odt,.ott,.fodt,.ods,.ots,.fods,.odp,.otp,.fodp,.csv,.tsv,.txt,.pdf';
+const textFormats = '.txt,.md,.markdown';
+export const PRIVATE_FILE_ACCEPT = textFormats + ',.docx';
+export const PRIVATE_FILE_LABEL = 'TXT, MD или DOCX';
+export const PRIVATE_FILE_LIMIT_MIB = 30;
+export const PRIVATE_FILE_HINT = `${PRIVATE_FILE_LABEL} до ${PRIVATE_FILE_LIMIT_MIB} МиБ`;
+export const OFFICE_FILE_ACCEPT = '.doc,.docx,.dot,.dotx,.rtf,.xls,.xlsx,.xlsb,.xlt,.xltx,.ppt,.pptx,.pps,.ppsx,.pot,.potx,.odt,.ott,.fodt,.ods,.ots,.fods,.odp,.otp,.fodp,.csv,.tsv,.pdf,' + textFormats;
 export const IMAGE_FILE_ACCEPT = '.heic,.heif,.jpeg,.jpg,.png,.webp';
 export const WORKSPACE_FILE_ACCEPT = OFFICE_FILE_ACCEPT + ',' + IMAGE_FILE_ACCEPT;
 
 const workspaceExtensions = new Set(WORKSPACE_FILE_ACCEPT.split(','));
 const imageExtensions = new Set(IMAGE_FILE_ACCEPT.split(','));
+const privateExtensions = new Set(PRIVATE_FILE_ACCEPT.split(','));
+const suffix = name => name?.match(/\.[^.]+$/)?.[0].toLowerCase();
+export const isPrivateFormat = file => privateExtensions.has(suffix(file?.name));
+
+export function fileFormat(file) {
+  const ext = (file.extension || suffix(file.name)?.slice(1) || '').toLowerCase();
+  return ext === 'markdown' ? 'md' : ext === 'jpeg' ? 'jpg' : ext;
+}
 
 export function isImageFile(file) {
   const extension = file.extension || file.name.match(/\.([^.]+)$/)?.[1];
@@ -17,8 +30,8 @@ export function isImageFile(file) {
 export const imagePreviewUrl = file => file.generated ? '/api/images/'+encodeURIComponent(file.id) : '/api/files/' + encodeURIComponent(file.id) + '/preview';
 
 export function validateOfficeFile(file) {
-  if (!file?.size || !workspaceExtensions.has(file.name.match(/\.[^.]+$/)?.[0].toLowerCase())) {
-    throw new Error('Выберите непустой офисный, текстовый файл, PDF или изображение HEIC, HEIF, JPEG, PNG или WebP.');
+  if (!file?.size || !workspaceExtensions.has(suffix(file.name))) {
+    throw new Error('Выберите непустой документ Office, PDF, TXT, Markdown или изображение HEIC, HEIF, JPEG, PNG или WebP.');
   }
   if (file.size > OFFICE_FILE_LIMIT_MIB * 1024 * 1024) {
     throw new Error(`Файл больше ${OFFICE_FILE_LIMIT_MIB} МиБ. Разделите документ или уменьшите размер вложенных изображений.`);
@@ -38,8 +51,7 @@ export async function fileDigest(file, signal) {
 
 export function fileKey(file) {
   // Identical bytes can have different readers (for example TXT and CSV).
-  const ext = (file.extension || file.name.split('.').pop()).toLowerCase();
-  return file.sha256 ? [ext==='jpeg'?'jpg':ext, file.size, file.sha256].join(':') : file.id;
+  return file.sha256 ? [fileFormat(file), file.size, file.sha256].join(':') : file.id;
 }
 
 // Keep this snapshot scoped to one selection or send. In particular, never

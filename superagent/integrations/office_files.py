@@ -21,7 +21,7 @@ from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
 from .document_import import (
-    CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, MAX_FILE, MAX_FILE_MIB, ODF_MIME,
+    CONVERT_FORMATS, IMPORT_MIME, LEGACY_MIME, MARKDOWN_FORMATS, MAX_FILE, MAX_FILE_MIB, ODF_MIME,
     OOXML_IMPORT_PARTS, TEXT_MIME, decode_text,
 )
 from .image_files import IMAGE_MIME, check_image
@@ -385,6 +385,8 @@ class OfficeFiles:
 
     def _matching_file(self, db, extension, size, sha256):
         formats = ('jpg', 'jpeg') if extension in ('jpg', 'jpeg') else (extension,)
+        if extension in MARKDOWN_FORMATS:
+            formats = MARKDOWN_FORMATS
         rows = db.execute('''SELECT * FROM files WHERE sha256=? AND size=?
                              AND id NOT IN (SELECT file FROM file_trash)
                              ORDER BY created DESC, rowid DESC''', (sha256, size))

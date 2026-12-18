@@ -7,7 +7,7 @@ import re
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
-from .document_import import CONVERT_FORMATS, MAX_PDF_PAGES, _run, _stage_input, convert_document
+from .document_import import CONVERT_FORMATS, LINE_MIME, MAX_PDF_PAGES, _run, _stage_input, convert_document
 from .document_sources import location_label
 from .image_files import IMAGE_MIME
 from .office_files import check_package
@@ -69,7 +69,7 @@ def _blocks(store, info, stream, warnings, metadata):
         value = entry['value']
         if value is None or entry.get('kind') == 'sheet' or not str(value).strip():
             continue
-        if ext == 'txt':
+        if ext in LINE_MIME:
             yield value
         else:
             # Coordinates distinguish e.g. a moved cell from the same value in place.

@@ -6,6 +6,7 @@ import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
 import ChatFolderPicker, {ChatFolderChips} from './ChatFolderPicker';
 import ComposerTools from './ComposerTools';
+import {offerGitWeb} from './git-repository';
 import GuideChips from './GuideChips';
 import {maxGuides} from './agent-mention';
 import {useAgentPicker} from './AgentPicker';
@@ -16,11 +17,12 @@ import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releas
 import {AudioResult} from './AudioResult';
 import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
-import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download, Palette, TextSelect} from 'lucide-react';
+import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
-import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, imagePreviewUrl, isImageFile, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload';
-import {mergeAttachments, privateCompatible} from './chat-documents';
+import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LABEL,
+  imagePreviewUrl, isImageFile, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload';
+import {defaultWordReport, mergeAttachments, privateCompatible} from './chat-documents';
 import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -88,7 +90,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy}){
+export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
@@ -111,7 +113,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
  const [wordChoice,setWordReport]=useState(null);
  const hasSlides=files.some(file=>/\.pptx$/i.test(file.name));
- const wordReport=wordChoice??!hasSlides;
+ const wordReport=wordChoice??defaultWordReport(files);
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
@@ -141,7 +143,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  function togglePrivacy(){
   if(loading||busy||dictating)return;
   if(!privateMode&&(images.length||files.some(file=>!privateCompatible(file)))){
-   reportError(Error('Приватный режим поддерживает TXT и DOCX до 30 МиБ. Уберите остальные вложения.'));
+   reportError(Error('Приватный режим поддерживает ' + PRIVATE_FILE_HINT + '. Уберите остальные вложения.'));
    return;
   }
   if(audioPending&&!window.confirm('При смене режима закроются карточки аудио. Вставленный в сообщение текст останется. Продолжить?'))return;
@@ -168,7 +170,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  React.useImperativeHandle(quoteRef,()=>({
   attachLibrary(selected){
     if(loading||busy||dictating)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
-    if(privateMode&&selected.some(f=>!privateCompatible(f)))throw Error('Выберите TXT или DOCX до 30 МиБ.');
+    if(privateMode&&selected.some(f=>!privateCompatible(f)))throw Error('Выберите ' + PRIVATE_FILE_HINT + '.');
     const photos=selected.filter(isImageFile), documents=selected.filter(f=>!isImageFile(f));
     if(team&&photos.length)throw Error('Для командной проверки выберите документы без фотографий.');
     setImages(current=>mergeAttachments(current,photos));
@@ -455,6 +457,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     select={selection=>setTranscripts(current=>current.map(item=>item.id===row.id?{...item,selection}:item))}/>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
+  {offerGitWeb({input,selectedGuides,web,privateMode,temporary,busy:locked||webBusy||enqueue})&&
+   <button type="button" className="studio-link prompt-hint" title="Включить веб-доступ в этом диалоге для чтения публичных репозиториев GitHub и GitLab"
+     onClick={()=>{setWeb(true);messageField.current?.focus();}}><GitBranch size={15} aria-hidden="true"/>Включить веб для чтения Git</button>}
   {!privateMode&&!enqueue&&(artifactKind||activeAgent||web||team||hasFolders||assistant.pending||(!busy&&!!selectedGuides.length))&&<div className="composer-selections" role="group" aria-label="Выбрано для диалога">
    {artifactKind&&<button type="button" disabled={locked} onClick={()=>setFormat(null)} title="Убрать формат ответа"
      aria-label={'Убрать артефакт · '+ARTIFACT_NAMES[artifactKind]}><FormatIcon size={14}/>{ARTIFACT_NAMES[artifactKind]}<X size={13}/></button>}
@@ -478,7 +483,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
    readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
-   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по прикреплённым документам…":"Напишите приватный запрос или прикрепите TXT, DOCX…"):
+   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по прикреплённым документам…":"Напишите приватный запрос или прикрепите "+PRIVATE_FILE_LABEL+"…"):
     activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;
@@ -493,10 +498,10 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   </div>}
   <div className="composer-bottom"><div className="composer-tools"><input hidden ref={picker} type="file" accept={IMAGE_FILE_ACCEPT} multiple onChange={choose}/>
    <input hidden ref={audioPicker} type="file" accept={AUDIO_ACCEPT} multiple onChange={choose}/>
-   <input hidden ref={filePicker} type="file" accept={privateMode?'.txt,.docx':OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
+   <input hidden ref={filePicker} type="file" accept={privateMode?PRIVATE_FILE_ACCEPT:OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
    <ComposerAttachments disabled={locked}>
-     <button type="button" aria-label="Прикрепить документ" title={privateMode?'TXT или DOCX · до 30 МиБ':`Документ или PDF · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
-       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?'TXT или DOCX':'Документ или PDF'}</button>
+     <button type="button" aria-label="Прикрепить документ" title={privateMode?PRIVATE_FILE_HINT:`Документ, PDF или Markdown · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
+       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?PRIVATE_FILE_LABEL:<span>Документ или PDF<small>Office, TXT, Markdown</small></span>}</button>
      <button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
        <Files size={17}/>Из библиотеки</button>
      {!privateMode&&folderPicker&&<button type="button" disabled={foldersDisabled} aria-haspopup="dialog"

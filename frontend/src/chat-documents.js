@@ -1,4 +1,9 @@
-import {activeLibraryFiles, fileDigest, fileKey, libraryIndex, uploadOfficeFile} from './officeUpload.js';
+import {activeLibraryFiles, fileDigest, fileFormat, fileKey, isPrivateFormat, libraryIndex, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB, uploadOfficeFile} from './officeUpload.js';
+
+// Keep repository questions in the chat unless the user asks for an export.
+export function defaultWordReport(files) {
+  return files.some(file=>fileFormat(file)!=='md') && !files.some(file=>fileFormat(file)==='pptx');
+}
 
 export function mergeAttachments(current, incoming) {
   const keys = new Set(current.map(fileKey)), ids = new Set(current.map(f=>f.id));
@@ -28,7 +33,7 @@ export async function publishDocuments(files, team, signal, progress) {
   return {files:mergeAttachments([],documents), team};
 }
 
-export const privateCompatible = file => /\.(txt|docx)$/i.test(file.name) && file.size <= 30*1024*1024;
+export const privateCompatible = file => isPrivateFormat(file) && file.size <= PRIVATE_FILE_LIMIT_MIB*1024*1024;
 
 // A device selection is already byte-identical to the matched library item.
 // Only an explicit library selection needs to download a copy. Fetch lazily
@@ -36,7 +41,7 @@ export const privateCompatible = file => /\.(txt|docx)$/i.test(file.name) && fil
 export function privateDocument(file, signal) {
   if (file.device) return file.device;
   if (!privateCompatible(file) || !/^[a-f0-9]{32}$/.test(file.id) || !file.sha256) {
-    throw Error('Для приватного запроса выберите TXT или DOCX до 30 МиБ.');
+    throw Error('Для приватного запроса выберите ' + PRIVATE_FILE_HINT + '.');
   }
   return {
     name:file.name, size:file.size,

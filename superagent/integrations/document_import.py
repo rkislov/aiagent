@@ -39,7 +39,9 @@ OOXML_IMPORT_PARTS = {
     'dotx': 'word/document.xml', 'xltx': 'xl/workbook.xml', 'xlsb': 'xl/workbook.bin',
     'ppsx': 'ppt/presentation.xml', 'potx': 'ppt/presentation.xml',
 }
-TEXT_MIME = {'txt': 'text/plain', 'csv': 'text/csv', 'tsv': 'text/tab-separated-values'}
+MARKDOWN_FORMATS = ('md', 'markdown')
+LINE_MIME = {'txt': 'text/plain', **dict.fromkeys(MARKDOWN_FORMATS, 'text/markdown')}
+TEXT_MIME = LINE_MIME | {'csv': 'text/csv', 'tsv': 'text/tab-separated-values'}
 IMPORT_MIME = ODF_MIME | LEGACY_MIME | TEXT_MIME | {
     **dict.fromkeys(('fodt', 'fods', 'fodp'), 'application/xml'),
     'dotx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.template',
@@ -74,7 +76,8 @@ def text_entries(extension, stream):
     value = decode_text(stream.read(MAX_TOOL_OUTPUT + 1))
     if len(value) > 500_000:
         raise ValueError('Текст превышает предел анализа в 500 000 символов')
-    if extension == 'txt':
+    if extension in LINE_MIME:
+        # Keep Markdown as source text, including indentation, fences and inline links.
         for line, text in enumerate(value.splitlines(), 1):
             if text.strip():
                 yield f'line/{line}', text, None

@@ -13,6 +13,7 @@ const guideId = '[a-z][a-z0-9_\\-]{0,63}';
 const emptyGuide = {name:'', description:'', instructions:'', 'always-apply':false};
 
 const labels = {
+  git_repository:'Чтение Git-репозиториев',
   web_read:'Чтение сайтов', web_search:'Поиск в интернете', imap_read:'Почта IMAP', caldav_read:'Календарь CalDAV',
   rss_read:'Ленты RSS', garant_search:'Поиск в Гаранте', garant_info:'Карточка документа Гаранта', garant_excerpt:'Выдержка из Гаранта',
   office_read:'Чтение документов', office_create:'Создание документов', office_export_pdf:'Экспорт в PDF',

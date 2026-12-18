@@ -8,6 +8,7 @@ from superagent.integrations.garant import GARANT_TOOLS
 from superagent.integrations.task_writes import WRITE_TOOLS
 
 from .approval_text import TITLES
+from .chat_connections import WEB_READ_TOOLS
 
 
 _TITLES = {
@@ -75,7 +76,7 @@ def _policy(skill, required):
         return 'conditional', ['Для DOCX из текущего сообщения правки сохраняются в копии без подтверждения']
     if name == 'presentation_create':
         return 'conditional', ['Подтверждение для генерации иллюстраций. Возможна отдельная оплата.']
-    if name in {'web_read', 'web_search'}:
+    if name in WEB_READ_TOOLS:
         return 'conditional', ['При включённом веб-доступе подтверждение не запрашивается']
     if name in {'schedule_list', 'office_list', 'knowledge_list', 'folder_documents'}:
         return 'auto', []

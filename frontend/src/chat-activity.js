@@ -1,4 +1,5 @@
 import {routeFromEvent,routeSwitches} from './route-status.js';
+import {gitActions} from './git-repository.js';
 
 // Display only phases reported by the running task. A phase describes activity,
 // never a model's internal reasoning or the contents of a tool call.
@@ -6,6 +7,7 @@ export const stageLabels = {
   model_switch:'Переключаю модель',
   queued:'В очереди', thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
   web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',
+  git_repository:'Читаю Git-репозиторий',
   legal_search:'Ищу акты в Верховном Суде и КАД', legal_verify:'Сверяю цитаты с решениями',
   legal_word:'Собираю подборку в Word', legal_practice_report:'Подбираю судебную практику',
   garant_search:'Ищу документы в ГАРАНТе', garant_info:'Проверяю реквизиты в ГАРАНТе', garant_excerpt:'Читаю текст в ГАРАНТе',
@@ -70,10 +72,13 @@ export function nextActivity(activity,event) {
   return steps===activity.steps && wordGuideTitle===activity.wordGuideTitle ? activity : {steps,wordGuideTitle};
 }
 
-export function activityText({active, stopping, reconnecting, outcome}, phase) {
+export function activityText({active, stopping, reconnecting, outcome, tool}, phase) {
   if (stopping) return 'Останавливаю';
   if (reconnecting) return 'Восстанавливаю связь';
   if (active && phase?.kind==='model_switch') return 'Перехожу на '+phase.to+' · '+phase.reason;
+  if (active && phase==='git_repository' && tool?.skill===phase && Object.hasOwn(gitActions,tool.input?.action)) {
+    return gitActions[tool.input.action].activity;
+  }
   if (active) return phaseLabel(phase);
   if (outcome==='error') return 'Ошибка выполнения';
   if (outcome==='stopped') return 'Остановлено';
@@ -87,7 +92,7 @@ export function phaseCount(count) {
 
 // A hostname is enough context for navigation, never include the query or credentials.
 export function currentSite(tool) {
-  if(tool?.skill!=='web_read'||typeof tool.input?.url!=='string')return '';
+  if(!['web_read','git_repository'].includes(tool?.skill)||typeof tool.input?.url!=='string')return '';
   try {
     const url=new URL(tool.input.url);
     return ['https:','http:'].includes(url.protocol)?url.hostname.replace(/^www\./,''):'';

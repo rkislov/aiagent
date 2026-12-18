@@ -4,6 +4,7 @@ import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
 import {restorePrivate} from './private-restore.js';
 import {readPollingEvents} from './stream.js';
 import {routeFromEvent} from './route-status.js';
+import {fileFormat, isPrivateFormat, PRIVATE_FILE_LABEL, PRIVATE_FILE_LIMIT_MIB} from './officeUpload.js';
 
 const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const OFFICE_REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -17,9 +18,34 @@ function parseWordXml(bytes) {
   return xml;
 }
 
+// Match the server's text reader without rendering Markdown or loading references.
+function decodeText(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const encoding = bytes[0]===0xff && bytes[1]===0xfe ? 'utf-16le'
+    : bytes[0]===0xfe && bytes[1]===0xff ? 'utf-16be' : 'utf-8';
+  let text;
+  try {
+    text = new TextDecoder(encoding, {fatal:true}).decode(bytes);
+  } catch {
+    // 0x98 is undefined in Windows-1251 but some browsers silently accept it.
+    if (encoding !== 'utf-8' || bytes.includes(0x98)) throw Error('Не удалось определить кодировку. Сохраните файл в UTF-8.');
+    text = new TextDecoder('windows-1251', {fatal:true}).decode(bytes);
+  }
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) throw Error('Файл содержит двоичные данные вместо текста.');
+  return text;
+}
+
 export async function documentText(file) {
-  if (/\.txt$/i.test(file.name)) return {text: new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()), links: []};
-  if (!/\.docx$/i.test(file.name)) throw Error('Откройте TXT или DOCX.');
+  if (!isPrivateFormat(file)) throw Error('Откройте ' + PRIVATE_FILE_LABEL + '.');
+  const format = fileFormat(file);
+  if (format !== 'docx') {
+    const text = decodeText(await file.arrayBuffer());
+    if (text.length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+    // Protect link and image destinations just like hidden hyperlinks in Word.
+    const destinations = format === 'md' && text.match(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi);
+    const links = destinations ? [...new Set(destinations.map(url=>url.replace(/\)$/, '')))] : [];
+    return {text, links};
+  }
   let totalSize = 0;
   const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: part => {
     if (!/^word\/(?:_rels\/)?(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml(?:\.rels)?$/.test(part.name)) return false;
@@ -68,9 +94,9 @@ export async function documentText(file) {
 
 export function validatePrivateFiles(files) {
   for (const file of files) {
-    if (!file || !/\.(txt|docx)$/i.test(file.name) || typeof file.arrayBuffer !== 'function')
-      throw Error('В приватном режиме прикрепите TXT или DOCX.');
-    if (file.size > 30 * 1024 * 1024) throw Error('Размер документа превышает 30 МиБ.');
+    if (!isPrivateFormat(file) || typeof file.arrayBuffer !== 'function')
+      throw Error('В приватном режиме прикрепите ' + PRIVATE_FILE_LABEL + '.');
+    if (file.size > PRIVATE_FILE_LIMIT_MIB * 1024 * 1024) throw Error(`Размер документа превышает ${PRIVATE_FILE_LIMIT_MIB} МиБ.`);
   }
 }
 

@@ -3,11 +3,12 @@ import {ArchiveRestore, ArrowUpRight, Check, ChevronDown, Download, FileDiff, Fi
   FileText, FolderOpen, Info, MessageSquarePlus, Presentation, Search, Trash2, Upload, X} from 'lucide-react';
 import ResultPanel from './ResultPanel';
 import {CompareFiles} from './FileVersions';
-import {WORKSPACE_FILE_ACCEPT, imagePreviewUrl, isImageFile, libraryIndex, uploadOfficeFile} from './officeUpload';
+import {PRIVATE_FILE_HINT, WORKSPACE_FILE_ACCEPT, fileFormat, imagePreviewUrl, isImageFile, libraryIndex, uploadOfficeFile} from './officeUpload';
 import {privateCompatible} from './chat-documents';
 
 const groups = [
   ['word','Документы',FileText,'doc docx dot dotx odt ott fodt rtf txt'],
+  ['md','Markdown',FileText,'md markdown'],
   ['pdf','PDF',FileText,'pdf'],
   ['sheet','Таблицы',FileSpreadsheet,'xls xlsx xlsb xlt xltx ods ots fods csv tsv'],
   ['slides','Презентации',Presentation,'ppt pptx pps ppsx pot potx odp otp fodp'],
@@ -74,7 +75,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,privateMode,notify,
   const terms=query.trim().toLowerCase().split(/\s+/);
   const visible=list.filter(f=>{
     if(!!f.trashed!==trash||(tab==='input'&&f.result)||(tab==='result'&&!f.result))return false;
-    if(kind&&kind!==(privateMode?f.extension:group(f)[0])||project&&!f.projects.some(p=>p.id===project))return false;
+    if(kind&&kind!==(privateMode?fileFormat(f):group(f)[0])||project&&!f.projects.some(p=>p.id===project))return false;
     const search=[f.name,f.author,author(f,display)||'',...f.folders,...f.projects.map(p=>p.title),
       ...f.dialogs.map(d=>d.title),...f.runs.map(r=>r.title)].join(' ').toLowerCase();
     return terms.every(t=>search.includes(t));
@@ -129,7 +130,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,privateMode,notify,
   return <section className={'studio vault'+(picker?' vault-picker':'')}>
     <div className="studio-row studio-heading">
       <div className="studio-id"><span><Files size={24}/></span><div><h1>{picker?'Из библиотеки':'Мои файлы'}</h1>
-        <small>{privateMode?'Для приватного запроса · TXT или DOCX до 30 МиБ':picker?'Выберите документы и фотографии для запроса':'Загрузки и результаты работы агентов'}</small></div></div>
+        <small>{privateMode?'Для приватного запроса · '+PRIVATE_FILE_HINT:picker?'Выберите документы и фотографии для запроса':'Загрузки и результаты работы агентов'}</small></div></div>
       {picker?<button className="vault-action" type="button" onClick={onClose} aria-label="Закрыть библиотеку"><X size={20}/></button>:
         <div className="vault-controls">
           <button type="button" className="button secondary vault-compare" aria-label="Сравнить документы" title="Сравнить документы"
@@ -145,7 +146,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,privateMode,notify,
       <label><Search size={17}/><input aria-label="Поиск файлов" type="search" placeholder="Название, проект, агент или диалог"
         value={query} onChange={e=>{setQuery(e.target.value);setLimit(30);}}/></label>
       <select aria-label="Формат" value={kind} onChange={e=>setKind(e.target.value)}>
-        <option value="">Все форматы</option>{(privateMode?[['docx','DOCX'],['txt','TXT']]:groups).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select>
+        <option value="">Все форматы</option>{(privateMode?[['docx','DOCX'],['md','Markdown'],['txt','TXT']]:groups).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select>
       {!!projects.size&&<select aria-label="Проект" value={project} onChange={e=>setProject(e.target.value)}>
         <option value="">Все проекты</option>{Array.from(projects,([id,title])=><option key={id} value={id}>{title}</option>)}</select>}
     </div>
@@ -155,7 +156,7 @@ function Catalog({api,display,onOpen,onAttach,onClose,picker,privateMode,notify,
     {pending&&<p role="status">{pending}</p>}
     <div className="vault-list">
       {!rows&&!error?<p role="status">Загружаю библиотеку…</p>:!visible.length?<div className="vault-empty">
-        <FolderOpen size={34}/><h2>{query||kind||project?'Ничего не найдено':trash?'Корзина пуста':privateMode?'Нет подходящих TXT или DOCX':'Здесь пока нет файлов'}</h2>
+        <FolderOpen size={34}/><h2>{query||kind||project?'Ничего не найдено':trash?'Корзина пуста':privateMode?'Нет файлов для приватного запроса':'Здесь пока нет файлов'}</h2>
         {(query||kind||project)?<button type="button" onClick={reset}>Сбросить фильтры</button>:!trash&&<small>Загрузите файл или создайте документ с агентом.</small>}
       </div>:visible.slice(0,limit).map(file=>{
         const [type,,Icon]=group(file), open=expanded===file.id, selected=chosen.includes(file);

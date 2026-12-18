@@ -3,7 +3,7 @@
 import json
 import re
 
-from .document_import import CONVERT_FORMATS
+from .document_import import CONVERT_FORMATS, LINE_MIME
 from .image_files import IMAGE_MIME
 
 
@@ -19,7 +19,7 @@ def location_label(extension, entry):
         return f'страница {indices[0]}'
     if extension in IMAGE_MIME:
         return f'распознанный текст, фрагмент {indices[0]}'
-    if extension == 'txt':
+    if extension in LINE_MIME:
         return f'строка {indices[0]}'
     if extension in {'csv', 'tsv'}:
         return f'строка {indices[0]}, столбец {indices[1]}'

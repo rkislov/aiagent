@@ -33,7 +33,7 @@ import {api, startChat} from './api-response.js';
 import Composer from './Composer';
 import KadChrome from './KadChrome';
 import {legalChatRequest} from './kad-request.js';
-import {imagePreviewUrl, uploadOfficeFile} from './officeUpload';
+import {imagePreviewUrl, PRIVATE_FILE_HINT, uploadOfficeFile} from './officeUpload';
 import AgentStudio from './AgentStudio';
 import ContractTeam, {stopTeamSteps} from './ContractTeam';
 import ArtifactLinks from './ArtifactLinks';
@@ -1161,7 +1161,7 @@ function App({accountMenu}) {
         <FileLibrary api={api} display={display} notify={notify} initialProject={automationPreset?.fileProject}
         onOpen={item=>{if(!input.trim()||confirm('Заменить текущий черновик и открыть диалог?'))openSession(item);}}
         onAttach={files=>{
-          if(privateMode&&files.some(f=>!privateCompatible(f)))throw Error('Для приватного чата выберите TXT или DOCX до 30 МиБ.');
+          if(privateMode&&files.some(f=>!privateCompatible(f)))throw Error('Для приватного чата выберите ' + PRIVATE_FILE_HINT + '.');
           if(input.trim()&&!confirm('Заменить текущий черновик новым диалогом с файлом?'))return;
           clearChat();setPrivateMode(privateMode);
           if(privateMode)setPrivateFiles(files);else setTrialFiles(files);
@@ -1257,7 +1257,7 @@ function App({accountMenu}) {
           <button type="button" onClick={()=>setReuseDraft({kind:'manage'})}>Пропустить в следующем запросе · {skippedRules.length}</button>
           <button type="button" onClick={()=>setSkippedRules([])}>Отменить</button>
         </div>}
-        <Composer routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
+        <Composer temporary={temporary} routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
           folderPicker={!privateMode && !clientDraft ? folderPicker : undefined}
           allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
           clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}

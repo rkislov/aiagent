@@ -1,7 +1,9 @@
 import React from 'react';
 import {skillLabel} from './SkillActivity';
+import {gitActions} from './git-repository';
 
 const actionLabels = {
+  git_repository: 'прочитать публичный Git-репозиторий',
   smart_folder_read: 'прочитать документы умной папки',
   delegate_tasks: 'передать поручения помощникам',
   contract_team: 'проверить договор и сверить приложения командой',
@@ -19,6 +21,7 @@ const actionLabels = {
   schedule_save: 'сохранить задание по расписанию', schedule_control: 'изменить состояние задания',
 };
 const fields = {
+  url: 'Адрес', ref: 'Ветка, тег или коммит', path: 'Путь', page: 'Страница',
   endpoint: 'Внешний сервер',
   contract: 'Договор', appendices: 'Приложения',
   folder: 'Папка', limit: 'Максимум записей', query: 'Запрос', start: 'Начало периода', end: 'Конец периода', calendar: 'Календарь',
@@ -54,6 +57,9 @@ function DataFields({data}) {
 
 export default function ApprovalDetails({row}) {
   const {notice, request_fields, current, ...values} = row.preview || row.input || {};
+  if (row.skill === 'git_repository' && Object.hasOwn(gitActions, values.action)) {
+    values.action = gitActions[values.action].title;
+  }
   if (row.skill==='delegate_tasks' && Array.isArray(values.assignments)) return <>
     <p className="approval-notice">{notice}</p>
     <div className="helper-plan">{values.assignments.map(item=><div key={item.agent}>
