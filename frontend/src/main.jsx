@@ -20,6 +20,8 @@ import FileLibrary from './FileLibrary';
 import {Files, FolderKanban, Library} from 'lucide-react';
 import ChatArchive from './ChatArchive';
 import ChatToolbar, {NavigationToggle} from './ChatToolbar';
+import PrivateHistory from './PrivateHistory';
+import {historyOwner, packPrivate, unpackPrivate} from './private-history.js';
 import DialogHistory from './DialogHistory';
 import WorkspaceSidebar from './WorkspaceSidebar';
 import Audit from './Audit';
@@ -169,6 +171,12 @@ function App({accountMenu}) {
   const requiredMode = policy?.mode || 'normal';
   const requiredPrivacy = requiredMode !== 'normal';
   const privateMode = requiredPrivacy || privateChoice;
+  const owner = historyOwner(workspace);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [unlocked, setUnlocked] = useState(null);
+  const vault = owner && owner === unlocked?.owner ? unlocked.vault : null;
+  const privateThread = useRef(null);
+  const hasPrivate = messages.some(m => m.private && m.role === 'assistant');
   const localOnly = requiredMode === 'local' || (!requiredPrivacy && privateMode && localChoice);
   // A private selection belongs to this tab and chat. It must never enter a normal chat request.
   const pinned = useMemo(()=>privateSelection(privateFiles), [privateFiles, project?.id, requiredMode, localOnly]);
@@ -212,6 +220,8 @@ function App({accountMenu}) {
       reportError(Error('Уберите письмо или код из задания перед включением приватного режима.'));
       return;
     }
+    if (!enabled && hasPrivate && !vault &&
+        !confirm('Закрыть приватную переписку без сохранения? Чтобы вернуться к ней позже, сначала включите историю.')) return;
     if (!enabled && (documents.length||input.trim()) && !window.confirm(documents.length?
       'Перейти в обычный чат? Файлы открепятся. Текст в поле ввода останется и будет отправлен без обезличивания.':
       'Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
@@ -220,7 +230,11 @@ function App({accountMenu}) {
     setResultPanel(null);
     pauseQueues();
     setPrivateMode(enabled);
-    if (!enabled) setLocalChoice(false);
+    if (!enabled) {
+      setLocalChoice(false);
+      privateThread.current = null;
+      setMessages(rows => rows.filter(m => !m.private));
+    }
     setPrivateFiles(enabled ? documents : []);
     setTrialFiles([]);
     if (enabled) setClientDraft(null);
@@ -462,6 +476,7 @@ function App({accountMenu}) {
     return true;
   }
   function resetClientDraft() {
+    privateThread.current = null;
     setPrivateFiles([]);
     setClientDraft(null);
     setDeveloper(null);
@@ -853,6 +868,85 @@ function App({accountMenu}) {
     if (run.private || run.uploading) run.controller.abort();
     if (run.id) void requestStop(run);
   }
+  function clearPrivate() {
+    privateThread.current = null;
+    setMessages(rows => rows.filter(m => !m.private));
+    if (privateMode || hasPrivate) {
+      setResultPanel(null);
+      setInput('');
+      setPrivateFiles([]);
+      setComposerRevision(n => n + 1);
+      resetActivity();
+      setActivityOutcome('');
+    }
+  }
+  function lockHistory() {
+    unlocked?.vault.lock();
+    setUnlocked(null);
+    setHistoryOpen(false);
+    clearPrivate();
+  }
+  useEffect(() => {
+    if (unlocked && unlocked.owner !== owner) lockHistory();
+    const hide = () => {
+      if (activeRun.current?.private) activeRun.current.controller.abort();
+      lockHistory();
+    };
+    window.addEventListener('pagehide', hide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+    };
+  }, [owner, unlocked, privateMode, hasPrivate]);
+  useEffect(() => () => unlocked?.vault.lock(), [unlocked]);
+  useEffect(() => {
+    if (!privateMode && hasPrivate) clearPrivate();
+  }, [privateMode, hasPrivate]);
+
+  async function saveHistory(store, rows) {
+    const current = privateThread.current;
+    try {
+      const turns = await packPrivate(rows);
+      if (!turns.length || current !== privateThread.current) return;
+      const {id, version} = await store.save({
+        ...(current || {id:crypto.randomUUID(), version:0}), messages:turns,
+      });
+      if (current === privateThread.current) privateThread.current = {id, version};
+    } catch (failure) {
+      if (current !== privateThread.current) return;
+      // Saving is independent from generating the answer. Preserve it on failure.
+      setError('Приватный диалог не сохранён. ' + (failure.code ? failure.message : 'Проверьте хранилище браузера.'));
+      if (failure.code === 'stale') {
+        privateThread.current = null;
+        store.lock();
+        setUnlocked(null);
+        return false;
+      }
+    }
+  }
+  async function unlockHistory(store, created) {
+    if (activeRun.current) {store.lock(); return;}
+    if (hasPrivate && await saveHistory(store, messages) === false) return;
+    setUnlocked({owner, vault:store});
+    if (created) setHistoryOpen(false);
+  }
+  function openPrivate(row) {
+    if (!vault || activeRun.current || busy) return;
+    if (row.id === privateThread.current?.id && row.version === privateThread.current.version) {
+      setHistoryOpen(false);
+      return;
+    }
+    const restored = unpackPrivate(row.messages);
+    if (!allowCloseEditor() || ((input.trim() || privateFiles.length || quoteRef.current?.hasDraft()) &&
+        !confirm('Открыть приватный диалог? Текущий черновик и вложения будут сброшены.'))) return;
+    clearChat();
+    // Keep the active project's privacy policy, but never attach its context.
+    setProject(project);
+    setPrivateMode(true);
+    setLocalChoice(localOnly);
+    privateThread.current = {id:row.id, version:row.version};
+    setMessages(restored);
+    setHistoryOpen(false);
+  }
   async function sendPrivate(task) {
     if (!privacyModel || busy || activeRun.current || budget.blocked) return false;
     const run = {private: true, controller: new AbortController()};
@@ -863,8 +957,9 @@ function App({accountMenu}) {
     setActivityOutcome('');
     setRunStarted(Date.now());
     resetActivity();
-    setMessages(current => [...current, {id, role: 'user', private: true,
-      text: task + (privateFiles.length ? '\n\n' + privateFiles.map(file => file.name).join(', ') : '')}]);
+    const question = {id, role:'user', private:true, privateQuestion:task,
+      text: task + (privateFiles.length ? '\n\n' + privateFiles.map(file => file.name).join(', ') : '')};
+    setMessages(current => [...current, question]);
     try {
       const result = await privateChat({
         api, run, task, reasoning, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
@@ -876,8 +971,10 @@ function App({accountMenu}) {
         stage: label => setActivity(({steps}) => ({steps:[...steps.filter(step => step[0] !== label[0]), label]})),
       });
       run.controller.signal.throwIfAborted();
-      setMessages(current => [...current, {id: crypto.randomUUID(), role: 'assistant', private: true, speaker: result.routing?.model || plainModel, ...result}]);
+      const answer = {id:crypto.randomUUID(), role:'assistant', private:true, speaker:result.routing?.model || plainModel, ...result};
+      setMessages(current => [...current, answer]);
       setInput('');
+      if (vault && !temporary) await saveHistory(vault, [...messages, question, answer]);
       return true;
     } catch (error) {
       setMessages(current => current.filter(message => message.id !== id));
@@ -1151,6 +1248,11 @@ function App({accountMenu}) {
       agents={chatAgents.map(item => ({name: item.name, label: item.display_name, icon: Bot}))} activeAgent={chatMode ? connected : agentName}
       onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
+    {historyOpen && owner && !temporary && !busy && page === 'chat' &&
+      <PrivateHistory owner={owner} vault={vault} currentId={privateThread.current?.id}
+        onUnlock={unlockHistory} onLock={lockHistory} onOpen={openPrivate} hasCurrent={hasPrivate}
+        onDelete={id => {if (!id || id === privateThread.current?.id) clearPrivate();}}
+        onClose={() => setHistoryOpen(false)}/>}
     {temporary&&<TemporaryChat api={api} initialRouting={routing} initialModel={plainModel} initialPrivate={privateMode}
       models={chatModels} localOnly={localOnly} requiredPrivacy={requiredPrivacy} projectId={project?.id}
       onClose={()=>setTemporary(false)}/>}
@@ -1199,6 +1301,7 @@ function App({accountMenu}) {
       {page === 'chat' && <>
         <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
           onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
+          onPrivateHistory={owner ? () => setHistoryOpen(true) : null} historyEnabled={!!vault}
           models={chatModels} model={plainModel} setModel={setChatModel}
           agents={availableAgents} connected={chatMode ? connected : agentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
           sources={workspace.chat_connections || []} selectedSources={chatConnections} onSources={setChatConnections} onSettings={() => navigate('connections')}

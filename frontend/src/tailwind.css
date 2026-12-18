@@ -20,4 +20,5 @@
 @import "./auto-model-settings.css";
 @import "./auto-routing.css";
 @import "./model-center.css";
+@import "./private-history.css";
 @source "./**/*.{jsx,js}";

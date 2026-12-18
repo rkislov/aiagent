@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Clock3, Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import {LockKeyhole, Clock3, Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
 import ChatSettings from './ChatSettings';
 
 export function NavigationToggle({open, onToggle}) {
@@ -11,7 +11,7 @@ export function NavigationToggle({open, onToggle}) {
 }
 
 export default function ChatToolbar({
-  auto, artifacts, onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
+  auto, artifacts, onPrivateHistory, historyEnabled, onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
@@ -57,9 +57,13 @@ export default function ChatToolbar({
       {project&&!privateMode&&<button type="button" disabled={busy} className="chat-toolbar-button" aria-label="Новый диалог в проекте" title="Новый диалог в проекте" onClick={onNewProjectChat}><FolderPlus size={17}/><span>В проекте</span></button>}
       <button type="button" disabled={busy} className="chat-toolbar-button" aria-label="Временный чат" title="Временный чат на один час"
         onClick={()=>{setPanel(null);onTemporary();}}><Clock3 size={17}/><span>Временный чат</span></button>
-      <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
+      {privateMode && onPrivateHistory ? <button type="button" className="chat-toolbar-button" disabled={busy}
+        title={historyEnabled ? 'Приватная история сохраняется в этом браузере' : 'Включить или открыть приватную историю'}
+        aria-label="Приватная история" aria-haspopup="dialog" onClick={() => {setPanel(null); onPrivateHistory();}}>
+        <LockKeyhole size={17}/><span>{historyEnabled ? 'История включена' : 'История'}</span>
+      </button> : <button type="button" className="chat-toolbar-button" title="История диалогов" aria-label="История диалогов"
         aria-expanded={panel === 'history'} aria-controls="chat-history" ref={node => {triggers.current.history = node;}}
-        onClick={() => toggle('history')}><History size={17}/><span>История</span></button>
+        onClick={() => toggle('history')}><History size={17}/><span>История</span></button>}
       <button type="button" className="chat-toolbar-button" title="Настройки диалога" aria-label="Настройки диалога"
         aria-haspopup="dialog" aria-expanded={!!settingsSection} aria-controls="chat-settings"
         onClick={() => {setPanel(null); onOpenSettings('assistant');}}><SlidersHorizontal size={17}/><span>Настройки</span></button>
@@ -69,7 +73,7 @@ export default function ChatToolbar({
         {archived ? <ArchiveRestore size={17}/> : <Archive size={17}/>}
       </button>}
       {newButtonVisible && <button type="button" className="button primary chat-new-button" aria-label="Новый диалог"
-        title="Начать с чистого контекста. Прежний диалог останется в истории."
+        title={privateMode && !historyEnabled ? "Начать заново. Приватная история выключена." : "Начать с чистого контекста"}
         disabled={busy} onClick={() => {setPanel(null); onNewChat();}}><Plus size={17}/><span>Новый диалог</span></button>}
     </div>
     {panel === 'history' && <section id="chat-history" className="chat-popover floating-tile" aria-label="Недавние диалоги">
@@ -77,6 +81,8 @@ export default function ChatToolbar({
       <button type="button" className="button secondary" disabled={busy}
         onClick={() => {setPanel(null); onSearchHistory();}}><Search size={16}/>Поиск по диалогам</button>
       <button type="button" className="button secondary" onClick={() => {setPanel(null); onOpenArchive();}}><Archive size={16}/>Архив</button>
+      {onPrivateHistory && <button type="button" className="button secondary" disabled={busy}
+        onClick={() => {setPanel(null); onPrivateHistory();}}><LockKeyhole size={16}/>Приватная история</button>}
       <div className="chat-history-list">
         {sessions.map(item => <button key={item.id} title={item.title} aria-current={item.id === session ? 'true' : undefined}
           disabled={busy} onClick={() => {setPanel(null); onOpenSession(item);}}><MessageSquare size={16}/><span>{item.title}</span></button>)}

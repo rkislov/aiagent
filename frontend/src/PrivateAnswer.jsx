@@ -26,7 +26,7 @@ export function PrivateDeck({deck}) {
       <Presentation size={21}/><span>Скачать PPTX<small>PowerPoint · {deck.count} {slideForms[forms.select(deck.count)]}</small></span><Download size={17}/>
     </button>
     <small className="muted" role="status">{failed ? 'Не удалось скачать файл. Проверьте разрешения браузера.' :
-      'Файл собран на устройстве. Скачайте до закрытия чата.'}</small>
+      'Файл собран на устройстве. Скачайте копию, чтобы открыть его вне чата.'}</small>
   </div>;
 }
 
