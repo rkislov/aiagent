@@ -1573,7 +1573,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
 <pre><code class="language-bash">sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-dev build-essential bubblewrap libseccomp2 ca-certificates
 </code></pre>
-<p><strong>Шаг 1.</strong> Скачайте <a href="https://github.com/rkislov/aiagent/releases/download/v0.4.0/aiagent-setup.zip" rel="noopener noreferrer" target="_blank">aiagent-setup.zip</a> и распакуйте в домашний каталог. Внутри есть руководство START.html. В результате должен существовать файл <code>~/aiagent/install.sh</code>. Если каталог уже есть, сначала прочитайте <a href="#install--backup" rel="noopener noreferrer">про обновление</a>. Вместо скачивания архива можно получить исходники через Git.</p>
+<p><strong>Шаг 1.</strong> Скачайте <a href="https://github.com/rkislov/aiagent/releases/download/v0.5.0/aiagent-setup.zip" rel="noopener noreferrer" target="_blank">aiagent-setup.zip</a> и распакуйте в домашний каталог. Внутри есть руководство START.html. В результате должен существовать файл <code>~/aiagent/install.sh</code>. Если каталог уже есть, сначала прочитайте <a href="#install--backup" rel="noopener noreferrer">про обновление</a>. Вместо скачивания архива можно получить исходники через Git.</p>
 <pre><code class="language-bash">git clone https://github.com/rkislov/aiagent.git &quot;$HOME/aiagent&quot;
 </code></pre>
 <p><strong>Шаг 2.</strong> Запустите установщик из терминала обычного пользователя.</p>
@@ -1586,13 +1586,13 @@ sudo apt-get install -y python3 python3-venv python3-dev build-essential bubblew
 <p></p>
 <h2 id="install--2-сервер-linux-для-команды" tabindex="-1"><span id="install--server"></span>2. Сервер Linux для команды</h2>
 <p>Рекомендуемый вариант — отдельная машина с Debian 12 или новее, systemd и обычной учётной записью для службы. Войдите под ней по SSH с интерактивным терминалом. Нужны sudo для установки системных пакетов и автозапуска, доступ к APT и Python-пакетам, свободный локальный порт 8081. Установщик не принимает пароль администратора аргументом.</p>
-<p><strong>Шаг 1.</strong> Для установки нужны <a href="https://github.com/rkislov/aiagent/releases/download/v0.4.0/aiagent-setup.tar.gz" rel="noopener noreferrer" target="_blank">архив сервера</a> и <a href="https://github.com/rkislov/aiagent/releases/download/v0.4.0/SHA256SUMS.txt" rel="noopener noreferrer" target="_blank">контрольные суммы</a>. Если на сервере есть curl, выполните этот блок в Bash. Он проверит контрольную сумму перед распаковкой и остановится, если каталог уже существует.</p>
+<p><strong>Шаг 1.</strong> Для установки нужны <a href="https://github.com/rkislov/aiagent/releases/download/v0.5.0/aiagent-setup.tar.gz" rel="noopener noreferrer" target="_blank">архив сервера</a> и <a href="https://github.com/rkislov/aiagent/releases/download/v0.5.0/SHA256SUMS.txt" rel="noopener noreferrer" target="_blank">контрольные суммы</a>. Если на сервере есть curl, выполните этот блок в Bash. Он проверит контрольную сумму перед распаковкой и остановится, если каталог уже существует.</p>
 <pre><code class="language-bash">(
   set -eu
   test ! -e &quot;$HOME/aiagent&quot; || { echo &quot;Каталог ~/aiagent уже существует. См. раздел 11.&quot;; exit 1; }
   work=$(mktemp -d)
   cd &quot;$work&quot;
-  base=https://github.com/rkislov/aiagent/releases/download/v0.4.0
+  base=https://github.com/rkislov/aiagent/releases/download/v0.5.0
   curl -fsSLO &quot;$base/aiagent-setup.tar.gz&quot;
   curl -fsSLO &quot;$base/SHA256SUMS.txt&quot;
   grep &#x27;  aiagent-setup.tar.gz$&#x27; SHA256SUMS.txt | sha256sum -c -
