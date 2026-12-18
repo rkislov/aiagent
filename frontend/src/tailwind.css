@@ -21,4 +21,5 @@
 @import "./auto-routing.css";
 @import "./model-center.css";
 @import "./private-history.css";
+@import "./presentation-profile.css";
 @source "./**/*.{jsx,js}";

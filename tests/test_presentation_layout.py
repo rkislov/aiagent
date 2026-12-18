@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from PIL import Image
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Inches
 
 from superagent.integrations.office import edit_bytes, extract
@@ -38,6 +39,114 @@ def chart_slide(kind):
         'kind': kind, 'categories': ['Март', 'Апрель'], 'unit': '%',
         'series': [{'name': 'Ремонт', 'values': [42, 27.5]}],
     }}
+
+
+def editorial_plan(theme='light'):
+    return design(
+        {'layout':'cover', 'title':'Сервис без очереди', 'subtitle':'Результаты пилота в двух мастерских'},
+        {'layout':'split', 'title':'Заявка больше не ждёт мастера',
+         'points':['Приёмщик фиксирует неисправность вместе с владельцем.',
+                   'Мастер видит историю ремонта до осмотра.',
+                   'Клиент сразу получает время диагностики.']},
+        {'layout':'compare', 'title':'Повторный ввод данных занимал половину приёмки',
+         'points':['До пилота — Мастер переписывал заявку из бумажного журнала. На приёмку уходило 16 минут.',
+                   'После — Приёмщик сразу заполняет электронную карточку. Приёмка занимает 8 минут.'],
+         'notes':'Учебный пример. Сопоставлены одинаковые типы заявок.'},
+        {'layout':'columns', 'title':'У клиентов и мастеров осталось больше времени',
+         'points':['8 минут экономит клиент при сдаче техники', '64% заявок закрываются в день обращения',
+                   '2 дня занимает ремонт с заказом деталей']},
+        {'layout':'timeline', 'title':'Сначала проверим процесс в новой мастерской',
+         'points':['Март — Обучаем приёмщиков и проверяем доступ к заявкам.',
+                   'Апрель — Подключаем одну мастерскую к общей системе.',
+                   'Май — Сравниваем сроки ремонта и число повторных обращений.']},
+        {'layout':'timeline', 'title':'Как пройти путь от заявки до выдачи',
+         'points':['Приёмка — Фиксируем неисправность и контакт для связи.',
+                   'Осмотр — Мастер проверяет устройство и уточняет состав работ.',
+                   'Смета — Владелец подтверждает цену и срок ремонта.',
+                   'Ремонт — Техник меняет детали и проверяет результат.',
+                   'Выдача — Клиент принимает исправное устройство.']},
+        {'layout':'statement', 'title':'Расширим пилот в апреле', 'subtitle':'За оценку результатов отвечает руководитель сервиса.'},
+        theme=theme, accent='#1F4FCB' if theme == 'light' else '#19498F', secondary='#008270',
+    )
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_comparison_timeline_and_metrics_are_native_and_editable(tmp_path, theme):
+    raw = create(tmp_path, editorial_plan(theme))
+    changed = edit_bytes('pptx', raw, {'replace':[{'old':'Март','new':'Июнь','slide':5}]})
+    deck = Presentation(io.BytesIO(changed))
+    assert deck.slides[2].notes_slide.notes_text_frame.text.startswith('Учебный пример')
+    names = [[s.name for s in slide.shapes] for slide in deck.slides]
+    assert names[2].count('Alternative') == names[2].count('Rule') == 2
+    assert names[3].count('Metric') == 3 and 'Number' not in names[3]
+    assert [s.text for s in deck.slides[3].shapes if s.name == 'Metric'] == ['8 минут', '64%', '2 дня']
+    assert 'Июнь' in [s.text for s in deck.slides[4].shapes]
+    for i, count in [(4, 3), (5, 5)]:
+        assert names[i].count('Track') == count - 1
+        assert names[i].count('Milestone') == names[i].count('Node') == count
+        nodes = [s for s in deck.slides[i].shapes if s.name == 'Node']
+        assert len({s.top for s in nodes}) == (1 if count == 3 else 5)
+    for slide in deck.slides:
+        boxes = []
+        for shape in slide.shapes:
+            assert shape.has_text_frame or shape.shape_type == MSO_SHAPE_TYPE.GROUP
+            left, top = shape.left, shape.top
+            right, bottom = left + shape.width, top + shape.height
+            assert 0 <= left < right <= deck.slide_width and 0 <= top < bottom <= deck.slide_height
+            for x, y, x1, y1 in boxes:
+                assert min(right, x1) <= max(left, x) or min(bottom, y1) <= max(top, y)
+            boxes.append((left, top, right, bottom))
+            if shape.has_text_frame and shape.text:
+                font = shape.text_frame.paragraphs[0].font
+                assert font.size.pt >= 16
+                minimum = 7 if theme == 'dark' and shape.name == 'Metric' else 3
+                assert contrast('#'+str(font.color.rgb), '#'+str(slide.background.fill.fore_color.rgb)) >= minimum
+
+
+def test_native_covers_use_distinct_editable_artwork_for_each_scenario(tmp_path):
+    from superagent.core.presentation_profiles import PROFILES
+
+    motifs = set()
+    for profile in PROFILES:
+        payload = design({'layout':'cover', 'title':'Проект', 'subtitle':'Итоги года'},
+                         **{key:profile[key] for key in ('accent', 'secondary', 'theme')})
+        raw = create(tmp_path, payload)
+        assert [entry['value'] for entry in extract('pptx', raw)] == ['', 'Проект', 'Итоги года']
+        deck = Presentation(io.BytesIO(raw))
+        slide = deck.slides[0]
+        group = next(s for s in slide.shapes if s.shape_type == MSO_SHAPE_TYPE.GROUP)
+        assert len({str(s.fill.fore_color.rgb) for s in group.shapes}) >= 2
+        assert all(s.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE for s in group.shapes)
+        assert all(s.left+s.width < group.left for s in slide.shapes if s.has_text_frame and s.text)
+        assert group.left+group.width <= deck.slide_width and group.top+group.height <= deck.slide_height
+        motifs.add(tuple(s.auto_shape_type for s in group.shapes))
+    assert len(motifs) == len(PROFILES)
+
+
+def test_plain_comparison_and_undated_timeline_preserve_all_meaning(tmp_path):
+    points = ['Встретиться в 12:30', 'Отправить отчёт за 2025–2026 годы']
+    raw = create(tmp_path, design(*[{'layout':kind,'title':'План','points':points} for kind in ('compare','timeline')]))
+    deck = Presentation(io.BytesIO(raw))
+    for slide in deck.slides:
+        assert [s.text for s in slide.shapes if s.name == 'Detail'] == points
+    assert [s.text for s in deck.slides[1].shapes if s.name == 'Milestone'] == ['01','02']
+
+
+@pytest.mark.parametrize(('kind','points','extra'), [
+    ('compare',['А'],{}), ('compare',['А','Б','В'],{}), ('timeline',['А'],{}),
+    ('timeline',['А','Б'],{'illustration':'Земля'}), ('compare',['А','Б'],{'source_slide':1}),
+    ('columns',['А','Б','В','Г','Д'],{}),
+])
+def test_exhibit_limits(kind, points, extra):
+    with pytest.raises(ValueError):
+        validate_plan(design({'title':'Этапы','layout':kind,'points':points,**extra}, source_file_id='0'*32))
+
+
+def test_timeline_preflight_rejects_overflow_before_paid_illustrations():
+    with pytest.raises(ValueError, match='слайде 2'):
+        validate_plan(design({'title':'План','layout':'cover','illustration':'Деловой центр'},
+                             {'title':'Ш'*90,'subtitle':'Ш'*155,'layout':'timeline',
+                              'points':[str(i)+'Ш'*89 for i in range(5)]}))
 
 
 @pytest.mark.parametrize('kind', ['bar', 'column', 'line'])

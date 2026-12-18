@@ -237,3 +237,25 @@ def test_word_starters_are_discoverable_and_apply_only_the_chosen_layout(client,
         system = recorder.calls[-1][0][0]['content']
         assert instruction in system
         assert all(f'layout={other}' not in system for other in layouts.values() if other != layout)
+
+
+def test_slide_scenarios_apply_to_the_current_chat_turn_only(client, recorder):
+    from superagent.core.presentation_profiles import PROFILES
+
+    catalog = {g['name']: g for g in client.get('/api/workspace').json()['starter_guides']}
+    assert {p['id'] for p in PROFILES} == {'executive', 'training', 'story', 'data', 'pitch', 'creative'}
+    for profile in PROFILES:
+        key = 'starter:slides-' + profile['id']
+        guide = catalog[key]
+        instructions = preview(client, guide)
+        assert profile['direction'] in instructions
+        request = dict(CHAT, message='Как мы проверяли первую партию', session_id=profile['id'])
+        response = client.post('/api/chat', json=dict(
+            request, selected_guides=[key], selected_guide_hashes={key: guide['instruction_hash']}))
+        assert response.is_success, response.text
+        system = recorder.calls[-1][0][0]['content']
+        assert instructions in system
+        assert profile['accent'] in system and profile['secondary'] in system
+    response = client.post('/api/chat', json=dict(request, message='Какие вопросы остались?'))
+    assert response.is_success, response.text
+    assert instructions not in recorder.calls[-1][0][0]['content']

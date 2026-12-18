@@ -1,8 +1,8 @@
 // Only the user's task determines the output format. Never infer it from a file or model reply.
 const slide = /^(?:слайд(?:а|ов|ы|ам|ами|ах|е|у|ом)?|slides?)$/;
 const deck = /^(?:презентаци(?:я|ю|и|ей|й|ями|ям|ях)|пптх|п(?:ове|ау)рпоинте?|pptx?|powerpoint|presentations?|decks?)$/;
-const create = /^(?:сдела(?:й|ть|йте)|созда(?:й|ть|йте)|состав(?:ь|ить|ьте)|напиш(?:и|ите)|собер(?:и|ите)|собрать|подготов(?:ь|ить|ьте)|сгенерир(?:уй|уйте|овать)|сформир(?:уй|уйте|овать)|нуж(?:на|ны|ен|но)|хочу|make|create|build|prepare|generate|produce|design|write|need|want)$/;
-const convert = /^(?:(?:передела|оформ|переоформ|переработа|обнов|пересобер|сохран|остав|перевед|преврат|адаптиру|сконвертиру|экспортиру|преобразу|выда|отда|да|пришл|отправ|прилож|сократ|улучш|редактиру|отредактиру|доработа)(?:й|йте|и|ите|ь|ьте|ть|ить)|save|export|convert|turn|rework|remake|revise|update|edit|preserve|keep|shorten|redesign|format|reformat|send|attach|give|provide|deliver|return)$/;
+const create = /^(?:сдела(?:й|ть|йте)|созда(?:й|ть|йте)|состав(?:ь|ить|ьте)|напиш(?:и|ите)|собер(?:и|ите)|собрать|подготов(?:ь|ить|ьте)|сгенерир(?:уй|уйте|овать)|сформир(?:уй|уйте|овать)|нуж(?:на|ны|ен|но)|хочу|нарису(?:й|йте)|сверста(?:й|йте)|make|create|build|prepare|generate|produce|design|write|need|want)$/;
+const convert = /^(?:(?:верн|передела|оформ|переоформ|переработа|обнов|пересобер|сохран|остав|перевед|преврат|адаптиру|сконвертиру|экспортиру|преобразу|выда|отда|да|пришл|отправ|прилож|сократ|улучш|редактиру|отредактиру|доработа)(?:й|йте|и|ите|ь|ьте|ть|ить)|save|export|convert|turn|rework|remake|revise|update|edit|preserve|keep|shorten|redesign|format|reformat|send|attach|give|provide|deliver|return)$/;
 const prose = /^(?:анализ|разбор|проверку|рецензию|обзор|резюме|конспект|выводы|список|сводку|план|текст|структуру|сценарий|скрипт|код|инструкцию|отчет|таблицу|summary|review|analysis|outline|script|code|instructions|plan)$/;
 const numbers = new Map();
 for (const [value, words] of [
@@ -55,6 +55,12 @@ export function requestedDeck(task, sourceCount = 0) {
   const words = text.match(/[а-яa-z0-9]+/g) || [];
   const isFormat = w => deck.test(w) || slide.test(w);
   if (!words.some(isFormat)) return null;
+  // A short brief may start with the deliverable rather than a verb.
+  if (/^\s*(?:презентация|pptx|powerpoint|presentation)\s+(?:на|из|of)\s+/u.test(text)
+      && !/[?？]/.test(text)) {
+    const count = slideCount(words, text);
+    if (count != null) return {count};
+  }
   for (let i = 0; i < words.length; i++) {
     const action = words[i];
     if (!create.test(action) && !convert.test(action)) continue;

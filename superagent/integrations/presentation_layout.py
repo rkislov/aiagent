@@ -1,6 +1,7 @@
 """Measure editable PowerPoint text before committing space to each exhibit."""
 
 import io
+import math
 import re
 from decimal import Decimal
 from functools import lru_cache
@@ -8,7 +9,9 @@ from functools import lru_cache
 from PIL import Image, ImageFont, ImageOps
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION, XL_MARKER_STYLE
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_AUTO_SIZE, MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
 
@@ -193,12 +196,110 @@ def _paragraphs(item):
     return points[0], points[1], list(filter(None, points[2:]))
 
 
+def _mark(shapes, name, kind, x, y, width, height, color):
+    shape = shapes.add_shape(kind, Inches(x), Inches(y), Inches(width), Inches(height))
+    shape.name = name
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = rgb(color)
+    shape.line.fill.background()
+    # Avoid theme shadows on small markers in PowerPoint and Impress.
+    style = shape.element.find(qn('p:style'))
+    if style is not None:
+        shape.element.remove(style)
+    return shape
+
+
+def _artwork(slide, scenario, colors):
+    """Keep the cover illustration editable as a single native group."""
+    group = slide.shapes.add_group_shape()
+    group.name = 'Cover motif'
+    x, y, side = WIDTH-MARGIN-4.1, (HEIGHT-4.1)/2, 4.1
+
+    def mark(kind, dx, dy, w, h, tone):
+        return _mark(group.shapes, 'Accent', kind, x+dx, y+dy, w, h, mix(*colors, tone))
+
+    rect, dot = MSO_SHAPE.RECTANGLE, MSO_SHAPE.OVAL
+    if scenario == 'data':
+        # Abstract texture only, with no axis, legend or invented values.
+        pitch = side / 7
+        for i in range(7):
+            for j in range(7):
+                t = (1 + math.cos(math.hypot(i-1, j-5) * 1.05)) / 2
+                d = .13 + .39*t
+                mark(dot, pitch*(i+.5)-d/2, pitch*(j+.5)-d/2, d, d, t)
+    elif scenario == 'creative':
+        for i in range(4):
+            for j in range(4):
+                turn = i % 2 == j % 2
+                tile = mark(MSO_SHAPE.RIGHT_TRIANGLE, i*1.04, j*1.04, .98, .98, (i+j)/6)
+                tile.rotation = 90 * (2*(j % 2) + int(turn))
+    elif scenario == 'training':
+        mark(dot, 0, 0, 1.97, 1.97, 0)
+        mark(MSO_SHAPE.RIGHT_TRIANGLE, 2.13, 0, 1.97, 1.97, 1)
+        mark(rect, 0, 2.13, 1.97, 1.97, .44)
+        mark(dot, 2.13, 2.13, 1.97, 1.97, 1)
+    elif scenario == 'story':
+        mark(dot, .72, 0, 2.66, 2.66, 0)
+        for i in range(9):
+            mark(rect, .17*i, 2.78+.15*i, side-.34*i, .115-.008*i, .35+.08*i)
+    elif scenario == 'pitch':
+        for i in range(15):
+            t = i / 14
+            start = 1.34*math.sin(math.pi*t)
+            mark(rect, start, i*.276, side-start-1.6*t, .225, t)
+    else:
+        for i in range(21):
+            t = i / 20
+            top = .64 * (1 + math.sin(4.6*t + .74))
+            bottom = side - .64 * (1 + math.sin(4.6*t + 1.97))
+            mark(rect, i*.197, top, .158, bottom-top, t)
+
+
+def cover(slide, design, item, ink, muted, colors):
+    from superagent.core.presentation_profiles import PROFILES, profile_for
+
+    title, subtitle, points = _paragraphs(item)
+    width = CONTENT - 4.7
+    for size in range(60, 31, -2):
+        head = text_height(title, width, size, True)
+        sub_size = max(17, min(23, size // 2))
+        sub = text_height(subtitle, width, sub_size)
+        details = [text_height(p, width-.34, 18) for p in points]
+        height = head + (.26 + sub if subtitle else 0) + sum(h + .18 for h in details)
+        if height <= HEIGHT - 1.65:
+            break
+    else:
+        return False
+    y = (HEIGHT - height) / 2
+    label(slide, 'Title', title, MARGIN, y, width, head, size, ink, bold=True)
+    label(slide, 'Subtitle', subtitle, MARGIN, y+head+.26, width, sub, sub_size, muted)
+    row_y = y + head + (.26 + sub if subtitle else 0)
+    for point, h in zip(points, details):
+        label(slide, 'Point', point, MARGIN, row_y+.18, width, h, 18, ink, bullet=colors[0])
+        row_y += h+.18
+    _mark(slide.shapes, 'Cover key', MSO_SHAPE.RECTANGLE, MARGIN, y-.3, .88, .082, colors[0])
+    _mark(slide.shapes, 'Cover key', MSO_SHAPE.RECTANGLE, MARGIN+.98, y-.3, .31, .082, colors[1])
+    # A model may use the recommended colors or a custom brand palette.
+    palette = (design.accent.upper(), design.secondary.upper())
+    style = next((p for p in PROFILES if (p['accent'], p['secondary']) == palette), None)
+    style = style or profile_for(f'{design.topic} {title} {design.style}')
+    _artwork(slide, style['id'], colors)
+    return True
+
+
 def story(slide, item, x, width, ink, accent, *, hero=False, height=HEIGHT):
     title, subtitle, points = _paragraphs(item)
     # Choose the largest type scale that fits the real content. Preserve every
     # point at the same size, with a second layout for dense illustrated slides.
-    for scale in range(12):
-        ts = max(25, (47 if hero else 36) - scale * 2)
+    title_size = 47 if hero else 36
+    if hero and len(title) < 33 and not points:
+        # A compact headline gets display type, but avoid reserving an
+        # extra line for the last short word if a small reduction fits it.
+        title_size = 62
+        while title_size > 47 and lines(title, width, title_size, True) > 1:
+            title_size -= 1
+    for scale in range(20):
+        ts = max(25, title_size - scale * 2)
         ss = max(16, 23 - scale)
         ps = max(16, 22 - scale)
         heights = [text_height(title, width, ts, True), text_height(subtitle, width, ss)]
@@ -240,11 +341,154 @@ def heading_height(item, slide=None, ink=None, muted=None):
     return y + .34
 
 
+def _entry(point):
+    # Split an explicit heading only. Keep URLs, numeric ranges and times intact.
+    point = ' '.join(point.split())
+    match = re.fullmatch(r'(.{1,32}?)(?:\s+[—–-]\s+|:\s+)(.+)', point)
+    return match.groups() if match else ('', point)
+
+
+def split_text(slide, item, ink, muted, accent, bg):
+    """Without artwork, give the conclusion its own column opposite the evidence."""
+    title, subtitle, points = _paragraphs(item)
+    if len(points) < 2:
+        return False
+    left = CONTENT * .42
+    right = CONTENT - left - .62
+    for step in range(9):
+        ts, ps, ss = 42 - step * 2, max(17, 23 - step), max(16, 20 - step)
+        head = text_height(title, left, ts, True)
+        sub = text_height(subtitle, left, ss)
+        heights = [text_height(point, right - .34, ps) for point in points]
+        body = sum(heights) + .38 * (len(points) - 1)
+        if max(head + .22 + sub, body) <= HEIGHT - 1.3:
+            break
+    else:
+        return False
+    y = (HEIGHT - head - .22 - sub) * .46
+    label(slide, 'Title', title, MARGIN, y, left, head, ts, readable(accent, bg), bold=True)
+    label(slide, 'Subtitle', subtitle, MARGIN, y+head+.22, left, sub, ss, muted)
+    y = (HEIGHT - body) * .46
+    for point, h in zip(points, heights):
+        label(slide, 'Point', point, MARGIN + left + .62, y, right, h, ps, ink, bullet=accent)
+        y += h + .38
+    return True
+
+
+def _across(entries, top, timeline):
+    """Align the baselines across alternatives or milestones, even with wrapped headings."""
+    count = len(entries)
+    gap = .4 if timeline else .82
+    width = (CONTENT - gap * (count - 1)) / count
+    available = HEIGHT - top - .55
+    body_start = 22 if timeline else (25 if entries[0][0] else 31)
+    for step in range(16):
+        title_size = max(18, (31 if timeline else 38) - step * 2)
+        body_size = max(16, body_start - step)
+        heading = max(text_height(name, width, title_size, True) for name, _ in entries)
+        body = max(text_height(text, width, body_size) for _, text in entries)
+        if heading + body + .55 > available:
+            continue
+        if timeline and (heading > 1.15 or body > 2.45):
+            # Long milestones are easier to scan in rows than in narrow columns.
+            return
+        y = top + (available - heading - body - .55) * .43
+        parts = []
+        for i, (name, text) in enumerate(entries):
+            x = MARGIN + (width + gap) * i
+            kind = 'Milestone' if timeline else 'Alternative'
+            pigment = i % 2
+            if name:
+                parts.append((kind, name, x, y, width, heading, title_size, pigment))
+            line = y + heading + .16
+            if timeline:
+                parts.append(('Node', '', x, line, .16, .16, 0, pigment))
+                if i < count - 1:
+                    parts.append(('Track', '', x + .22, line + .067, width + gap - .28, .026, 0, pigment))
+            else:
+                parts.append(('Rule', '', x, line, width, .055, 0, pigment))
+            parts.append(('Detail', text, x, y + heading + .55, width, body, body_size, None))
+        return parts
+
+
+def _down(entries, top):
+    available = HEIGHT - top - .5
+    for size in range(23, 15, -1):
+        for share in (.21, .29, .37):
+            first = CONTENT * share
+            second = CONTENT - first - .72
+            heights = [max(text_height(name, first, size, True), text_height(text, second, size))
+                       for name, text in entries]
+            free = available - sum(heights)
+            if free < .12 * (len(entries) - 1):
+                continue
+            gap = min(.55, free / (len(entries) - 1))
+            y = top + (free - gap * (len(entries) - 1)) * .42
+            parts = []
+            for i, ((name, text), h) in enumerate(zip(entries, heights)):
+                pigment = i % 2
+                x, center = MARGIN + first + .28, y + size * .59 / 72
+                parts.append(('Milestone', name, MARGIN, y, first, h, size, pigment))
+                parts.append(('Node', '', x, center - .08, .16, .16, 0, pigment))
+                if i < len(entries) - 1:
+                    parts.append(('Track', '', x + .067, center + .12, .026, h + gap - .24, 0, pigment))
+                parts.append(('Detail', text, MARGIN + first + .72, y, second, h, size, None))
+                y += h + gap
+            return parts
+
+
+def exhibit_geometry(item, top, index):
+    """Preflight and drawing use the same positions and minimum font sizes."""
+    timeline = item.layout == 'timeline'
+    entries = [_entry(point) for point in item.points]
+    if not all(name for name, _ in entries):
+        # No invented dates, categories or labels for unstructured text.
+        entries = [(f'{i:02}' if timeline else '', text) for i, text in enumerate(item.points, 1)]
+    parts = _across(entries, top, timeline) if len(entries) < 5 else None
+    if not parts and timeline:
+        parts = _down(entries, top)
+    if not parts:
+        raise ValueError(f'На слайде {index} слишком много текста. Сократите подписи или перенесите детали в заметки.')
+    return parts
+
+
+def exhibit(slide, item, top, index, ink, colors, bg):
+    for role, text, x, y, width, height, size, pigment in exhibit_geometry(item, top, index):
+        color = colors[pigment] if pigment is not None else ink
+        if text:
+            label(slide, role, text, x, y, width, height, size, readable(color, bg), bold=pigment is not None)
+            continue
+        kind = MSO_SHAPE.OVAL if role == 'Node' else MSO_SHAPE.RECTANGLE
+        _mark(slide.shapes, role, kind, x, y, width, height, mix(bg, color, .52) if role == 'Track' else color)
+
+
+_METRIC = re.compile(
+    r'^([+−-]?\d+(?:\s\d{3})*(?:[.,]\d+)?\s*(?:[%₽€$×]|км|кг|дней|дня|день|час(?:а|ов)?|минут[ыау]?|секунд[ыау]?|'
+    r'(?:млрд|млн|тыс\.)(?:\s*(?:[₽€$]|руб\.))?))\s+(.+)$',
+    re.I,
+)
+
+
 def columns(slide, item, ink, colors, top):
     _, _, points = _paragraphs(item)
     count = len(points)
     width = (CONTENT - .42 * (count - 1)) / count
     space = HEIGHT - top - .66
+    metrics = [_METRIC.fullmatch(point) for point in points]
+    if all(metrics):
+        for size in range(46, 26, -2):
+            caption_size = max(17, size // 2)
+            number_h = text_height('0', width, size, True)
+            height = max(text_height(m[2], width, caption_size) for m in metrics)
+            total = number_h + .16 + height
+            if total > space or any(lines(m[1], width, size, True) != 1 for m in metrics):
+                continue
+            y = top + (space-total)*.42
+            for i, metric in enumerate(metrics):
+                x = MARGIN + (width+.42)*i
+                label(slide, 'Metric', metric[1], x, y, width, number_h, size, colors[i % 2], bold=True)
+                label(slide, 'Point', metric[2], x, y+number_h+.16, width, height, caption_size, ink)
+            return
     size = 24
     while size > 17 and max(text_height(p, width, size) for p in points) + .98 > space:
         size -= 1
@@ -266,8 +510,9 @@ def render(deck, design, item, data, index):
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     dark = design.theme == 'dark'
     hero = item.layout in ('cover', 'statement')
+    graphic_cover = item.layout == 'cover' and not data and len(_paragraphs(item)[2]) <= 2
     bg = mix(INK if dark else WHITE, design.accent, .08 if dark else .028)
-    if hero:
+    if hero and not graphic_cover:
         bg = design.accent if item.layout == 'cover' else design.secondary
     ink = readable(WHITE if dark else INK, bg, 7)
     muted = readable(mix(ink, bg, .23), bg)
@@ -277,14 +522,21 @@ def render(deck, design, item, data, index):
                         key=lambda c: sum(abs(a-b) for a,b in zip(rgb(c), rgb(colors[0]))))
     slide.background.fill.solid()
     slide.background.fill.fore_color.rgb = rgb(bg)
-    if item.chart or item.table:
+    if graphic_cover:
+        if not cover(slide, design, item, ink, muted, colors):
+            if not story(slide, item, MARGIN, CONTENT, ink, colors[1], hero=True):
+                raise ValueError(f'На слайде {index} слишком много текста. Перенесите подробности в заметки.')
+    elif item.layout in ('timeline', 'compare'):
+        exhibit(slide, item, heading_height(item, slide, ink, muted), index, ink, colors, bg)
+    elif item.chart or item.table:
         top = heading_height(item, slide, ink, muted)
         if item.chart:
             chart(slide, item.chart, top, ink, bg, colors)
         else:
             table(slide, item.table, top, ink, bg, colors[0])
     elif item.layout == 'columns' and len(_paragraphs(item)[2]) >= 2:
-        columns(slide, item, ink, colors, heading_height(item, slide, ink, muted))
+        emphasis = [readable(c, bg, 7 if dark else 4.5) for c in colors]
+        columns(slide, item, ink, emphasis, heading_height(item, slide, ink, muted))
     elif (data and item.source_slide and data[1] >= 2.0 and
           story(slide, item, MARGIN, CONTENT, ink, colors[1], hero=hero,
                 height=HEIGHT - min(CONTENT/data[1], 3.8) - .55)):
@@ -309,7 +561,8 @@ def render(deck, design, item, data, index):
                     step = height / len(points)
                     label(slide, 'Point', point, MARGIN, top + i*step, CONTENT-4.5, step, 17, ink, bullet=colors[1])
         else:
-            if not story(slide, item, MARGIN, CONTENT-.25, ink, colors[1], hero=hero):
+            fits = item.layout == 'split' and split_text(slide, item, ink, muted, colors[0], bg)
+            if not fits and not story(slide, item, MARGIN, CONTENT-.25, ink, colors[1], hero=hero):
                 raise ValueError(f'На слайде {index} слишком много текста. Перенесите подробности в заметки.')
     if item.notes:
         slide.notes_slide.notes_text_frame.text = item.notes

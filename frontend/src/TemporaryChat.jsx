@@ -1,6 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
+import PresentationProfile from './PresentationProfile';
+import {isPresentationTask, presentationTask} from './presentation-profiles';
 import {PrivateDeck} from './PrivateAnswer';
 import {turnValues} from './private-chunks';
 import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB} from './officeUpload';
@@ -21,6 +23,10 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   const [inheritedTrust]=useState(!!initialRouting?.trusted_only);
   const [failover,setFailover]=useState(initialRouting?.failover!==false);
   const [privacy,setPrivacy]=useState(initialPrivate);
+  const [profile,setProfile]=useState('auto');
+  const offerProfile=privacy && (files.length>0 || isPresentationTask(text));
+  const task=offerProfile && profile!=='auto' ? presentationTask(text.trim(),profile) : text;
+  useEffect(()=>{if(!offerProfile)setProfile('auto');},[offerProfile]);
   const routing=selection?.startsWith('auto/')?{
     priority:selection.slice(5),trusted_only:privacy||inheritedTrust,failover
   }:null;
@@ -33,7 +39,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
   ])),[history]);
   const serverMask=privacy&&!localOnly&&!!connection?.connection;
   const withoutFiles=privacy && (!!files.length || history.slice(-20).some(turn=>turn.documents.length));
-  const estimate=busy?0:estimateTokens({draft:text,context,files,serverMask,withoutFiles});
+  const estimate=busy?0:estimateTokens({draft:task,context,files,serverMask,withoutFiles});
   const target=localOnly ? (models.length?'Локально':null) : connection?.localModel || connection?.model;
   const close=useRef(onClose);
   close.current=onClose;
@@ -122,10 +128,10 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
         total+=part.size??part.text.length;
         if(!privacy&&total>100000)throw Error('Для документов больше 100 000 знаков откройте временный чат с обезличиванием.');
       }
-      const prompt=privacy?[text,...docs]:text+docs.join('');
+      const prompt=privacy?[task,...docs]:text+docs.join('');
       let answer, restoration, protectedValues, deck;
       if(privacy){
-        const result=await privateChat({api,run,task:text,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
+        const result=await privateChat({api,run,task,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
           onProtectedValues:values=>{protectedValues=values;},
           context:prior.flatMap((v,i)=>[i%2?'\n\nОтвет\n':'\n\nВопрос\n',...[v].flat()]),
@@ -140,12 +146,12 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       }
       signal.throwIfAborted();
       if(Date.now()>=expires)return end();
-      setHistory(old=>[...old,{text,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,deck,routing:receipt}]);
-      setText('');setFiles([]);
+      setHistory(old=>[...old,{text:task,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,deck,routing:receipt}]);
+      setText('');setFiles([]);setProfile('auto');
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
   }
-  const disabled=budget.blocked||busy||!text.trim()||!model||!models.length||(privacy&&!target)||(requiredPrivacy&&!localOnly&&!!connection?.localModel);
+  const disabled=budget.blocked||busy||!task.trim()||!model||!models.length||(privacy&&!target)||(requiredPrivacy&&!localOnly&&!!connection?.localModel);
   return <dialog ref={dialog} className="temp-chat" aria-label="Временный чат" onCancel={e=>{e.preventDefault();end();}}
     onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();add(e.dataTransfer.files);}}>
     <header>
@@ -180,6 +186,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       <div className="temp-input">
         {!!files.length&&<div className="temp-files">{files.map((f,i)=><button type="button" disabled={busy} key={i}
           onClick={()=>setFiles(files.filter((_,k)=>k!==i))}>{f.name}<X size={14}/></button>)}</div>}
+        {offerProfile&&<PresentationProfile value={profile} choose={setProfile} disabled={busy}/>}
         <textarea autoFocus spellCheck={false} aria-label="Временное сообщение" placeholder="Напишите сообщение или перетащите файл…"
           rows={2} maxLength={100000} disabled={busy} value={text} onChange={e=>setText(e.target.value)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!disabled)e.currentTarget.form.requestSubmit();}}}/>

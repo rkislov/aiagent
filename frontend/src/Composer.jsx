@@ -6,6 +6,8 @@ import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
 import ChatFolderPicker, {ChatFolderChips} from './ChatFolderPicker';
 import ComposerTools from './ComposerTools';
+import PresentationProfile from './PresentationProfile';
+import {isPresentationTask, presentationTask} from './presentation-profiles.js';
 import {offerGitWeb} from './git-repository';
 import GuideChips from './GuideChips';
 import {maxGuides} from './agent-mention';
@@ -37,7 +39,7 @@ const noFiles = [];
 const slideActions = [
  {label:'Обновить дизайн',Icon:Palette,
   task:'Прочитай презентацию и собери отдельную копию PPTX в новом оформлении. Сохрани ключевые выводы, цифры, единицы измерения и источники. Подбери палитру по теме. Используй подходящие иллюстрации из исходника. На каждом слайде раскрой одну мысль, подробности перенеси в заметки.'},
- {label:'Сократить текст',Icon:TextSelect,
+ {label:'Сократить текст',Icon:TextSelect,editsOnly:true,
   task:'Сократи текст на слайдах презентации. Убери повторы и общие фразы, сохрани смысл, факты, оговорки, цифры и источники. Внеси точечные замены с сохранением исходной вёрстки и верни отдельный файл PPTX.'},
 ];
 
@@ -114,11 +116,14 @@ function AudioProgress({progress, onStop}) {
 export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
+ const slideGuide=selectedGuides.some(item=>item.name.startsWith('starter:slides-'));
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
  function addGuide(name) {
    const guide=guides.find(item=>item.name===name);
    if(!guide||privateMode||selectedGuides.length>=maxGuides||selectedGuides.some(item=>item.name===name))return false;
-   setSelectedGuides([...selectedGuides,guide]);
+   const others=name.startsWith('starter:slides-')
+     ?selectedGuides.filter(item=>!item.name.startsWith('starter:slides-')):selectedGuides;
+   setSelectedGuides([...others,guide]);
    return true;
  }
  const [images,setImages]=useState(()=>initialFiles.filter(isImageFile));
@@ -134,7 +139,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
  const [wordChoice,setWordReport]=useState(null);
  const hasSlides=files.some(file=>privateMode ? /\.(?:pptx?|ppsx?|potx?|odp|otp|fodp)$/i.test(file.name) : /\.pptx$/i.test(file.name));
- const wordReport=wordChoice??defaultWordReport(files);
+ const [profile,setProfile]=useState('auto');
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
@@ -178,6 +183,20 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const dictating=voice!=='idle';
  const draft=appendDictation(input,preview);
  const team=allowTeam&&teamEnabled;
+ const typed=!!input.trim(), attachments=files.length+images.length;
+ const requestedDeck=React.useMemo(()=>isPresentationTask(input),[input]);
+ const offerProfile=!busy&&!enqueue&&!temporary&&!team&&!slideGuide&&!artifactKind&&slashQuery(input)===null&&
+   (attachments>0||requestedDeck);
+ const makeDeck=offerProfile&&profile!=='auto';
+ const wordReport=!privateMode&&!makeDeck&&(wordChoice??(!slideGuide&&!requestedDeck&&defaultWordReport(files)));
+ // A profile belongs to this draft only, even when private files stay pinned.
+ const lastDraft=useRef({});
+ useLayoutEffect(()=>{
+  const prev=lastDraft.current;
+  if(!offerProfile||prev.privateMode!==privateMode||prev.localOnly!==localOnly||
+    (prev.typed&&!typed)||(prev.requestedDeck&&!requestedDeck)||prev.attachments>attachments)setProfile('auto');
+  lastDraft.current={typed,requestedDeck,attachments,privateMode,localOnly};
+ },[offerProfile,typed,requestedDeck,attachments,privateMode,localOnly]);
  const activeAgent=!privateMode&&availableAgents.find(item=>item.name===agent?.name);
  const toolsDisabled=busy||loading||dictating||clarifying;
  const assistant=useAgentPicker({
@@ -215,7 +234,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const teamBlocked=team&&(!contract||!!images.length||routing?.trusted_only||(!routing&&agent?.model?.startsWith('demo:')));
  const serverMask=privateMode&&!localOnly&&!!privacyConnection?.connection;
  const withoutFiles=privateMode&&files.length>0;
- const estimate=busy&&!enqueue?0:estimateTokens({draft,context,serverMask,withoutFiles,files:enqueue?[]:files,
+ const outputDraft=React.useMemo(()=>makeDeck?presentationTask(draft.trim(),profile):draft,[draft,makeDeck,profile]);
+ const estimate=busy&&!enqueue?0:estimateTokens({draft:outputDraft,context,serverMask,withoutFiles,files:enqueue?[]:files,
   guides:enqueue||privateMode?[]:selectedGuides,
   photos:enqueue?0:images.length,contract:!enqueue&&team&&contract});
  useEffect(()=>{
@@ -395,15 +415,22 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
   if(budget.blocked||privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
-  if(input.trim().length>100000){
+  const prompt=makeDeck?outputDraft:input.trim();
+  if(prompt.length>100000){
    reportError(Error('В сообщении больше 100 000 символов. Скачайте расшифровку в TXT и прикрепите как документ или отправьте текст по частям.'));
    return;
   }
-  const task=input.trim()||(team?'Проверь договор и сверь приложения.':
+  const task=prompt||(team?'Проверь договор и сверь приложения.':
     privateMode&&files.length&&files.every(isImageFile)?'Прочитай текст на прикреплённых фотографиях.':
     files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
+  setProfile('auto');
   if(await send(task,{images,currentWeb:web,files,artifactKind,wordReport:!artifactKind&&files.length>0&&wordReport,
-    team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
+    team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false){
+    // The ordinary sender restores its task on cancellation before acceptance.
+    // Keep only the user's original draft, and never replace newly typed text.
+    if(makeDeck&&!privateMode)setInput(current=>current===task?input:current);
+    return;
+  }
   setFormat(null);setSelectedGuides([]);
   clearRecordings();
   if(!privateMode)setOrdinaryFiles([]);
@@ -436,14 +463,17 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
       if(initialFiles.some(f=>f.id===file.id))onRemoveInitial?.(file.id);
     }}><X size={14}/></button>
    </span>)}
-   {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} onChange={event=>setWordReport(event.target.checked)}/>Ответ в Word</label>}
+   {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} disabled={locked}
+     onChange={event=>{setWordReport(event.target.checked);if(event.target.checked)setProfile('auto');}}/>Ответ в Word</label>}
    {!draft.trim()&&(privateMode||(!artifactKind&&!team&&files.length===1&&hasSlides))&&
     <div role="group" aria-label="Действия с презентацией" className="slide-actions">
      {(privateMode ? [{label:hasSlides?'Переоформить PPTX':'Создать PPTX',Icon:Palette,
        task:hasSlides?'Переоформи презентацию в PPTX. Сохрани количество и порядок слайдов, выводы и ключевые показатели.':
          'Собери презентацию PowerPoint по вложениям. Выдели главные выводы и подтверждающие их цифры.'}] :
-       slideActions).map(({label,Icon,task})=><button type="button" key={label} disabled={locked||dictating}
+       slideActions).map(({label,Icon,task,editsOnly})=><button type="button" key={label} disabled={locked||dictating}
        title={task} onClick={()=>{
+        if(editsOnly)setProfile('auto');
+        if(!privateMode)setWordReport(null);
         setInput(task);
         requestAnimationFrame(()=>messageField.current?.focus());
        }}><Icon size={15} aria-hidden="true"/>{label}</button>)}
@@ -511,6 +541,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    {team&&!enqueue&&<button type="button" disabled={locked} aria-label="Выключить командную проверку" onClick={()=>setTeam(false)}>
     <UsersRound size={14}/>Команда<X size={13}/></button>}
   </div>}
+  {offerProfile&&<PresentationProfile value={profile} choose={setProfile} disabled={locked}/>}
   {assistant.content}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
@@ -519,6 +550,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;
+    if(e.key==='Escape'&&makeDeck){e.preventDefault();setProfile('auto');return;}
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();submit();}
    }}/>
   {enqueue&&(input.trim()||clarifying)&&<div className="queue-actions">

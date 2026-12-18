@@ -84,7 +84,11 @@ def slide_entries(slide, number):
     count = 0
     for index, shape in enumerate(iter_shapes(slide.shapes), 1):
         if shape.has_text_frame:
-            yield f'{path}/text/{index}', shape.text
+            # Native accents and timeline nodes have a text frame even when
+            # empty. Preserve each real shape's index without paging through art.
+            text = shape.text
+            if text.strip():
+                yield f'{path}/text/{index}', text
         elif shape.has_table:
             for r, row in enumerate(shape.table.rows, 1):
                 for c, cell in enumerate(row.cells, 1):

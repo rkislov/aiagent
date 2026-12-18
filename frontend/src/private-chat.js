@@ -3,7 +3,8 @@ import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {readPrivateText} from './private-text.js';
 import {prepareParts, analyzeParts} from './private-chunks.js';
 import {restorePrivate} from './private-restore.js';
-import {deckPlan, deckInstruction, makePowerPoint} from './private-powerpoint.js';
+import {presentationBrief} from './presentation-profiles.js';
+import {deckPlan, deckInstruction, deckAnswer, makePowerPoint} from './private-powerpoint.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
 import {officeText} from './private-office.js';
@@ -150,6 +151,9 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   signal.throwIfAborted();
   // Reuse only validated document annotations from this exact trusted connection.
   // Always detect the new question and generate a fresh set of replacement tokens.
+  const plan = deckPlan(task, extracted);
+  // Keep the entire private question allowance for the user's own text.
+  if (plan) task = presentationBrief(task);
   const reuse = pinned && files.length && server && !context.length;
   const previous = reuse && pinned.annotations?.connection === settings.connection
     ? pinned.annotations.blocks : null;
@@ -168,7 +172,6 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
     return data.entities;
   } : undefined;
   const redactor = settings.model || settings.localModel || 'браузер';
-  const plan = deckPlan(task, extracted);
   const prepared = await prepareParts({
     request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
@@ -205,16 +208,17 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
     run.id = null;
     return answer;
   }
-  const answer=await analyzeParts(prepared,runModel,signal,
+  const rawAnswer=await analyzeParts(prepared,runModel,signal,
     label=>stage('2/3 · '+(plan?'Презентация · ':'')+label+' · '+(routing?'Авто':model)));
   signal.throwIfAborted();
+  const {text:answer, layouts} = plan ? deckAnswer(rawAnswer) : {text:rawAnswer};
   if (localOnly) stage('3/3 · Восстанавливаю данные в браузере');
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
   signal.throwIfAborted();
   if (plan) {
     stage('3/3 · Собираю PowerPoint на устройстве');
-    result.deck = await makePowerPoint(plan, answer, draft, signal);
+    result.deck = await makePowerPoint(plan, answer, draft, signal, layouts);
     signal.throwIfAborted();
   }
   // Temporary chat re-masks previous turns, including hidden Word links.

@@ -1,10 +1,14 @@
 import {parseDeck, requestedDeck} from './private-deck.js';
+import {presentationBrief, profileFor, profiles} from './presentation-profiles.js';
 
-// Only a count from consecutive headings may enter the formatting instruction.
-// Neither filenames nor the original prompt belong in this prefix.
+// Only a trusted profile ID and the count may affect the formatting instruction.
+// The request and filenames must never be copied into this unmasked prefix.
 export function deckPlan(task, documents) {
-  const plan = requestedDeck(task);
-  if (!plan || plan.count || documents.length !== 1) return plan;
+  const brief = presentationBrief(task);
+  const plan = requestedDeck(brief);
+  if (!plan) return null;
+  plan.style = profileFor(task).id;
+  if (plan.count || documents.length !== 1) return plan;
   const document = documents[0];
   let count = 0;
   for (const text of document.blocks || [document.text]) {
@@ -13,24 +17,53 @@ export function deckPlan(task, documents) {
       count++;
     }
   }
-  return count ? requestedDeck(task, count) : plan;
+  if (count) plan.count = requestedDeck(brief, count).count;
+  return plan;
 }
 
 export function deckInstruction(plan) {
   if (!plan) return '';
+  const profile = profiles.find(p => p.id === plan.style) ?? profiles[0];
   return 'Браузер соберёт и прикрепит редактируемый PowerPoint из твоего текста. '
     + (plan.count ? 'Число слайдов должно быть ровно ' + plan.count + '. Соблюдай заданную последовательность. ' :
       'Выбери количество слайдов по задаче, сохрани структуру исходных слайдов, если они заданы. ')
-    + 'Верни только содержимое слайдов в Markdown, без вводных фраз, пояснений, скриптов и ссылок для скачивания. '
-    + 'Начинай каждый слайд строкой «# Заголовок» до 68 знаков. Затем от 1 до 5 строк формата «- Тезис» до 90 знаков каждая. '
+    + profile.direction + ' Учитывай пожелания автора и заданный порядок. '
+    + (plan.count === 1 ? 'Для одного слайда сразу покажи суть без отдельной обложки. '
+      : 'На обложке дай короткий заголовок и одну фразу о сути. Далее в заголовках формулируй выводы. ')
+    + 'Меняй композицию по смыслу. Для сравнения дай две строки «Вариант — пояснение», '
+    + 'для этапов от двух до пяти строк «Шаг или дата — результат» по порядку. '
+    + 'Для диаграммы одного показателя дай от двух до пяти строк «Категория — число единица» '
+    + 'с одинаковой единицей, без прочих строк. Отдельный важный показатель поставь в начало первого тезиса. '
+    + 'Для главного вывода оставь один сильный аргумент. Убери повторы и общие фразы. '
+    + 'Верни только содержимое слайдов в Markdown, без вводных фраз, пояснений, скриптов, картинок и ссылок для скачивания. '
+    + 'Начинай каждый слайд строкой «# Заголовок» до 68 знаков. Для особого макета добавь после # '
+    + 'одну метку из списка [сравнение], [этапы], [диаграмма], [число], [вывод]. Например, «# [этапы] Как работает сервис». '
+    + 'Затем от 1 до 5 строк формата «- Тезис» до 90 знаков каждая. '
     + 'Между слайдами ставь отдельную строку из трёх дефисов (---). Один вывод на слайд. Приводи конкретные факты, ключевые показатели и единицы измерения из источника. '
     + 'Не придумывай данные. Копируй метки замен дословно.\n\n';
+}
+
+// Decode only known layout hints, before restoring anything from the source.
+// The chat, private history and Word export receive plain Markdown.
+const hints = new Map([
+  ['сравнение', 'compare'], ['этапы', 'timeline'], ['число', 'metric'],
+  ['вывод', 'statement'], ['диаграмма', 'chart'],
+]);
+
+export function deckAnswer(answer) {
+  const layouts = [];
+  const text = answer.replace(/^([ \t]*#{1,6}[ \t]+)(?:\[([а-яё]+)\][ \t]+)?/gimu, (match, prefix, key) => {
+    const layout = hints.get(key?.toLowerCase());
+    layouts.push(layout ?? 'auto');
+    return layout ? prefix : match;
+  });
+  return {text, layouts};
 }
 
 function render(slides, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=1', {type:'module'});
+    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=2', {type:'module'});
     const stop = () => finish(signal.reason);
     function finish(error, bytes) {
       clearTimeout(timer);
@@ -51,14 +84,17 @@ function render(slides, signal) {
   });
 }
 
-export async function makePowerPoint(plan, answer, draft, signal) {
+export async function makePowerPoint(plan, answer, draft, signal, layouts = []) {
   // Parse before replacing placeholders so a restored string containing Markdown
   // can never introduce slide boundaries, formatting, URLs or instructions.
   const pages = parseDeck(answer, plan.count);
-  const slides = pages.map(({title, lines}) => ({
-    title: draft.restore(title),
-    lines: lines.map(line => draft.restore(line)),
-  }));
+  const slides = pages.map(({title, lines}, i) => {
+    const restored = lines.map(line => draft.restore(line));
+    let layout = layouts[i] ?? 'auto';
+    // Never infer numeric data from restored identifiers or undisclosed values.
+    if (layout === 'chart' && restored.some((line, j) => line !== lines[j])) layout = 'text';
+    return {title:draft.restore(title), lines:restored, style:plan.style, layout};
+  });
   try {
     const bytes = await render(slides, signal);
     signal.throwIfAborted();

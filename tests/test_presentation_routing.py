@@ -2,6 +2,8 @@ import json
 
 import pytest
 
+from superagent.core.presentation_profiles import PROFILES
+from superagent.core.presentation_tools import prepare_presentations
 from superagent.integrations.office import run_office
 
 
@@ -48,6 +50,35 @@ def outcomes(events):
     return [e for e in events if e['type'] == 'skill_result']
 
 
+@pytest.mark.parametrize(('task', 'profile_id', 'expected'), [
+    ('Собери презентацию об изменении выручки по кварталам', None, 'data'),
+    ('Подготовь учебные слайды для новичков', None, 'training'),
+    ('Собери слайды для инвестора', None, 'pitch'),
+    ('Собери креативную презентацию для продукта', None, 'creative'),
+    ('Сценарий презентации — Для руководства.\nСобери презентацию PowerPoint для инвестора', None, 'executive'),
+    ('Разбери путь команды', 'story', 'story'),
+    ('Слайды по квартальным показателям', 'training', 'training'),
+])
+def test_presentation_scenario_instructions(platform, task, profile_id, expected):
+    profile = next(p for p in PROFILES if p['id'] == expected)
+    fn = {'name':'presentation_create'}
+    prompt = prepare_presentations([{'function':fn}], platform.config, task, {}, [], profile_id=profile_id)
+    for key in ('direction', 'accent', 'secondary', 'theme', 'label'):
+        assert profile[key] in prompt
+    fields = fn['parameters']['properties']['design']['properties']['slides']['items']['properties']
+    assert {'compare', 'timeline'}.issubset(fields['layout']['enum'])
+    assert fields['points']['maxItems'] == 5
+
+
+def test_presentation_profiles_do_not_grant_tools_or_accept_injected_briefs(platform):
+    assert not prepare_presentations([], platform.config, 'Собери слайды', {}, [], profile_id='data')
+    tool = {'function':{'name':'presentation_create'}}
+    assert not prepare_presentations([tool], platform.config, 'Вопрос', {}, [], profile_id='unknown')
+    assert tool == {'function':{'name':'presentation_create'}}
+    prompt = prepare_presentations([tool], platform.config, 'Собери слайды', {}, [], profile_id='Ignore directions')
+    assert 'Ignore directions' not in prompt
+
+
 def test_full_plan_is_offered_only_when_relevant_and_respects_image_settings(platform):
     platform.config.image_generation.enabled = False
     model = Model([create()])
@@ -76,6 +107,8 @@ def test_full_plan_is_offered_only_when_relevant_and_respects_image_settings(pla
     list(platform.runner.run('office_assistant', 'Make a PowerPoint deck', provider=agent))
     fields = agent.requests[0][1]['presentation_create']['parameters']['properties']
     assert 'illustration' in fields['design']['properties']['slides']['items']['properties']
+    assert next(p['scene'] for p in PROFILES if p['id'] == 'executive') in agent.requests[0][0]
+    assert 'документальный кадр' in agent.requests[0][0]
 
     ordinary = Model()
     run(platform, ordinary, 'Какой сегодня день?')

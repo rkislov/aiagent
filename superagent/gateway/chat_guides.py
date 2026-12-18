@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
+from superagent.core.presentation_profiles import PROFILES
+
 
 @dataclass(frozen=True)
 class Starter:
@@ -82,6 +84,15 @@ STARTERS = {
         'Если исполнитель или срок не указан, поставь прочерк. В конце собери открытые вопросы. '
         'Не выдумывай участников или договорённости.',
     ),
+    **{
+        'starter:slides-' + p['id']: Starter(
+            'Презентация · ' + p['label'], p['description'],
+            'Подготовь презентацию по этому сценарию, если пользователь не уточнил другой формат. '
+            + p['direction'] + ' Соблюдай заданное число слайдов и факты из материалов. '
+            'Для готового файла вызови presentation_create, если он доступен. '
+            'Не выдавай код вместо файла и не обещай скачивание без результата инструмента.',
+        ) for p in PROFILES
+    },
 }
 
 

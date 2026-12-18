@@ -1,0 +1,67 @@
+:is(.composer,.temp-input) .presentation-profile {
+  display:flex;
+  align-items:center;
+  width:fit-content;
+  max-width:100%;
+  margin:0 0 8px;
+  padding:2px 3px 2px 10px;
+  border:1px solid var(--border);
+  border-radius:12px;
+  background:var(--input);
+  color:var(--muted);
+}
+.presentation-profile label {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  margin:0;
+  gap:7px;
+  color:inherit;
+  font-size:12px;
+  font-weight:550;
+  white-space:nowrap;
+}
+.presentation-profile svg {flex:none;color:var(--accent)}
+.presentation-profile[data-active=true] {
+  background:color-mix(in srgb,var(--accent) 10%,var(--surface));
+  border-color:color-mix(in srgb,var(--accent) 30%,var(--surface));
+  color:var(--accent);
+}
+.presentation-profile label select {
+  min-width:0;
+  width:auto;
+  max-width:18rem;
+  margin:0;
+  padding:5px 7px;
+  min-height:30px;
+  border:0;
+  border-radius:8px;
+  background:var(--surface);
+  color:var(--text);
+  font-size:13px;
+  font-weight:550;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+.presentation-profile[data-active=false] select {width:6em}
+.presentation-profile select:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+.presentation-profile button {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:30px;
+  min-height:30px;
+  border-radius:8px;
+  margin-left:3px;
+}
+.presentation-profile button:hover {background:var(--surface)}
+@container composer (max-width:390px) {
+  .presentation-profile[data-active=true] {width:100%}
+  .presentation-profile[data-active=true] label {flex:1}
+  .presentation-profile[data-active=true] select {flex:1}
+  .presentation-profile[data-active=true] label>svg {display:none}
+}
+@media(pointer:coarse) {
+  .presentation-profile label select {font-size:16px;min-height:36px}
+  .presentation-profile button {min-height:36px;width:36px}
+}

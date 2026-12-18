@@ -14,7 +14,7 @@ from superagent.gateway.models import StrictModel
 
 from .model_media import generate_image_bytes
 from .office_files import OfficeFiles
-from .presentation_layout import WIDTH, HEIGHT, prepare_picture, render, table_geometry, heading_height
+from .presentation_layout import WIDTH, HEIGHT, exhibit_geometry, heading_height, prepare_picture, render, table_geometry
 
 _COLOR = Annotated[str, Field(pattern=r'^#[a-fA-F0-9]{6}$')]
 _POINT = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=90)]
@@ -59,10 +59,10 @@ class Table(StrictModel):
 
 
 class Slide(StrictModel):
-    layout: Literal['cover', 'split', 'columns', 'statement', 'table', 'chart']
+    layout: Literal['cover', 'split', 'columns', 'statement', 'table', 'chart', 'compare', 'timeline']
     title: str = Field(min_length=1, max_length=90)
     subtitle: str = Field(default='', max_length=155)
-    points: list[_POINT] = Field(default_factory=list, max_length=4)
+    points: list[_POINT] = Field(default_factory=list, max_length=5)
     illustration: str = Field(default='', max_length=1400)
     notes: str = Field(default='', max_length=2500)
     table: Table | None = None
@@ -81,6 +81,12 @@ class Slide(StrictModel):
             raise ValueError('Передайте данные chart или table только для соответствующего макета')
         if self.points and (self.chart or self.table):
             raise ValueError('Пояснения к диаграмме или таблице перенесите в subtitle и notes')
+        if self.layout == 'compare' and len(self.points) != 2:
+            raise ValueError('Для сравнения передайте ровно два варианта в points')
+        if self.layout == 'timeline' and len(self.points) < 2:
+            raise ValueError('Для хронологии передайте от двух до пяти этапов в points')
+        if self.layout != 'timeline' and len(self.points) > 4:
+            raise ValueError('Разместите на слайде до четырёх тезисов')
         return self
 
 
@@ -117,9 +123,11 @@ class PresentationPlan(StrictModel):
         if len(self.illustrations()) > 5:
             raise ValueError('В одну презентацию можно включить до пяти генерируемых иллюстраций')
         # Check the densest exhibits before requesting any paid illustrations.
-        for slide in self.design.slides:
+        for index, slide in enumerate(self.design.slides, 1):
             if slide.table:
                 table_geometry(slide.table, heading_height(slide))
+            if slide.layout in ('compare', 'timeline'):
+                exhibit_geometry(slide, heading_height(slide), index)
         return self
 
     def source_pictures(self, root):
