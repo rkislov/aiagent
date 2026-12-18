@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
-import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LABEL} from './officeUpload';
+import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB} from './officeUpload';
 import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
 import Markdown from './Markdown';
 import TokenBudget, {useTokenBudget} from './TokenBudget';
@@ -110,7 +110,7 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       const docs=[],parts=[];
       let total=0;
       for(const {local} of files){
-        const part=await documentText(local);
+        const part=await documentText(local,{signal,stage:setStage});
         parts.push(part);
         const content=part.text;
         signal.throwIfAborted();
@@ -153,7 +153,8 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     <div className="temp-body" ref={list} tabIndex={0}>
       {!history.length?<div className="temp-welcome"><Clock3 size={34}/><h2>Чат на один час</h2>
         <p>Переписка и текст файлов останутся во вкладке до закрытия чата, перезагрузки или истечения часа. В истории, поиске и библиотеке они не появятся.</p>
-        <p>Модель получит текст из {PRIVATE_FILE_LABEL} и до 20 последних пар сообщений. Выберите модель или приоритет «Авто» и режим обезличивания до первого сообщения.</p>
+        <p>Документы, PDF и фото до {PRIVATE_FILE_LIMIT_MIB} МиБ на файл. Браузер извлечёт текст, в том числе из сканов.</p>
+        <p>Модель получит текст и до 20 последних пар сообщений. Выберите модель и режим обезличивания до первого сообщения.</p>
         {routing&&<>
           <p>Для каждого сообщения модель выбирается заново.{routing.trusted_only&&' Только доверенные модели.'}</p>
           <FailoverOption checked={failover} busy={busy} onChange={setFailover}/>
@@ -175,12 +176,12 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       <div className="temp-input">
         {!!files.length&&<div className="temp-files">{files.map((f,i)=><button type="button" disabled={busy} key={i}
           onClick={()=>setFiles(files.filter((_,k)=>k!==i))}>{f.name}<X size={14}/></button>)}</div>}
-        <textarea autoFocus spellCheck={false} aria-label="Временное сообщение" placeholder={'Напишите сообщение или перетащите '+PRIVATE_FILE_LABEL}
+        <textarea autoFocus spellCheck={false} aria-label="Временное сообщение" placeholder="Напишите сообщение или перетащите файл…"
           rows={2} maxLength={100000} disabled={busy} value={text} onChange={e=>setText(e.target.value)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(!disabled)e.currentTarget.form.requestSubmit();}}}/>
         <div className="temp-tools">
           <input type="file" ref={picker} accept={PRIVATE_FILE_ACCEPT} multiple hidden onChange={e=>{add(e.target.files);e.target.value='';}}/>
-          <button type="button" aria-label={'Прикрепить '+PRIVATE_FILE_LABEL} className="quick-icon-button" disabled={busy} onClick={()=>picker.current.click()}><Paperclip size={18}/></button>
+          <button type="button" aria-label="Прикрепить документ, PDF или фото" title={'До '+PRIVATE_FILE_LIMIT_MIB+' МиБ на файл'} className="quick-icon-button" disabled={busy} onClick={()=>picker.current.click()}><Paperclip size={18}/></button>
           <button type="button" className="temp-mask" aria-pressed={privacy} disabled={requiredPrivacy||localOnly||busy||!!history.length}
             title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
             <LockKeyhole size={15}/>{localOnly?'Локально':privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>

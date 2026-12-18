@@ -213,7 +213,7 @@ function App({accountMenu}) {
       return;
     }
     if (!enabled && (documents.length||input.trim()) && !window.confirm(documents.length?
-      'Перейти в обычный чат? Документы открепятся. Текст в поле ввода останется и будет отправлен без обезличивания.':
+      'Перейти в обычный чат? Файлы открепятся. Текст в поле ввода останется и будет отправлен без обезличивания.':
       'Оставить этот текст в обычном чате? При отправке он не будет обезличен.')) return;
     if(!allowCloseEditor())return;
     setError('');
@@ -931,7 +931,7 @@ function App({accountMenu}) {
     const turnId = crypto.randomUUID();
     const speaker = quickAction ? 'plain_chat' : agent.name;
     setMessages(current => [...current, {role: 'user', id: turnId,
-      text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
+      text: text+(files.length?'\n\nФайлы: '+files.map(f=>f.name).join(', '):''), images:images.filter(image=>!image.pending).map(imagePreviewUrl)}, {role:'assistant',text:'',id:replyId,loading:true,speaker}]);
     const run = {id: null, queuedId, stopRequested: false, controller: new AbortController()};
     activeRun.current = run;
     let activeReply = replyId, accepted = false, savedTurn = false, terminalError = null;
@@ -998,12 +998,15 @@ function App({accountMenu}) {
       }
     };
     try {
-      if (files.some(file=>file.pending)) {
+      const attachments = [...files,...images];
+      if (attachments.some(file=>file.pending)) {
         run.uploading = true;
-        const prepared = await publishDocuments(files,team,run.controller.signal,(i,n)=>resetActivity(['Готовлю документы · '+i+' из '+n]));
+        const prepared = await publishDocuments(attachments,team,run.controller.signal,(i,n)=>resetActivity(['Готовлю вложения · '+i+' из '+n]));
         run.controller.signal.throwIfAborted();
         run.uploading = false;
         files = prepared.files;
+        images = prepared.images;
+        if (images.length) setMessages(rows=>rows.map(m=>m.id===turnId?{...m,images:images.map(imagePreviewUrl)}:m));
         team = prepared.team;
         resetActivity(team?[]:['thinking']);
       }

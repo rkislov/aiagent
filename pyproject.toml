@@ -23,7 +23,7 @@ superagent = "superagent.cli:main"
 include = ["superagent*"]
 
 [tool.setuptools.package-data]
-superagent = ["web/static/*"]
+superagent = ["web/static/*", "web/static/private-v1/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

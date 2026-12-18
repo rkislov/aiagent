@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {privateChat, validatePrivateFiles} from './private-chat.js';
+import {documentText, privateChat, validatePrivateFiles} from './private-chat.js';
 
 function replaceEntries({text, entries}) {
   for (const {token, value} of entries) text = text.replaceAll(token, () => value);
@@ -68,8 +68,28 @@ test('missing connection, local model errors or imprecise annotations never star
   }
 });
 test('invalid file types and server references cannot pass as local attachments', () => {
-  for (const file of [new File(['text'], '1.pdf'), {id:'upload',name:'file.txt'}, undefined])
+  for (const file of [new File(['text'], '1.exe'), {id:'upload',name:'file.txt'}, undefined])
     assert.throws(() => validatePrivateFiles([file]), /TXT/);
+});
+test('CSV and TSV are decoded on the device, with visible links masked and restored', async () => {
+  const {args,calls}=setup();
+  args.files = [new File(['Номер,Сайт\n1142,https://private.invalid/a'], 'hidden.csv'),
+    new File(['Почта\tАдрес\nКонтакт\tuser@example.org'], 'table.TSV')];
+  const result=await privateChat(args);
+  assert.match(result.text,/https:\/\/private\.invalid\/a/);
+  assert.match(result.text,/user@example\.org/);
+  assert.doesNotMatch(JSON.stringify(calls),/private\.invalid|user@|hidden\.csv|table\.TSV/);
+  assert.match(calls[0].message,/1142/);
+});
+test('unsupported, oversize or corrupted attachments stop before analysis', async () => {
+  for (const [name,error] of [['image.png',/изображение/], ['bad.pdf',/PDF/], ['bad.xlsx',/структуру/]]) {
+    const {args,calls}=setup();
+    args.files=[new File(['sensitive'],name)];
+    await assert.rejects(privateChat(args),error);
+    assert.deepEqual(calls,[]);
+  }
+  await assert.rejects(documentText({name:'large.pdf',size:30*1024*1024+1,arrayBuffer:assert.fail}),/30 МиБ/);
+  await assert.rejects(documentText(new File(['%PDF-'],'cancelled.pdf'),{signal:AbortSignal.abort()}),{name:'AbortError'});
 });
 test('stop while redacting or waiting for the run ID prevents further processing', async () => {
   const {args, calls} = setup();

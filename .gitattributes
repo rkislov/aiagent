@@ -2,3 +2,5 @@
 superagent/web/static/app.js -whitespace
 # The handbook includes inline PNG images. Review the Markdown and the renderer.
 superagent/web/static/guide.html -diff linguist-generated=true
+# Browser readers and their data are generated from the locked npm packages.
+superagent/web/static/private-v1/* -diff linguist-generated=true

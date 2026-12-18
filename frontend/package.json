@@ -4,26 +4,37 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "tailwindcss -i src/tailwind.css -o ../superagent/web/static/tailwind.css --minify && esbuild src/main.jsx --bundle --minify --target=es2020 --outfile=../superagent/web/static/app.js && node build-guide.mjs"
+    "build": "tailwindcss -i src/tailwind.css -o ../superagent/web/static/tailwind.css --minify && esbuild src/main.jsx --bundle --minify --target=es2020 --outfile=../superagent/web/static/app.js && node build-private.mjs && node build-guide.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.0",
+    "@e965/xlsx": "0.20.3",
+    "@mdgate/containers": "0.6.26",
+    "@mdgate/doc": "0.6.26",
+    "@mdgate/ppt": "0.6.26",
+    "@mdgate/rtf": "0.6.26",
     "@noble/hashes": "1.8.0",
     "@simplewebauthn/browser": "^14.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
     "codemirror": "^6.0.2",
     "fflate": "0.8.2",
+    "libheif-js": "1.23.7",
     "lucide-react": "^0.468.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
+    "tesseract.js-core": "6.1.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
+    "@xmldom/xmldom": "0.9.12",
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.5"
   }

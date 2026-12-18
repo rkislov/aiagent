@@ -2,6 +2,9 @@ import {strFromU8, unzipSync} from 'fflate';
 import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {prepare} from '../../extensions/desktop-client/src/privacy.mjs';
 import {restorePrivate} from './private-restore.js';
+import {pdfText} from './private-pdf.js';
+import {readBinary} from './private-readers.js';
+import {officeText} from './private-office.js';
 import {readPollingEvents} from './stream.js';
 import {routeFromEvent} from './route-status.js';
 import {fileFormat, isPrivateFormat, PRIVATE_FILE_LABEL, PRIVATE_FILE_LIMIT_MIB} from './officeUpload.js';
@@ -35,20 +38,39 @@ function decodeText(buffer) {
   return text;
 }
 
-export async function documentText(file) {
-  if (!isPrivateFormat(file)) throw Error('Откройте ' + PRIVATE_FILE_LABEL + '.');
+export async function documentText(file, {signal, stage} = {}) {
+  validatePrivateFiles([file]);
+  signal?.throwIfAborted();
   const format = fileFormat(file);
-  if (format !== 'docx') {
-    const text = decodeText(await file.arrayBuffer());
-    if (text.length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
-    // Protect link and image destinations just like hidden hyperlinks in Word.
-    const destinations = format === 'md' && text.match(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi);
-    const links = destinations ? [...new Set(destinations.map(url=>url.replace(/\)$/, '')))] : [];
-    return {text, links};
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  signal?.throwIfAborted();
+  let part;
+  if (['txt','md','csv','tsv'].includes(format)) part = {text:decodeText(bytes.buffer), links:[]};
+  else if (['docx','dotx'].includes(format)) {
+    try { part = wordText(bytes); }
+    catch (error) {
+      if (error.message?.startsWith('Текст Word')) throw error;
+      throw Error('Не удалось прочитать Word. Проверьте формат и защиту файла.');
+    }
   }
+  else if (format === 'pdf') part = await pdfText(bytes, {signal,stage});
+  else if (['xlsx','xltx','pptx','ppsx','potx','odt','ott','fodt','ods','ots','fods','odp','otp','fodp'].includes(format))
+    part = officeText(format,bytes);
+  else part = await readBinary(format,bytes,{signal,stage});
+  signal?.throwIfAborted();
+  if (part.text.length > 100000) throw Error('Общий объём документов превышает 100 000 знаков.');
+  // Protect visible destinations as well as hidden hyperlinks, including OCR text.
+  const links = new Set(part.links);
+  for (const url of part.text.match(/(?:https?:\/\/|mailto:)[^\s<>"`]+/gi) || []) links.add(url.replace(/\)$/, ''));
+  return {text:part.text, links:[...links]};
+}
+
+function wordText(bytes) {
   let totalSize = 0;
-  const parts = unzipSync(new Uint8Array(await file.arrayBuffer()), {filter: part => {
+  const parts = unzipSync(bytes, {filter: part => {
     if (!/^word\/(?:_rels\/)?(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml(?:\.rels)?$/.test(part.name)) return false;
+    if (!Number.isSafeInteger(part.originalSize) || part.originalSize < 0 ||
+        (!part.compression && part.size !== part.originalSize)) throw Error();
     totalSize += part.originalSize;
     if (totalSize > 12 * 1024 * 1024) throw Error('Текст Word превышает допустимый размер.');
     return true;
@@ -126,7 +148,9 @@ export async function privateChat({api, run, task, files, pinned, model, reasoni
   const links = new Set();
   for (const [index,file] of files.entries()) {
     signal.throwIfAborted();
-    const part = parts?.[index] ?? await documentText(file);
+    const progress = label => stage('1/3 · ' + (files.length > 1 ? 'Файл '+(index+1)+' из '+files.length+' · ' : '') + label);
+    if (!parts?.[index]) progress('Читаю на устройстве');
+    const part = parts?.[index] ?? await documentText(file, {signal,stage:progress});
     if (!part.text.trim()) throw Error('Один из документов пуст.');
     extracted.push(part);
     texts.push((files.length > 1 ? 'Документ ' + (texts.length + 1) + '\n' : '') + part.text.trim());

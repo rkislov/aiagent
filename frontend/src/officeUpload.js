@@ -3,19 +3,18 @@ import {bytesToHex} from "@noble/hashes/utils";
 
 export const OFFICE_FILE_LIMIT_MIB = 200;
 const textFormats = '.txt,.md,.markdown';
-export const PRIVATE_FILE_ACCEPT = textFormats + ',.docx';
-export const PRIVATE_FILE_LABEL = 'TXT, MD или DOCX';
-export const PRIVATE_FILE_LIMIT_MIB = 30;
-export const PRIVATE_FILE_HINT = `${PRIVATE_FILE_LABEL} до ${PRIVATE_FILE_LIMIT_MIB} МиБ`;
 export const OFFICE_FILE_ACCEPT = '.doc,.docx,.dot,.dotx,.rtf,.xls,.xlsx,.xlsb,.xlt,.xltx,.ppt,.pptx,.pps,.ppsx,.pot,.potx,.odt,.ott,.fodt,.ods,.ots,.fods,.odp,.otp,.fodp,.csv,.tsv,.pdf,' + textFormats;
 export const IMAGE_FILE_ACCEPT = '.heic,.heif,.jpeg,.jpg,.png,.webp';
 export const WORKSPACE_FILE_ACCEPT = OFFICE_FILE_ACCEPT + ',' + IMAGE_FILE_ACCEPT;
+export const PRIVATE_FILE_ACCEPT = WORKSPACE_FILE_ACCEPT;
+export const PRIVATE_FILE_LABEL = 'Office, PDF, TXT, Markdown или изображение';
+export const PRIVATE_FILE_LIMIT_MIB = 30;
+export const PRIVATE_FILE_HINT = `документ, PDF или фото до ${PRIVATE_FILE_LIMIT_MIB} МиБ`;
 
 const workspaceExtensions = new Set(WORKSPACE_FILE_ACCEPT.split(','));
 const imageExtensions = new Set(IMAGE_FILE_ACCEPT.split(','));
-const privateExtensions = new Set(PRIVATE_FILE_ACCEPT.split(','));
 const suffix = name => name?.match(/\.[^.]+$/)?.[0].toLowerCase();
-export const isPrivateFormat = file => privateExtensions.has(suffix(file?.name));
+export const isPrivateFormat = file => workspaceExtensions.has(suffix(file?.name));
 
 export function fileFormat(file) {
   const ext = (file.extension || suffix(file.name)?.slice(1) || '').toLowerCase();

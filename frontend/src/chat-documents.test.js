@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {fileDigest, libraryIndex, OFFICE_FILE_ACCEPT, PRIVATE_FILE_ACCEPT, stageFile, uploadOfficeFile, WORKSPACE_FILE_ACCEPT} from './officeUpload.js';
-import {defaultWordReport, mergeAttachments, privateCompatible, privateDocument, privateSelection, publishDocuments} from './chat-documents.js';
+import {defaultWordReport, mergeAttachments, privateCompatible, privateDocument, privateSelection, publishDocuments, splitAttachments} from './chat-documents.js';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat.js';
 
 const id='a'.repeat(32), second='b'.repeat(32);
@@ -11,6 +11,108 @@ const sha=data=>createHash('sha256').update(data).digest('hex');
 const original='first@example.org';
 const entry={id, name:'library.txt',sha256:sha(original),size:original.length,extension:'txt'};
 const signal=new AbortController().signal;
+
+test('private and temporary pickers accept workspace files and scans, with 30 MiB per file',()=>{
+  assert.equal(PRIVATE_FILE_ACCEPT,WORKSPACE_FILE_ACCEPT);
+  for(const ext of WORKSPACE_FILE_ACCEPT.split(',')){
+    const name='Вложение'+ext.toUpperCase();
+    assert.ok(privateCompatible({name,size:30*1024*1024}),name);
+    assert.equal(privateCompatible({name,size:30*1024*1024+1}),false,name);
+    validatePrivateFiles([make('content',name)]);
+  }
+  for(const name of ['file.exe','file.pdf.bin','audio.mp3','file.svg']){
+    assert.equal(privateCompatible(make('a',name)),false);
+  }
+  assert.equal(privateCompatible(make('','file.pdf')),false);
+});
+
+test('mixed device drops can switch to private OCR without uploads, even for renamed matching photos',async t=>{
+  const photo={...entry,name:'В библиотеке.jpg',extension:'jpg'};
+  const request=t.mock.method(globalThis,'fetch',async(path,init)=>{
+    assert.equal(path,'/api/file-library/fingerprints');
+    assert.equal(init.body,undefined);
+    return Response.json([photo]);
+  });
+  const index=await libraryIndex(signal);
+  const incoming=[make(original,'Личное.JPEG'),make('scan','Скан.HEIF'),make('pdf','Договор.PDF'),make('x','Лист.xlsx')];
+  const staged=await Promise.all(incoming.map(file=>stageFile(file,index,signal)));
+  assert.equal(staged[0].reused,true);
+  const {images,files}=splitAttachments(staged,false);
+  assert.deepEqual(images,staged.slice(0,2));
+  assert.deepEqual(files,staged.slice(2));
+  const switched=mergeAttachments(files,images);
+  const selection=privateSelection(switched);
+  assert.deepEqual(await selection.open(signal),[...incoming.slice(2),...incoming.slice(0,2)]);
+  assert.deepEqual(splitAttachments(staged,true),{files:staged,images:[]});
+  assert.deepEqual(await privateSelection(staged).open(signal),incoming);
+  assert.equal(request.mock.calls.length,1);
+});
+
+test('ordinary send uploads staged photos and documents once, remaps their IDs into separate request lists',async t=>{
+  const existing={...entry,name:'Библиотека.jpeg',extension:'jpeg'};
+  const scan=await stageFile(make(original,'photo.jpg'),new Map(),signal);
+  const doc=await stageFile(make('doc','Документ.docx'),new Map(),signal);
+  const newPhoto=await stageFile(make('jpg','Снимок.HEIC'),new Map(),signal);
+  const writes=[];
+  t.mock.method(globalThis,'fetch',async(path,init)=>{
+    if(path==='/api/file-library/fingerprints')return Response.json([existing]);
+    assert.equal(path,'/api/files');
+    assert.equal(init.method,'POST');
+    const name=init.body.name;
+    writes.push(name);
+    return Response.json({name,size:init.body.size,sha256:sha(await init.body.text()),id:name===doc.name?second:'c'.repeat(32)});
+  });
+  const {files,images,team}=await publishDocuments([doc,newPhoto,scan,newPhoto],null,signal);
+  assert.deepEqual(writes,[doc.name,newPhoto.name]);
+  assert.deepEqual(files.map(item=>item.id),[second]);
+  assert.deepEqual(images.map(item=>item.id),['c'.repeat(32),id]);
+  assert.equal(team,null);
+});
+
+test('private library scans use only the verified download, and recheck access without re-downloading uploads',async t=>{
+  const photo={...entry,name:'scan.HEIC',extension:'heic',url:'https://example.org/scan'};
+  const pinned=privateSelection([photo]);
+  const request=t.mock.method(globalThis,'fetch',async(path,init)=>{
+    assert.equal(init.cache,'no-store');
+    assert.equal(init.redirect,'error');
+    assert.equal(init.body,undefined);
+    if (path==='/api/file-library/fingerprints')return Response.json([photo]);
+    assert.equal(path,'/api/files/'+id+'/download');
+    return new Response(original);
+  });
+  const [file]=await pinned.open(signal);
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString(),original);
+  pinned.parts=[{text:'Текст',links:[]}];
+  await pinned.open(signal);
+  assert.equal(request.mock.calls.length,2);
+  request.mock.mockImplementation(async()=>Response.json([]));
+  await assert.rejects(pinned.open(signal),/недоступен/);
+  assert.equal(pinned.parts,undefined);
+});
+
+test('generated PNGs outside the upload index are pinned to one local digest and respect revoked access',async t=>{
+  const photo={id,generated:true,name:'image.png',size:3,extension:'png',url:'https://example.org/image'};
+  const pinned=privateSelection([photo]);
+  let bytes='png';
+  t.mock.method(globalThis,'fetch',async(path,init)=>{
+    assert.equal(path,'/api/images/'+id);
+    assert.equal(init.redirect,'error');
+    assert.equal(init.body,undefined);
+    return bytes?new Response(bytes):new Response(null,{status:404});
+  });
+  assert.throws(()=>privateDocument({...photo,id:'../unsafe'},signal));
+  assert.throws(()=>privateDocument({...photo,name:'wrong.pdf',extension:'pdf'},signal));
+  const [file]=await pinned.open(signal);
+  assert.equal(Buffer.from(await file.arrayBuffer()).toString(),bytes);
+  pinned.parts=[{text:'Текст',links:[]}];
+  await pinned.open(signal);
+  bytes='bad';
+  await assert.rejects(pinned.open(signal),/изменился/);
+  assert.equal(pinned.parts,undefined);
+  bytes=null;
+  const [unavailable]=await pinned.open(signal);
+  await assert.rejects(unavailable.arrayBuffer(),/открыть документ/);
+});
 
 test('Markdown questions stay in chat by default and do not change document and slide defaults',()=>{
   const docs=[make('a','README.MD'),make('b','notes.markdown')];
@@ -159,8 +261,9 @@ test('only new bytes are uploaded at send, concurrent matches remap the team con
     writes++;
     return Response.json({...entry,id:second,sha256:sha('other data'),size:10});
   });
-  const {files,team}=await publishDocuments([file,other,other],{contract_file_id:file.id},signal);
+  const {files,images,team}=await publishDocuments([file,other,other],{contract_file_id:file.id},signal);
   assert.deepEqual(files.map(item=>item.id),[id,second]);
+  assert.deepEqual(images,[]);
   assert.equal(team.contract_file_id,id);
   assert.equal(writes,1);
 });

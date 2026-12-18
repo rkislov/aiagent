@@ -20,9 +20,9 @@ import {audioSize, audioDuration} from './audio-progress';
 import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
-import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LABEL,
-  imagePreviewUrl, isImageFile, libraryIndex, stageFile, uploadOfficeFile} from './officeUpload';
-import {defaultWordReport, mergeAttachments, privateCompatible} from './chat-documents';
+import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB,
+  imagePreviewUrl, isImageFile, libraryIndex, stageFile} from './officeUpload';
+import {defaultWordReport, mergeAttachments, privateCompatible, splitAttachments} from './chat-documents';
 import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
 import {fitPromptHeight, watchPromptWidth} from '../../superagent/web/static/prompt-height.mjs';
@@ -40,6 +40,27 @@ const slideActions = [
  {label:'Сократить текст',Icon:TextSelect,
   task:'Сократи текст на слайдах презентации. Убери повторы и общие фразы, сохрани смысл, факты, оговорки, цифры и источники. Внеси точечные замены с сохранением исходной вёрстки и верни отдельный файл PPTX.'},
 ];
+
+// Keep unsent photos on the device even if the user switches to private mode
+// after picking them. Some browsers cannot preview HEIC before upload.
+function PhotoPreview({image}) {
+ const canvas=useRef(null);
+ const [failed,setFailed]=useState(false);
+ useEffect(()=>{
+  if(!image.device||!globalThis.createImageBitmap)return;
+  const el=canvas.current;
+  createImageBitmap(image.device,{resizeWidth:164}).then(bitmap=>{
+   try {
+    if(canvas.current!==el)return;
+    const {width,height}=bitmap, size=Math.min(width,height);
+    el.getContext('2d').drawImage(bitmap,(width-size)/2,(height-size)/2,size,size,0,0,164,164);
+   }finally{bitmap.close();}
+  }).catch(()=>setFailed(true));
+ },[image]);
+ if(!image.device)return <img loading="lazy" src={imagePreviewUrl(image)} alt={image.name}/>;
+ if(failed||!globalThis.createImageBitmap)return <span className="block truncate max-w-32 p-3" title={image.name}>{image.name}</span>;
+ return <canvas ref={canvas} role="img" aria-label={image.name} width={164} height={164} style={{width:82,height:82,borderRadius:10}}/>;
+}
 
 function AudioProgress({progress, onStop}) {
  const {name,index,total,status,percent,preview,choose,localAllowed,server,size,duration,loaded,speed,eta,cached}=progress;
@@ -142,14 +163,16 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const privateBlocked=policyEmpty||(privateMode&&!privacyModel);
  function togglePrivacy(){
   if(loading||busy||dictating)return;
-  if(!privateMode&&(images.length||files.some(file=>!privateCompatible(file)))){
-   reportError(Error('Приватный режим поддерживает ' + PRIVATE_FILE_HINT + '. Уберите остальные вложения.'));
+  const attachments=mergeAttachments(files,images);
+  if(!privateMode&&attachments.some(file=>!privateCompatible(file))){
+   reportError(Error('Оставьте вложения до '+PRIVATE_FILE_LIMIT_MIB+' МиБ на файл, чтобы включить приватный режим.'));
    return;
   }
   if(audioPending&&!window.confirm('При смене режима закроются карточки аудио. Вставленный в сообщение текст останется. Продолжить?'))return;
-  if(onPrivacy(!privateMode,files)){
+  if(onPrivacy(!privateMode,attachments)){
    setTeam(false);
    setOrdinaryFiles([]);
+   setImages([]);
   }
  }
  const dictating=voice!=='idle';
@@ -171,7 +194,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   attachLibrary(selected){
     if(loading||busy||dictating)throw Error('Сейчас нельзя добавить файлы в этот запрос.');
     if(privateMode&&selected.some(f=>!privateCompatible(f)))throw Error('Выберите ' + PRIVATE_FILE_HINT + '.');
-    const photos=selected.filter(isImageFile), documents=selected.filter(f=>!isImageFile(f));
+    const {images:photos,files:documents}=splitAttachments(selected,privateMode);
     if(team&&photos.length)throw Error('Для командной проверки выберите документы без фотографий.');
     setImages(current=>mergeAttachments(current,photos));
     setFiles(current=>mergeAttachments(current,documents));
@@ -223,7 +246,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  const addDocuments=useCallback(async selected=>{
   if(!selected.length)return;
   const signal=lifetime.current.signal;
-  const errors=[],documents=[],photos=[];
+  const errors=[],staged=[];
   try {
    if(team&&selected.some(isImageFile))throw Error('Для командной проверки прикрепите документы без фотографий.');
    const index=await libraryIndex(signal).catch(error=>{
@@ -235,11 +258,11 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     setFileProgress('Проверяю файлы · '+(i+1)+' из '+selected.length);
     try {
      if(privateMode)validatePrivateFiles([file]);
-     if(!privateMode&&isImageFile(file))photos.push(await uploadOfficeFile(file,signal,index));
-     else documents.push(await stageFile(file,index,signal));
+     staged.push(await stageFile(file,index,signal));
     } catch(error){if(signal.aborted)return;errors.push(file.name+' — '+error.message);}
    }
    if(signal.aborted||privateMode!==privateAudio.current)return;
+   const {images:photos,files:documents}=splitAttachments(staged,privateMode);
    if(photos.length)setImages(current=>mergeAttachments(current,photos));
    if(documents.length)setFiles(current=>mergeAttachments(current,documents));
    if(errors.length)reportError(Error(errors.join('\n')));
@@ -375,7 +398,9 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    reportError(Error('В сообщении больше 100 000 символов. Скачайте расшифровку в TXT и прикрепите как документ или отправьте текст по частям.'));
    return;
   }
-  const task=input.trim()||(team?'Проверь договор и сверь приложения.':files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
+  const task=input.trim()||(team?'Проверь договор и сверь приложения.':
+    privateMode&&files.length&&files.every(isImageFile)?'Прочитай текст на прикреплённых фотографиях.':
+    files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
   if(await send(task,{images,currentWeb:web,files,artifactKind,wordReport:!artifactKind&&files.length>0&&wordReport,
     team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false)return;
   setFormat(null);setSelectedGuides([]);
@@ -403,7 +428,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   </div>}
   {!enqueue&&!!files.length&&<div className="document-previews">
    {files.map(file=><span key={file.id}>
-    {file.reused?<Files size={17} aria-label="Из библиотеки" aria-hidden={false}/>:<FileText size={17} aria-hidden="true"/>}
+    {file.reused?<Files size={17} aria-label="Из библиотеки" aria-hidden={false}/>:isImageFile(file)?<ImagePlus size={17} aria-hidden="true"/>:<FileText size={17} aria-hidden="true"/>}
     {file.pending||privateMode?<span title={file.name}>{file.name}</span>:<a href={file.url} title={file.name}>{file.name}</a>}
     <button disabled={busy||loading} type="button" aria-label={'Убрать '+file.name} onClick={()=>{
       setFiles(current=>current.filter(f=>f.id!==file.id));
@@ -419,7 +444,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
         requestAnimationFrame(()=>messageField.current?.focus());
        }}><Icon size={15} aria-hidden="true"/>{label}</button>)}
     </div>}
-   <small className="muted text-xs" role="status">Документы · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
+   <small className="muted text-xs" role="status">{privateMode?'Файлы':'Документы'} · {files.length}{files.some(f=>!f.pending)&&' · Из библиотеки '+files.filter(f=>!f.pending).length}{privateMode?' · Закреплено для следующих вопросов':files.some(f=>f.pending)?' · Новые файлы загрузятся при отправке':''}</small>
    {privateMode&&files.length>1&&<button type="button" className="unpin-files" disabled={busy||loading}
      onClick={()=>setFiles([])}>Открепить все</button>}
   </div>}
@@ -445,9 +470,12 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    {routing?.trusted_only&&<p className="muted text-sm m-0">При выборе только доверенных моделей доступен один агент.</p>}
    {!routing&&agent?.model?.startsWith('demo:')&&<p className="muted text-sm m-0">Выберите рабочую модель в настройках диалога.</p>}
   </fieldset>}
-  {!enqueue&&!!images.length&&<>
-   <div className="photo-count" role="status">Фото · {images.length}</div>
-   <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><img loading="lazy" src={imagePreviewUrl(image)} alt={image.name}/><button type="button" aria-label={'Убрать '+image.name} onClick={()=>setImages(current=>current.filter(file=>file.id!==image.id))}><X size={14}/></button></div>)}</div>
+  {!privateMode&&!enqueue&&!!images.length&&<>
+   <div className="photo-count" role="status">Фото · {images.length}{images.some(f=>f.pending)&&' · Загрузка при отправке'}</div>
+   <div className="photo-previews">{images.map(image=><div className="photo-preview" key={image.id}><PhotoPreview image={image}/><button type="button" disabled={busy||loading} aria-label={'Убрать '+image.name} onClick={()=>{
+    setImages(current=>current.filter(file=>file.id!==image.id));
+    if(initialFiles.some(f=>f.id===image.id))onRemoveInitial?.(image.id);
+   }}><X size={14}/></button></div>)}</div>
   </>}
   {showAudioHint&&audioPending&&!enqueue&&<p role="status" className="recording-hint">Вставьте расшифровку в чат или уберите запись крестиком.</p>}
   {!enqueue&&!!transcripts.length&&<div className="recording-results">
@@ -483,7 +511,7 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
    readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
-   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по прикреплённым документам…":"Напишите приватный запрос или прикрепите "+PRIVATE_FILE_LABEL+"…"):
+   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по вложениям…":"Приватный запрос · прикрепите документ или фото…"):
     activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;
@@ -501,16 +529,16 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
    <input hidden ref={filePicker} type="file" accept={privateMode?PRIVATE_FILE_ACCEPT:OFFICE_FILE_ACCEPT} multiple onChange={choose}/>
    <ComposerAttachments disabled={locked}>
      <button type="button" aria-label="Прикрепить документ" title={privateMode?PRIVATE_FILE_HINT:`Документ, PDF или Markdown · до ${OFFICE_FILE_LIMIT_MIB} МиБ`}
-       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/>{privateMode?PRIVATE_FILE_LABEL:<span>Документ или PDF<small>Office, TXT, Markdown</small></span>}</button>
+       disabled={busy||loading} onClick={()=>{filePicker.current?.click();}}><Paperclip size={17}/><span>Документ или PDF<small>{privateMode?'Включая сканы · до '+PRIVATE_FILE_LIMIT_MIB+' МиБ':'Office, TXT, Markdown'}</small></span></button>
      <button type="button" disabled={busy||loading||dictating} onClick={()=>{showFiles();}}>
        <Files size={17}/>Из библиотеки</button>
      {!privateMode&&folderPicker&&<button type="button" disabled={foldersDisabled} aria-haspopup="dialog"
        onClick={()=>setChoosingFolders(true)}><FolderOpen size={17}/>Умная папка</button>}
-     {!privateMode&&<button type="button" aria-label="Прикрепить фото" title="Прикрепить фотографии"
-       disabled={busy||loading||team} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/>Фотография</button>}
+     <button type="button" aria-label="Прикрепить фото" title={privateMode?'JPEG, PNG, WebP, HEIC или HEIF · до '+PRIVATE_FILE_LIMIT_MIB+' МиБ':'Прикрепить фотографии'}
+       disabled={busy||loading||team} onClick={()=>{picker.current?.click();}}><ImagePlus size={17}/><span>Фотография{privateMode&&<small>Распознавание текста</small>}</span></button>
      <button type="button" aria-label="Аудиофайл" title={privateMode?'Только на устройстве · до 1 часа и 200 МиБ':'На устройстве до 1 часа и 200 МиБ, на сервере до 4 часов'}
        disabled={busy||loading||dictating} onClick={()=>{audioPicker.current?.click();}}>
-       <FileAudio size={17}/><span>Аудиофайл<small>Речь в текст · русский</small></span>
+       <FileAudio size={17}/><span>Аудиофайл<small>{privateMode?'Только на устройстве':'Речь в текст · русский'}</small></span>
      </button>
    </ComposerAttachments>
    <ComposerTools disabled={locked} privateMode={privateMode} allowTeam={allowTeam&&!artifactKind}
@@ -543,7 +571,11 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
  <div className="composer-note">
   <TokenBudget budget={budget} estimate={estimate} calls={(team&&contract&&!enqueue)||serverMask?3:1} serverMask={serverMask}
     hasFiles={!enqueue&&!!(files.length||images.length)}/>
-  <div>{privateMode?'Без истории и инструментов. Автоматическая разметка может пропустить данные.':web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>
+  <div>{privateMode
+    ? files.some(f=>isImageFile(f)||/\.pdf$/i.test(f.name))
+      ? 'Распознавание и обезличивание могут ошибаться. Сверьте имена и цифры с оригиналом.'
+      : 'Без истории и инструментов. Автоматическая разметка может пропустить данные.'
+    : web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>
   <span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span>
  </div></div>
 }
