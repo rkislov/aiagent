@@ -164,6 +164,7 @@ class ImportConversation(StrictModel):
 class Decision(StrictModel):
     approved: bool
     repair: bool = False
+    exchange_tools: list[str] | None = None
 
 
 class Clarification(StrictModel):
@@ -185,6 +186,7 @@ class Pending:
     owner: str | None = None
     word_run: str | None = None
     browser_result: dict | None = None
+    exchange_tools: frozenset[str] | None = None
 
 
 class BrowserRunEvents:
@@ -1582,6 +1584,17 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 check['status'] == 'invalid' for check in item.details.get('word_review', {}).get('checks', [])
             )):
                 raise HTTPException(400, 'Запрос на исправление доступен для пакета с проблемными правками')
+            # Only omission means "use the offered defaults" for older clients.
+            if 'exchange_tools' in decision.model_fields_set:
+                scope = item.details.get('exchange_scope')
+                if not decision.approved or item.details['skill'] != 'exchange_access' or not scope:
+                    raise HTTPException(400, 'Выбор действий доступен только при разрешении доступа к Exchange.')
+                offered = {action['name'] for account in scope['accounts'] for action in account['actions']}
+                tools = decision.exchange_tools or []
+                selected = frozenset(tools)
+                if not selected or len(selected) != len(tools) or not selected <= offered:
+                    raise HTTPException(400, 'Выберите одно или несколько предложенных действий Exchange без повторов.')
+                item.exchange_tools = selected
             item.approved = decision.approved
             item.repair = decision.repair
             item.event.set()
@@ -1994,7 +2007,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             expired = not item.event.is_set()
             approved = not expired and item.approved and not cancellation.is_set()
             repair = not expired and item.repair and not cancellation.is_set()
-            emit({'type': 'confirmation_result', 'id': event['id'], 'approved': approved, 'expired': expired, 'repair': repair})
+            result = {'type': 'confirmation_result', 'id': event['id'], 'approved': approved, 'expired': expired, 'repair': repair}
+            selected = item.exchange_tools if approved else None
+            if selected is not None:
+                result['exchange_tools'] = sorted(selected)
+            emit(result)
+            if selected is not None:
+                return selected
             if approved and item.browser_result is not None:
                 return item.browser_result
             return 'repair' if repair else approved

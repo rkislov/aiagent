@@ -166,9 +166,11 @@ export default function ExchangeConnection({api, sources, onSaved, initialSource
             onChange={event => change('password', event.target.value)}/></label>
           <p className="muted text-sm">aiagent добавит путь <code>/EWS/Exchange.asmx</code>. Сервер должен быть доступен по HTTPS с доверенным сертификатом.</p>
         </>}
-        {(!isOnline || draft.allow_writes) && <p className="muted text-sm">
-          После вашего подтверждения агент сохранит черновик или добавит событие в календарь. Письма и приглашения не отправляются.
-        </p>}
+        <p className="muted text-sm">
+          В чате вы один раз выбираете разрешённые действия Exchange на время задания.
+          {(!isOnline || draft.allow_writes) && <> Агент может сохранять черновики и добавлять события.
+            Письма и приглашения не отправляются.</>}
+        </p>
         <label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={isOnline && !connected}
           onChange={event => change('enabled', event.target.checked)}/>Подключение включено</label>
         <div className="button-row">

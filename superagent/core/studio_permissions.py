@@ -2,7 +2,7 @@
 from superagent.gateway.models import Agent
 from superagent.gateway.registry import Registry
 from superagent.integrations.catalog import BUILTINS, CONNECTION_FOR
-from superagent.integrations.cloud_sources import CLOUD_TOOLS, SOURCES
+from superagent.integrations.cloud_sources import CLOUD_TOOLS, EXCHANGE_TOOLS, SOURCES
 from superagent.integrations.external_mcp import granted_tools
 from superagent.integrations.garant import GARANT_TOOLS
 from superagent.integrations.task_writes import WRITE_TOOLS
@@ -64,6 +64,8 @@ def _policy(skill, required):
         return 'auto', ['Сохранение нового файла в личном пространстве']
     if name == 'image_generate':
         return 'auto', ['В обычном чате запрос уходит модели изображений. Возможна отдельная оплата.']
+    if name in EXCHANGE_TOOLS:
+        return 'conditional', ['Одно согласие на выбранные действия Exchange до конца текущего запроса']
     if name in {'folder_search', 'folder_analyze'}:
         return 'conditional', ['Одно согласие на чтение всей подключённой папки в рамках запроса']
     if name == 'office_read':

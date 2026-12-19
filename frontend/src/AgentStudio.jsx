@@ -97,12 +97,13 @@ function Attachments({draft, workspace, change, api, openLibrary, createGuide}) 
         <button type="button" aria-label={'Отключить '+name} onClick={()=>change({guides:guides.filter(x=>x!==name)})}><X size={16}/></button></span>
         <small>{guide ? guide.description : 'Навык не найден'} · {guide?.['always-apply'] ? 'Всегда' : 'По запросу модели'}</small></div>;
     })}
+    {skills.some(name=>exchangeTools[name]) && <small>В чате вы выбираете разрешённые действия Exchange один раз на каждое задание.</small>}
     {skills.map(name=><div className="studio-item" key={name}><span><Code2 size={16}/><strong title={name}>{skillTitle(name)}</strong>
       <button type="button" aria-label={'Отключить '+name} onClick={()=>detach(name)}><X size={16}/></button></span>
       <small>{workspace.skills.find(s=>s.name===name)?.description || 'Навык не найден'}</small>
-      {exchangeTools[name]?.write ? <small>Перед сохранением агент покажет данные и попросит подтверждение.</small> :
+      {!exchangeTools[name]?.write &&
       <details open={required.includes(name) || !!models[name]}><summary>Параметры навыка</summary>
-        {!['image_generate','office_create'].includes(name) && <label className="checkbox-label">
+        {!exchangeTools[name] && !['image_generate','office_create'].includes(name) && <label className="checkbox-label">
           <input type="checkbox" checked={required.includes(name)} onChange={e=>change({confirmation_required:e.target.checked ? [...required,name] : required.filter(x=>x!==name)})}/>Всегда запрашивать подтверждение</label>}
         <label>Модель обработки результата<input list="studio-models" value={models[name]||''} placeholder="Без отдельной модели"
           onChange={e=>{const next={...models};if(e.target.value) next[name]=e.target.value;else delete next[name];change({skill_models:next});}}/></label>

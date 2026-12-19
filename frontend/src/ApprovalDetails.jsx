@@ -45,10 +45,43 @@ const exchangeFields = {...fields,service:'Подключение',account:'Уч
   body:'Текст',location:'Место',start:'Начало',end:'Окончание',message_id:'ID письма',unread:'Только непрочитанные',offset:'Пропустить записей'};
 
 export function approvalTitle(row) {
+  if (row.skill === 'exchange_access') return 'Разрешить Exchange на это задание?';
   if (exchangeTools[row.skill]) return `Разрешить агенту ${exchangeTools[row.skill].approval}?`;
   if (row.skill === 'presentation_create' && row.preview?.replace_slide) return `Изменить слайд № ${row.preview.replace_slide} в копии презентации?`;
   if (row.tool_title) return 'Разрешить вызов «' + row.tool_title + '»?';
   return actionLabels[row.skill] ? `Разрешить агенту ${actionLabels[row.skill]}?` : `Разрешить действие «${skillLabel(row.skill)}»?`;
+}
+
+export function ExchangeScopeDetails({row, accounts, selected, toggle, busy}) {
+  const first = row.exchange_scope?.first_skill;
+  const tool = exchangeTools[first];
+  const preview = row.preview || row.input || {};
+  const {notice, service, server, account, fields: defaultSummary, ...values} = preview;
+  const drafts = selected.some(name => name.endsWith('_create_draft'));
+  const events = selected.some(name => name.endsWith('_create_event'));
+  const details = exchangePreview(values);
+  const firstLabel = tool && <>Первое действие · {tool.title}{!selected.includes(first) && ' · Не разрешено'}</>;
+  return <>
+    <p>Только для этого запроса, без повторных вопросов. Письма и приглашения не отправляются.</p>
+    {accounts.map(item => <fieldset disabled={busy} key={item.source}>
+      <legend>{item.service}{item.account && <> · <bdi>{item.account}</bdi></>}
+        {item.server && <span> · <bdi>{item.server}</bdi></span>}
+      </legend>
+      <div className="exchange-options">
+        {item.actions.map(action => <label key={action.name}>
+          <input type="checkbox" checked={selected.includes(action.name)} onChange={() => toggle(action.name)}/>
+          {action.title}
+        </label>)}
+      </div>
+    </fieldset>)}
+    {(drafts || events) && <p role="status">Агент сможет создать несколько {drafts && events
+      ? 'черновиков и событий' : drafts ? 'черновиков' : 'событий'} без дополнительного подтверждения.</p>}
+    {tool && (notice || Object.keys(details).length ? <details open={tool.write}>
+      <summary>{firstLabel}</summary>
+      {notice && selected.includes(first) && <p className="approval-notice">{notice}</p>}
+      <DataFields data={details} labels={exchangeFields}/>
+    </details> : <p>{firstLabel}</p>)}
+  </>;
 }
 
 function valueDisplay(value) {

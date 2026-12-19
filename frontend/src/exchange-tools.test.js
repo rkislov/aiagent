@@ -1,7 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {activityPhase, phaseLabel} from './chat-activity.js';
-import {exchangeAvailability, exchangeDate, exchangeHint, exchangePreview, exchangeTools} from './exchange-tools.js';
+import {exchangeAccounts, exchangeAvailability, exchangeDate, exchangeHint, exchangePreview, exchangeSelection, exchangeTools} from './exchange-tools.js';
+
+test('Exchange approval uses explicit defaults, preserves edits across polls and drops stale choices', () => {
+  const accounts = exchangeAccounts({accounts:[
+    {source:'exchange_server',actions:[
+      {name:'exchange_server_inbox',selected:true},
+      {name:'exchange_server_create_draft',selected:false},
+      {name:'exchange_online_create_event',selected:true},
+      {name:'exchange_server_unlisted',selected:true},
+    ]},
+    {source:'exchange_online',actions:[
+      {name:'exchange_online_contacts',selected:true},
+      {name:'exchange_online_create_event'},
+    ]},
+  ]});
+  assert.deepEqual(exchangeSelection(accounts),['exchange_server_inbox','exchange_online_contacts']);
+  const chosen = new Set(['exchange_server_create_draft','exchange_online_create_event','exchange_server_message']);
+  assert.deepEqual(exchangeSelection(accounts,chosen),['exchange_server_create_draft','exchange_online_create_event']);
+  assert.deepEqual(exchangeSelection(accounts.slice(0,1),chosen),['exchange_server_create_draft']);
+  assert.deepEqual(exchangeSelection(accounts,new Set()),[]);
+  assert.deepEqual(exchangeAccounts({accounts:[null,{}, {actions:[null]}]}),[]);
+  assert.deepEqual(exchangeAccounts(),[]);
+  assert.match(phaseLabel(activityPhase({type:'confirmation',skill:'exchange_access'})),/разрешения.*Exchange/);
+});
 
 test('Exchange guide hints distinguish connection scope, agent grants and chat selection', () => {
   const guide = [{name:'starter:exchange-event'}];
@@ -39,7 +62,7 @@ test('Exchange skill badges follow permissions for the correct connection', () =
   const sources = [{id:'exchange_online',enabled:true,tools:['exchange_online_inbox']},
     {id:'exchange_server',enabled:true,tools:['exchange_server_create_draft']}];
   assert.match(exchangeAvailability('exchange_online_create_draft',sources), /Включите запись/);
-  assert.equal(exchangeAvailability('exchange_server_create_draft',sources),'С подтверждением');
+  assert.equal(exchangeAvailability('exchange_server_create_draft',sources),'Запись');
   assert.equal(exchangeAvailability('exchange_online_inbox',sources),'Чтение');
   assert.equal(exchangeAvailability('exchange_online_inbox',[]),'Подключение выключено');
   assert.equal(exchangeAvailability('imap_read',sources),'');

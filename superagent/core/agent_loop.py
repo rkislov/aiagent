@@ -14,6 +14,7 @@ from superagent.sandbox.executor import Executor
 from .artifact_formats import artifact_instruction
 from .budgets import BudgetExceeded, exhausted_reason
 from .cancellation import RunCancelled
+from .exchange_access import ExchangeAccess, ExchangeDenied
 from .memory import Memory
 from .model_calls import model_events
 from .model_timings import record_timing, timing_key
@@ -293,7 +294,17 @@ class AgentRunner:
                                        allow_load=not (code_mode or word_file or 'load_guide' in skills))
         instructions = agent.instructions + extra + word_plan.instructions()
         from superagent.integrations.cloud_sources import EXCHANGE_TOOLS, EXCHANGE_WRITES
+        exchange = None
         if names & EXCHANGE_TOOLS:
+            if source == 'chat':
+                exchange = ExchangeAccess(self.registry.config, names, selected_guides)
+                exchange.add_plan_field(tools)
+                instructions += (
+                    '\nПеред первым обращением к Exchange интерфейс один раз запросит доступ на текущее задание. '
+                    'Не проси отдельного согласия текстом. Если после чтения нужно сохранить черновики или создать '
+                    'события, при первом чтении укажи в planned_writes только явно запрошенные пользователем '
+                    'create_draft или create_event из доступных. Для чтения без записи оставь список пустым. '
+                    'Не повторяй отклонённые действия и не используй для них другое подключение.')
             instructions += (
                 '\nДля Exchange используй доступные инструменты одного подключения. Если несколько ящиков подходят, '
                 'уточни выбор. Для Exchange Server используй exchange_server_*, для Microsoft 365 — exchange_online_*. '
@@ -591,6 +602,8 @@ class AgentRunner:
             try:
                 if mcp:
                     tools = base_tools + mcp.schemas()
+                if exchange is not None and exchange.allowed is not None:
+                    tools = exchange.remaining(tools)
                 model_messages = mcp.messages(messages) if mcp else messages
                 if editor:
                     tools = []
@@ -793,6 +806,11 @@ class AgentRunner:
                     progress('preparing', skill_name)
                     payload = json.loads(fn.get("arguments", "{}"))
                     skill, _, code = skills[skill_name]
+                    exchange_step = exchange is not None and skill_name in exchange.offered
+                    if exchange_step:
+                        if exchange.allowed is not None:
+                            exchange.check(skill_name, self.registry.config)
+                        planned_writes = exchange.take_plan(skill_name, payload)
                     from superagent.gateway.models import validate_payload
                     validate_payload(payload, skill.inputs)
                     if (skill_name in ('office_create', 'office_edit', 'presentation_create')
@@ -899,6 +917,8 @@ class AgentRunner:
                             raise PermissionError('В этом запросе пользователь отклонил чтение умной папки')
                         else:
                             folder_scope = folder_store.select([folder_id])[0]
+                    if exchange_step:
+                        needs_confirmation = exchange.allowed is None
                     if needs_confirmation:
                         approval = {"type": "confirmation", "id": uuid4().hex, "skill": skill_name, "input": payload,
                                     "permissions": skill.permissions.model_dump()}
@@ -934,11 +954,26 @@ class AgentRunner:
                             provider_cfg=resolve_provider(media_hub.config,cfg.provider)
                             notice=('Будет создано одно изображение. Провайдер получает описание; возможна плата за генерацию.' if skill_name=='image_generate' else 'Текст документа передаётся embedding-провайдеру для индексации; возможна плата за API.' if skill_name=='knowledge_index' else 'Текст поискового запроса передаётся embedding-провайдеру; возможна плата за API.')
                             approval['preview']={'operation':skill_name,'input':payload,'provider':cfg.provider,'model':cfg.model,'api_url':provider_cfg.base_url if provider_cfg else '', 'notice':notice}
+                        if exchange_step:
+                            exchange.prepare(approval, calls, planned_writes)
                         progress('confirmation', approval['skill'])
                         if contract_team:
                             yield contract_team.update('coordinator', 'approval')
                         yield approval
-                        decision = confirm(approval) if confirm is not None else False
+                        try:
+                            decision = confirm(approval) if confirm is not None else False
+                        except Exception:
+                            if exchange_step:
+                                exchange.decide(False)
+                            raise
+                        if exchange_step:
+                            exchange.decide(False if stopped() else decision)
+                            self.audit.record(agent=name, kind='skill', skill='exchange_access',
+                                              input={'offered': sorted(exchange.offered)},
+                                              output={'allowed': sorted(exchange.allowed)},
+                                              status='ok' if exchange.allowed else 'denied', session_id=session_id)
+                            exchange.check(skill_name, self.registry.config)
+                            decision = True
                         if contract_team and not stopped():
                             yield contract_team.update('coordinator', 'synthesizing')
                         if folder_scope:
@@ -963,6 +998,12 @@ class AgentRunner:
                     progress('skill', skill_name)
                     executable = {**payload, 'edits': ready_edits} if word_review is not None else payload
                     yield {"type": "skill_start", "skill": skill_name, "input": executable}
+                    if exchange_step:
+                        if stopped():
+                            raise RunCancelled()
+                        exchange.check(skill_name, self.registry.config)
+                        if write_plan is not None:
+                            exchange.reserve_write(skill_name, write_plan)
                     from superagent.integrations.catalog import BUILTINS
                     if garant_action is not None:
                         output = decision
@@ -1027,6 +1068,8 @@ class AgentRunner:
                             raise
                         self.audit.record(agent=name, kind="model", skill=skill_name, input=context, output={"model": ref, "response": response}, duration_ms=(time.monotonic()-t)*1000, session_id=session_id)
                         output = {**output, "model_analysis": response.get("content"), "analysis_model": ref}
+                except ExchangeDenied as exc:
+                    status, output = 'denied', {'error': str(exc)}
                 except BudgetExceeded as exc:
                     budget_stop = str(exc)
                     if not output:

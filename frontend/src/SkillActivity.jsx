@@ -9,7 +9,7 @@ export {stageLabels} from './chat-activity';
 import {ArrowRight,ArrowRightLeft,GitBranch,Globe,X,PenLine,PauseCircle,Brain,Search,BookOpen,Mail,Calendar,ContactRound,FileText,ImagePlus,Presentation,Sparkles,ShieldCheck,Settings2,ChevronDown,Check,FolderOpen,XCircle} from 'lucide-react';
 
 const labels={delegate_tasks:'Поручения помощникам',office_redline:'Рецензирование Word',office_compare_redline:'Сравнение с исправлениями Word',shodan_check:'Проверка инвентаря в Shodan',web_search:'Поиск в интернете',web_read:'Чтение страницы',rss_read:'Чтение RSS',imap_read:'Чтение почты',caldav_read:'Чтение календаря',office_create:'Создание документа',office_read:'Чтение документа',office_edit:'Изменение документа',office_compare:'Сравнение документов',office_list:'Личные документы',image_generate:'Генерация изображения',knowledge_search:'Поиск в базе знаний',knowledge_index:'Добавление знаний',knowledge_list:'Подключённые базы знаний',knowledge_forget:'Обновление базы знаний',dialog_search:'Поиск по диалогам',schedule_save:'Настройка расписания'};
-Object.assign(labels, {git_repository:'Чтение Git-репозитория', presentation_create: 'Презентация PowerPoint', garant_search: 'Поиск в ГАРАНТе',
+Object.assign(labels, {exchange_access:'Доступ к Exchange на время задания',git_repository:'Чтение Git-репозитория', presentation_create: 'Презентация PowerPoint', garant_search: 'Поиск в ГАРАНТе',
   gmail_read:'Чтение Gmail', mailru_mail_read:'Чтение почты Mail.ru', yandex_mail_read:'Чтение Яндекс Почты',
   garant_info: 'Реквизиты документа ГАРАНТа', garant_excerpt: 'Чтение фрагмента из ГАРАНТа',
   folder_search: 'Смысловой поиск по папке', folder_analyze: 'Анализ документа целиком', folder_index: 'Индексация документа'});
@@ -22,7 +22,7 @@ export function SkillIcon({skill,active=false}){
 }
 function statusIcon(current) {
   if (current?.kind==='model_switch'||current==='model_switch') return ArrowRightLeft;
-  if (current==='waiting') return ShieldCheck;
+  if (current==='waiting'||current==='exchange_access') return ShieldCheck;
   if (current==='thinking'||current==='analysis') return Brain;
   if (current==='writing') return PenLine;
   if (current==='web_search'||current==='folder_search'||current==='knowledge_search') return Search;
@@ -43,7 +43,7 @@ export default function SkillActivity(props) {
   const current=steps.at(-1)||'thinking';
   const visible=!!steps.length||!!onDetach;
   const open=expanded&&visible;
-  const waiting=active&&current==='waiting'&&!stopping&&!reconnecting;
+  const waiting=active&&(current==='waiting'||current==='exchange_access')&&!stopping&&!reconnecting;
   const changes=outcome==='error' ? steps.filter(step=>step?.kind==='model_switch').length : 0;
   const title=activityText(props,current)+(changes?' · Замен модели — '+changes:'');
   const site=current===tool?.skill&&!stopping&&!reconnecting&&currentSite(tool);

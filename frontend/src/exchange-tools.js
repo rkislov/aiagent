@@ -25,7 +25,23 @@ export function exchangeAvailability(name, sources) {
   const connection = sources?.find(item => item.id === tool.source);
   if (!connection?.enabled) return 'Подключение выключено';
   if (tool.write && !connection.tools?.includes(name)) return 'Включите запись в подключении';
-  return tool.write ? 'С подтверждением' : 'Чтение';
+  return tool.write ? 'Запись' : 'Чтение';
+}
+
+// Scope belongs to one pending request. Never add a grant that was not offered
+// for the same provider, even if a poll replaces or removes part of the list.
+export function exchangeAccounts(scope) {
+  if (!Array.isArray(scope?.accounts)) return [];
+  return scope.accounts.filter(account => Array.isArray(account?.actions)).map(account => ({
+    ...account,
+    actions: account.actions.filter(action => exchangeTools[action?.name] && exchangeTools[action.name].source === account.source),
+  })).filter(account => account.actions.length);
+}
+
+export function exchangeSelection(accounts, selected) {
+  return accounts.flatMap(account => account.actions
+    .filter(action => selected ? selected.has(action.name) : action.selected === true)
+    .map(action => action.name));
 }
 
 const guideTools = {

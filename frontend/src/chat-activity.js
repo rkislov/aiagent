@@ -7,6 +7,7 @@ import {exchangeTools} from './exchange-tools.js';
 // never a model's internal reasoning or the contents of a tool call.
 export const stageLabels = {
   ...Object.fromEntries(Object.entries(exchangeTools).map(([skill, tool]) => [skill, tool.phase])),
+  exchange_access:'Жду разрешения на доступ к Exchange',
   model_switch:'Переключаю модель',
   queued:'В очереди', thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
   web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',
@@ -56,7 +57,7 @@ export function activityPhase(event) {
     return event.skill;
   }
   if (event.type==='delta') return 'writing';
-  if (event.type==='confirmation') return 'waiting';
+  if (event.type==='confirmation') return event.skill==='exchange_access' ? 'exchange_access' : 'waiting';
   if (event.type==='word_preflight') return 'office_redline';
   if (['skill_result','confirmation_result','clarification'].includes(event.type)) return 'analysis';
   return null;

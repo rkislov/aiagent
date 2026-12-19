@@ -1,6 +1,7 @@
 """Exchange skills, permissions and approval boundaries with simulated mailboxes."""
 from copy import deepcopy
 from threading import Event
+from time import monotonic
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,7 +34,22 @@ def tools(source, write=True):
 
 
 @pytest.fixture
-def writes(platform, monkeypatch):
+def reads(monkeypatch):
+    received = []
+
+    def read(cfg, root, action, payload):
+        received.append((cfg, action, payload))
+        if action == 'message':
+            return {'message': {'id': 'mail-id'}}
+        key = {'inbox': 'messages', 'calendars': 'calendars', 'calendar': 'events', 'contacts': 'contacts'}[action]
+        return {key: []}
+
+    monkeypatch.setattr(cloud_sources, 'run_exchange', read)
+    return received
+
+
+@pytest.fixture
+def writes(platform, monkeypatch, reads):
     cfg = platform.config.connections
     cfg.exchange_server = ExchangeServerConfig(enabled=True, username=r'EXAMPLE\person',
                                                 password='mock-password', url='https://exchange.invalid')
@@ -47,7 +63,6 @@ def writes(platform, monkeypatch):
 
     monkeypatch.setattr(exchange_ews, 'create_ews_item', lambda cfg, a, p: save(SERVER, a, p))
     monkeypatch.setattr(exchange, 'create_graph_item', lambda cfg, root, a, p: save(ONLINE, a, p))
-    monkeypatch.setattr(cloud_sources, 'run_exchange', lambda *args: pytest.fail('Unexpected mailbox read'))
     return calls
 
 
@@ -57,8 +72,86 @@ class Chat(Scripted):
 
     def chat(self, messages, tools):
         self.system = messages[0]['content']
-        self.exchange = {t['function']['name'] for t in tools if t['function']['name'].startswith('exchange_')}
+        self.remaining = {f['name']: f['parameters']['properties'] for t in tools
+                          if (f := t['function'])['name'].startswith('exchange_')}
+        if not hasattr(self, 'schemas'):
+            self.schemas = self.remaining
+            self.exchange = set(self.schemas)
         return super().chat(messages, tools)
+
+
+def one_scope(events, first_skill):
+    approval, = [e for e in events if e['type'] == 'confirmation']
+    assert approval['skill'] == 'exchange_access'
+    assert approval['exchange_scope']['first_skill'] == first_skill
+    assert 'mock-' not in str(approval)
+    return approval
+
+
+def defaults(approval, source, expected):
+    account, = [a for a in approval['exchange_scope']['accounts'] if a['source'] == source]
+    assert account['service'] and 'account' in account and 'server' in account
+    assert {a['name'] for a in account['actions']} == expected
+    assert all(a['title'] and type(a['selected']) is bool for a in account['actions'])
+    return {a['name'] for a in account['actions'] if a['selected']}
+
+
+def statuses(events):
+    return [e['status'] for e in events if e['type'] == 'skill_result']
+
+
+def test_exchange_full_browser_turn_one_decision(platform, writes, reads, monkeypatch):
+    chat = Chat(*(call(f'{SERVER}_{action}', payload) for action, payload in (READS | WRITES).items()))
+    monkeypatch.setattr('superagent.core.agent_loop.make_provider', lambda *_: chat)
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        start = client.post('/api/chat', json={'conversation': True, 'model': 'demo:office',
+                            'message': 'Разбери почту, проверь расписание и контакты, сохрани черновик и встречу.',
+                            'connections': [SERVER], 'transport': 'poll'})
+        assert start.is_success, start.text
+        path = '/api/chat/runs/' + start.json()['run_id']
+        deadline = monotonic() + 8
+        events = []
+        cursor = 0
+        while monotonic() < deadline:
+            batch = client.get(path, params={'after': cursor, 'wait_ms': 500}).json()
+            cursor = batch['cursor']
+            events.extend(batch['events'])
+            for event in batch['events']:
+                assert event['type'] != 'error', event
+                if event['type'] == 'confirmation':
+                    assert not reads and not writes
+                    assert event['skill'] == 'exchange_access'
+                    assert client.get('/api/confirmations').json() == [event]
+                    result = client.post('/api/confirmations/' + event['id'],
+                                         json={'approved': True, 'exchange_tools': sorted(tools(SERVER))})
+                    assert result.is_success, result.text
+            if batch['done']:
+                break
+        assert batch['done'] and client.get('/api/confirmations').json() == []
+        one_scope(events, 'exchange_server_inbox')
+        assert statuses(events) == ['ok'] * 7
+        assert [action for _, action, _ in reads] == list(READS)
+        assert [action for _, action, _ in writes] == list(WRITES)
+        entry, = platform.audit.query(skill='exchange_access')
+        assert entry['output'] == {'allowed': sorted(tools(SERVER))}
+
+
+def test_stop_after_exchange_approval_prevents_write(platform, writes):
+    stop = Event()
+    events = []
+    for event in platform.runner.run_conversation('Черновик', 'demo:office', connections=[SERVER],
+            provider=Chat(call('exchange_server_create_draft', DRAFT)), confirm=lambda _: True, cancelled=stop):
+        events.append(event)
+        if event['type'] == 'skill_start':
+            stop.set()
+    assert statuses(events) == ['cancelled']
+    assert not writes
+
+
+def turn(platform, *calls, decision=True, **kwargs):
+    kwargs.setdefault('connections', [SERVER])
+    kwargs.setdefault('confirm', lambda _: decision)
+    return list(platform.runner.run_conversation('Обработай', 'demo:office', provider=Chat(*calls), **kwargs))
 
 
 @pytest.mark.parametrize('source', [SERVER, ONLINE])
@@ -79,8 +172,9 @@ def test_exchange_approval(platform, writes, source, action, decision):
                                                    provider=chat, confirm=confirm))
     assert chat.exchange == tools(source)
     assert before == [[]]
-    approval, = [e for e in events if e['type'] == 'confirmation']
-    assert approval['skill'] == name
+    approval = one_scope(events, name)
+    assert approval['input'] == payload
+    assert defaults(approval, source, tools(source)) == tools(source, write=False) | {name}
     preview = approval['preview']
     assert preview['notice'] and preview['service']
     expected = dict(payload)
@@ -90,7 +184,6 @@ def test_exchange_approval(platform, writes, source, action, decision):
     if source == SERVER:
         assert preview['server'] == platform.config.connections.exchange_server.url
         assert preview['account'] == platform.config.connections.exchange_server.username
-    assert 'mock-' not in str(approval)
     result, = [e for e in events if e['type'] == 'skill_result']
     assert platform.audit.query(skill=name)[0]['status'] == result['status']
     if decision is True:
@@ -104,24 +197,183 @@ def test_exchange_approval(platform, writes, source, action, decision):
 
 
 @pytest.mark.parametrize('source', [SERVER, ONLINE])
-def test_exchange_read_actions(platform, writes, source, monkeypatch):
-    received = []
-
-    def read(cfg, root, action, payload):
-        received.append((cfg, action, payload))
-        if action == 'message':
-            return {'message': {'id': 'mail-id'}}
-        key = {'inbox': 'messages', 'calendars': 'calendars', 'calendar': 'events', 'contacts': 'contacts'}[action]
-        return {key: []}
-
-    monkeypatch.setattr(cloud_sources, 'run_exchange', read)
+def test_exchange_read_actions(platform, writes, reads, source):
     chat = Chat(*(call(f'{source}_{action}', payload) for action, payload in READS.items()))
     events = list(platform.runner.run_conversation('Прочитай', 'demo:office', connections=[source],
                                                    provider=chat, confirm=lambda _: True))
     assert chat.exchange == tools(source, write=source == SERVER)
-    assert [e['status'] for e in events if e['type'] == 'skill_result'] == ['ok'] * len(READS)
-    assert received == [(getattr(platform.config.connections, source), k, v) for k, v in READS.items()]
+    approval = one_scope(events, f'{source}_inbox')
+    assert approval['input'] == READS['inbox']
+    assert defaults(approval, source, chat.exchange) == tools(source, write=False)
+    account, = approval['exchange_scope']['accounts']
+    if source == SERVER:
+        assert account['server'] == platform.config.connections.exchange_server.url
+        assert account['account'] == platform.config.connections.exchange_server.username
+    assert statuses(events) == ['ok'] * len(READS)
+    assert reads == [(getattr(platform.config.connections, source), k, v) for k, v in READS.items()]
     assert not writes
+
+
+@pytest.mark.parametrize('decision', [False, None, {'approved': True}, frozenset(),
+                                      frozenset({'exchange_server_inbox', 'exchange_online_inbox'})])
+def test_exchange_refusal_covers_retries_and_other_actions(platform, writes, reads, decision):
+    events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                  call('exchange_server_inbox', READS['inbox']), call('exchange_server_contacts', READS['contacts']),
+                  call('exchange_server_create_draft', DRAFT), decision=decision)
+    one_scope(events, 'exchange_server_inbox')
+    assert statuses(events) == ['denied'] * 4
+    assert not reads and not writes
+
+
+def test_exchange_authorization_ends_after_one_message(platform, writes, reads):
+    for decision in (True, False, True):
+        events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                      call('exchange_server_message', READS['message']), session_id='same-chat', decision=decision)
+        one_scope(events, 'exchange_server_inbox')
+        assert statuses(events) == ['ok' if decision else 'denied'] * 2
+    assert [action for _, action, _ in reads] == ['inbox', 'message'] * 2
+    assert not writes
+
+
+def test_exchange_first_batch_defaults_exclude_later_writes(platform, writes, reads):
+    batch = call('exchange_server_inbox', READS['inbox'])
+    draft, = call('exchange_server_create_draft', DRAFT)['tool_calls']
+    batch['tool_calls'].append({**draft, 'id': 'batch_2'})
+    events = turn(platform, batch, call('exchange_server_create_event', EVENT))
+    approval = one_scope(events, 'exchange_server_inbox')
+    assert defaults(approval, SERVER, tools(SERVER)) == tools(SERVER, write=False) | {'exchange_server_create_draft'}
+    assert statuses(events) == ['ok', 'ok', 'denied']
+    assert len(reads) == 1 and writes == [(SERVER, 'create_draft', DRAFT)]
+
+
+def test_exchange_planned_writes_only_suggest_first_approval_defaults(platform, writes, reads):
+    chat = Chat(call('exchange_server_inbox', READS['inbox'] | {'planned_writes': ['create_draft']}),
+                call('exchange_server_contacts', READS['contacts'] | {'planned_writes': ['create_event']}),
+                call('exchange_server_create_draft', DRAFT), call('exchange_server_create_event', EVENT))
+    events = list(platform.runner.run_conversation('Подготовь черновик', 'demo:office', provider=chat,
+                                                   connections=[SERVER, ONLINE], confirm=lambda _: True))
+    approval = one_scope(events, 'exchange_server_inbox')
+    planned = chat.schemas['exchange_server_inbox']['planned_writes']
+    assert set(planned['items']['enum']) == set(WRITES)
+    assert 'planned_writes' not in chat.schemas['exchange_online_inbox']
+    assert 'planned_writes' not in chat.schemas['exchange_server_create_draft']
+    assert set(chat.remaining) == tools(SERVER, write=False) | {'exchange_server_create_draft'}
+    assert 'planned_writes' not in chat.remaining['exchange_server_inbox']
+    assert defaults(approval, SERVER, tools(SERVER)) == tools(SERVER, write=False) | {'exchange_server_create_draft'}
+    assert approval['input'] == READS['inbox']
+    assert statuses(events) == ['ok', 'ok', 'ok', 'denied']
+    assert [payload for _, _, payload in reads] == [READS['inbox'], READS['contacts']]
+    assert writes == [(SERVER, 'create_draft', DRAFT)]
+
+
+@pytest.mark.parametrize('source, planned', [(ONLINE, ['create_draft']), (SERVER, ['send']), (SERVER, 'create_event')])
+def test_exchange_rejects_unavailable_or_invalid_write_plan(platform, writes, reads, source, planned):
+    events = turn(platform, call(f'{source}_inbox', READS['inbox'] | {'planned_writes': planned}),
+                  connections=[source])
+    assert statuses(events) == ['error']
+    assert not any(e['type'] == 'confirmation' for e in events)
+    assert not reads and not writes
+
+
+@pytest.mark.parametrize('kind', ['draft', 'event'])
+def test_exchange_selected_guide_includes_requested_action_after_read(platform, writes, reads, kind):
+    action = 'create_' + kind
+    name = f'{SERVER}_{action}'
+    events = turn(platform, call('exchange_server_contacts', READS['contacts']), call(name, WRITES[action]),
+                  selected_guides=['starter:exchange-' + kind])
+    approval = one_scope(events, 'exchange_server_contacts')
+    assert defaults(approval, SERVER, tools(SERVER)) == tools(SERVER, write=False) | {name}
+    assert statuses(events) == ['ok', 'ok']
+    assert len(reads) == 1 and writes == [(SERVER, action, WRITES[action])]
+
+
+@pytest.mark.parametrize('action', list(WRITES))
+def test_exchange_same_write_only_saved_once(platform, writes, action):
+    name = f'{SERVER}_{action}'
+    payload = WRITES[action]
+    events = turn(platform, call(name, payload), call(name, dict(reversed(payload.items()))),
+                  call(name, payload | {'subject': 'Другая тема'}))
+    one_scope(events, name)
+    assert statuses(events)[0] == 'ok'
+    assert writes == [(SERVER, action, payload), (SERVER, action, payload | {'subject': 'Другая тема'})]
+
+
+def test_exchange_no_automatic_duplicate_after_uncertain_write(platform, writes, monkeypatch):
+    def timeout(cfg, action, payload):
+        writes.append((SERVER, action, payload))
+        raise TimeoutError('No confirmation from Exchange')
+
+    monkeypatch.setattr(exchange_ews, 'create_ews_item', timeout)
+    events = turn(platform, call('exchange_server_create_event', EVENT), call('exchange_server_create_event', EVENT))
+    one_scope(events, 'exchange_server_create_event')
+    assert statuses(events) == ['error', 'denied']
+    assert writes == [(SERVER, 'create_event', EVENT)]
+
+
+@pytest.mark.parametrize('explicit', [True, False])
+def test_exchange_action_selection_is_scoped_to_account(platform, writes, reads, explicit):
+    decision = frozenset({'exchange_server_inbox', 'exchange_online_contacts',
+                          'exchange_server_create_event'}) if explicit else True
+    events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                  call('exchange_server_contacts', READS['contacts']), call('exchange_online_contacts', READS['contacts']),
+                  call('exchange_server_create_event', EVENT), connections=[SERVER, ONLINE], decision=decision)
+    approval = one_scope(events, 'exchange_server_inbox')
+    assert defaults(approval, SERVER, tools(SERVER)) == tools(SERVER, write=False)
+    assert defaults(approval, ONLINE, tools(ONLINE, write=False)) == set()
+    assert statuses(events) == (['ok', 'denied', 'ok', 'ok'] if explicit else ['ok', 'ok', 'denied', 'denied'])
+    expected = platform.config.connections.exchange_online if explicit else platform.config.connections.exchange_server
+    assert reads == [(platform.config.connections.exchange_server, 'inbox', READS['inbox']),
+                     (expected, 'contacts', READS['contacts'])]
+    assert writes == ([(SERVER, 'create_event', EVENT)] if explicit else [])
+
+
+def test_exchange_scope_never_includes_ungranted_agent_actions(platform, writes, reads):
+    platform.registry.save_agent(Agent(name='reader', instructions='Читай', model='demo:office',
+                                       skills=['exchange_server_inbox']))
+    events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                  call('exchange_server_create_event', EVENT), attached_agent='reader',
+                  selected_guides=['starter:exchange-event'])
+    approval = one_scope(events, 'exchange_server_inbox')
+    assert defaults(approval, SERVER, {'exchange_server_inbox'}) == {'exchange_server_inbox'}
+    assert statuses(events) == ['ok', 'error']
+    assert len(reads) == 1 and not writes
+
+
+@pytest.mark.parametrize('field, value', [('enabled', False), ('username', 'new-person')])
+def test_exchange_connection_change_voids_remaining_actions(platform, writes, reads, field, value):
+    chat = Chat(call('exchange_server_inbox', READS['inbox']), call('exchange_server_contacts', READS['contacts']),
+                call('exchange_server_create_event', EVENT))
+    events = []
+    for event in platform.runner.run_conversation('Обработай', 'demo:office', provider=chat, connections=[SERVER],
+                                                  confirm=lambda _: frozenset(tools(SERVER))):
+        events.append(event)
+        if event['type'] == 'skill_result' and event['skill'] == 'exchange_server_inbox':
+            setattr(platform.config.connections.exchange_server, field, value)
+    one_scope(events, 'exchange_server_inbox')
+    assert statuses(events)[0] == 'ok' and 'ok' not in statuses(events)[1:]
+    assert len(reads) == 1 and not writes
+
+
+def test_exchange_connection_changed_during_confirmation_blocks_first_read(platform, writes, reads):
+    def switch(_):
+        platform.config.connections.exchange_server.username = 'new-person'
+        return True
+
+    events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                  call('exchange_server_message', READS['message']), confirm=switch)
+    one_scope(events, 'exchange_server_inbox')
+    assert 'ok' not in statuses(events)
+    assert not reads and not writes
+
+
+def test_exchange_nonchat_retains_individual_approvals(platform, writes, reads):
+    events = turn(platform, call('exchange_server_inbox', READS['inbox']),
+                  call('exchange_server_create_draft', DRAFT), source='api')
+    approvals = [e for e in events if e['type'] == 'confirmation']
+    assert [e['skill'] for e in approvals] == ['exchange_server_inbox', 'exchange_server_create_draft']
+    assert not any('exchange_scope' in e for e in approvals)
+    assert statuses(events) == ['ok', 'ok']
+    assert len(reads) == 1 and writes == [(SERVER, 'create_draft', DRAFT)]
 
 
 def test_exchange_write_requires_one_immutable_plan(platform, writes):
