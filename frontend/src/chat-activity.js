@@ -1,10 +1,12 @@
 import {routeFromEvent,routeSwitches} from './route-status.js';
 import {gitActions} from './git-repository.js';
 import {isMailProgress} from './mail-batch.js';
+import {exchangeTools} from './exchange-tools.js';
 
 // Display only phases reported by the running task. A phase describes activity,
 // never a model's internal reasoning or the contents of a tool call.
 export const stageLabels = {
+  ...Object.fromEntries(Object.entries(exchangeTools).map(([skill, tool]) => [skill, tool.phase])),
   model_switch:'Переключаю модель',
   queued:'В очереди', thinking:'Думаю', analysis:'Анализирую результаты', writing:'Пишу ответ', waiting:'Жду подтверждения',
   web_search:'Ищу в интернете', web_read:'Читаю страницу', rss_read:'Читаю ленту',

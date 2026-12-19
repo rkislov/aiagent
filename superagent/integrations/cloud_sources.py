@@ -1,4 +1,4 @@
-"""Provider-specific, read-only access to the user's mail, calendars and files."""
+"""Cloud tool catalog and read operations. Exchange writes go through a confirmed plan."""
 from datetime import datetime
 from pathlib import PurePosixPath
 import re
@@ -39,6 +39,14 @@ TOOL_FIELDS = {
                      f'Читает события, включая повторяющиеся, за период до 93 дней в ISO 8601 с часовым поясом. calendar — ID или пустая строка для основного календаря. limit до {READ_LIMIT}.'),
         'contacts': ({'offset': 'int', 'limit': 'int'}, 'contacts',
                      f'Читает личные контакты из основной папки. offset — 0 для первой страницы, затем next_offset. limit до {READ_LIMIT}.'),
+        'create_draft': ({'to': 'list[str]', 'cc': 'list[str]', 'subject': 'str', 'body': 'str'}, 'saved',
+                         'Сохраняет письмо в папке «Черновики» после подтверждения. Без отправки. '
+                         'to и cc — списки email без имён, [] если адреса неизвестны. subject — тема, body — обычный текст.'),
+        'create_event': ({'calendar': 'str', 'subject': 'str', 'body': 'str', 'start': 'str', 'end': 'str',
+                          'location': 'str'}, 'saved',
+                         'После подтверждения добавляет личное событие в календарь без приглашений. '
+                         'calendar — точный ID из списка или пустая строка для основного. subject — название, '
+                         'start и end — ISO 8601 с часовым поясом. body и location могут быть пустыми строками.'),
     },
     'imap': {'read': ({'folder': 'str', 'query': 'str', 'limit': 'int'}, 'messages',
                      'Читает письма без отметки о прочтении. folder — разрешённая папка, обычно INBOX. '
@@ -62,6 +70,8 @@ TOOL_FIELDS = {
 CLOUD_TOOLS = {f'{source}_{action}': (source, action) for source, (_, kind, _) in SOURCES.items()
                for action in TOOL_FIELDS[kind]}
 CLOUD_IMPORTS = {tool for tool, (_, action) in CLOUD_TOOLS.items() if action == 'import'}
+EXCHANGE_TOOLS = {tool for tool, (source, _) in CLOUD_TOOLS.items() if SOURCES[source][1] == 'exchange'}
+EXCHANGE_WRITES = {tool for tool in EXCHANGE_TOOLS if CLOUD_TOOLS[tool][1] in {'create_draft', 'create_event'}}
 
 GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 EXPORT = {
@@ -208,6 +218,8 @@ def mail_config(connections, source):
 
 
 def run_cloud(hub, tool, payload, *, stopped=None):
+    if tool in EXCHANGE_WRITES:
+        raise PermissionError('Запись в Exchange требует подтверждения')
     source, action = CLOUD_TOOLS[tool]
     title, kind, endpoint = SOURCES[source]
     config = getattr(hub.config.connections, source)

@@ -11,7 +11,7 @@ from .imap_batches import imap_batches
 from superagent.core.cancellation import RunCancelled
 from .work_tools import WorkTools, WORK_TOOLS
 from .workflows import Workflows, WORKFLOWS
-from .cloud_sources import CLOUD_TOOLS, run_cloud
+from .cloud_sources import CLOUD_TOOLS, EXCHANGE_WRITES, run_cloud
 from superagent.gateway.models import validate_payload
 
 
@@ -28,6 +28,9 @@ class Hub(WorkTools,Workflows):
         from .task_writes import WritePlan, WRITE_TOOLS
         if name not in WRITE_TOOLS:raise ValueError('Неизвестная операция записи')
         validate_payload(payload,BUILTINS[name].inputs)
+        if name in EXCHANGE_WRITES:
+            from .exchange_writes import ExchangeWritePlan
+            return ExchangeWritePlan(self, name, payload)
         if name in ('schedule_save','schedule_control'):
             from .schedule_tools import SchedulePlan
             return SchedulePlan(self,name,payload,model=model)

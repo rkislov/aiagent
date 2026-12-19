@@ -6,6 +6,7 @@ import {defaultExample,examples} from './studio-test';
 import {FlaskConical, History, ArrowRight, BookOpen, Bot, Check, ChevronLeft, Code2, Download, FileText, Layers, Plus, Search, Settings2, Upload, X} from 'lucide-react';
 import Markdown from './Markdown';
 import MCPAgentTools from './MCPAgentTools';
+import {exchangeTools, exchangeAvailability} from './exchange-tools';
 
 const post = data => ({method:'POST', body:JSON.stringify(data)});
 const agentId = '[a-z][a-z0-9_]{0,63}';
@@ -23,7 +24,7 @@ const labels = {
   report_gen:'Подготовка отчёта', email_filter:'Разбор писем', save_report:'Сохранение отчёта', gmail_read:'Чтение Gmail',
   yandex_mail_read:'Яндекс Почта', mailru_mail_read:'Почта Mail.ru', reply_drafts:'Черновики ответов'
 };
-const skillTitle = name => Object.hasOwn(labels,name) ? labels[name] : name;
+const skillTitle = name => exchangeTools[name]?.title || (Object.hasOwn(labels,name) ? labels[name] : name);
 
 function Segments({values, value, onChange}) {
   return <div className="studio-tabs">{values.map(item =>
@@ -37,8 +38,16 @@ function Library({workspace, draft, change, onClose, onNew}) {
   useEffect(() => {panel.current.showModal();}, []);
   const rows = [...workspace.guides.map(item => ({...item, type:'Markdown'})), ...workspace.skills.map(item =>
     ({...item, type:workspace.builtin_skills.includes(item.name) ? 'Встроенные' : 'Python'}))];
-  const visible = rows.filter(item => (tab === 'Все' || tab === item.type) &&
+  const isExchange = item => item.type === 'Встроенные' && !!exchangeTools[item.name];
+  const tabs = ['Все','Markdown','Встроенные','Python'];
+  if (rows.some(isExchange)) tabs.push('Exchange');
+  const visible = rows.filter(item => (tab === 'Все' || tab === item.type || (tab === 'Exchange' && isExchange(item))) &&
     ((item.title||item.name)+' '+(item.author||'')+' '+skillTitle(item.name)+' '+item.description).toLowerCase().includes(query.trim().toLowerCase()));
+  if (tab === 'Exchange') {
+    const active = new Set(workspace.chat_connections?.filter(s => s.enabled).map(s => s.id));
+    const rank = item => Number(active.has(exchangeTools[item.name].source));
+    visible.sort((a,b) => rank(b) - rank(a));
+  }
   function toggle(field, name, checked) {
     const patch = {[field]:checked ? draft[field].filter(x => x !== name) : [...draft[field],name]};
     if (checked && field === 'skills') {
@@ -52,13 +61,14 @@ function Library({workspace, draft, change, onClose, onNew}) {
     <button type="button" className="template-close" onClick={onClose} aria-label="Закрыть"><X size={18}/></button>
     <h2>Библиотека навыков</h2>
     <label className="template-search"><Search size={17}/><input autoFocus type="search" placeholder="Поиск по названию или описанию" value={query} onChange={e => search(e.target.value)}/></label>
-    <Segments values={['Все','Markdown','Встроенные','Python']} value={tab} onChange={select}/>
+    <Segments values={tabs} value={tab} onChange={select}/>
     <div className="studio-results">
       {visible.map(({name, title, author, type, description}) => {
         const field = type === 'Markdown' ? 'guides' : 'skills';
         const checked = draft[field].includes(name);
+        const availability = type === 'Встроенные' && exchangeAvailability(name, workspace.chat_connections);
         return <button type="button" key={field+name} aria-pressed={checked} className="studio-pick" onClick={() => toggle(field, name, checked)}>
-          <span><small>{type}{author?' · '+author:''}{type!=='Markdown' && skillTitle(name)!==name ? ' · '+name:''}</small>
+          <span><small>{type}{author?' · '+author:''}{availability ? ' · '+availability : type!=='Markdown' && skillTitle(name)!==name ? ' · '+name:''}</small>
             <strong>{type==='Markdown'?(title||name):skillTitle(name)}</strong><small>{description}</small></span>
           {checked ? <Check size={18}/> : <Plus size={18}/>}</button>;
       })}
@@ -90,12 +100,13 @@ function Attachments({draft, workspace, change, api, openLibrary, createGuide}) 
     {skills.map(name=><div className="studio-item" key={name}><span><Code2 size={16}/><strong title={name}>{skillTitle(name)}</strong>
       <button type="button" aria-label={'Отключить '+name} onClick={()=>detach(name)}><X size={16}/></button></span>
       <small>{workspace.skills.find(s=>s.name===name)?.description || 'Навык не найден'}</small>
+      {exchangeTools[name]?.write ? <small>Перед сохранением агент покажет данные и попросит подтверждение.</small> :
       <details open={required.includes(name) || !!models[name]}><summary>Параметры навыка</summary>
         {!['image_generate','office_create'].includes(name) && <label className="checkbox-label">
           <input type="checkbox" checked={required.includes(name)} onChange={e=>change({confirmation_required:e.target.checked ? [...required,name] : required.filter(x=>x!==name)})}/>Всегда запрашивать подтверждение</label>}
         <label>Модель обработки результата<input list="studio-models" value={models[name]||''} placeholder="Без отдельной модели"
           onChange={e=>{const next={...models};if(e.target.value) next[name]=e.target.value;else delete next[name];change({skill_models:next});}}/></label>
-      </details></div>)}
+      </details>}</div>)}
     <button type="button" className="studio-link" onClick={createGuide}><Plus size={15}/>Создать навык без кода</button>
     <Subagents draft={draft} agents={workspace.agents} change={change}/>
     <MCPAgentTools api={api} selected={draft.mcp_tools} onChange={mcp_tools=>change({mcp_tools})}/>

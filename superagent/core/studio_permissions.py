@@ -45,6 +45,7 @@ def skill_title(name):
             'list': 'Список файлов', 'import': 'Импорт файла', 'calendars': 'Список календарей',
             'calendar': 'Чтение событий', 'contacts': 'Чтение контактов', 'inbox': 'Входящие',
             'message': 'Чтение письма',
+            'create_draft': 'Сохранение черновика', 'create_event': 'Создание события',
         }
         return f'{action_name.get(action, action)} · {title}'
     if name in TITLES:
@@ -98,6 +99,8 @@ def _skill(registry, agent, name):
         details.append('Python без дополнительных разрешений')
     if name in CONNECTION_FOR and not getattr(registry.config.connections, CONNECTION_FOR[name]).enabled:
         details.append('Подключение выключено')
+    elif name.startswith('exchange_online_create_') and not registry.config.connections.exchange_online.allow_writes:
+        details.append('Для записи разрешите создание черновиков и событий в подключении Microsoft 365.')
     if skill.irreversible:
         details.append('Действие отмечено как необратимое')
     if name in agent.skill_models and name not in WRITE_TOOLS:

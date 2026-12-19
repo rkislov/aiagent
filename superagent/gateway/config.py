@@ -177,6 +177,7 @@ MICROSOFT_GUID = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 
 class ExchangeOnlineConfig(StrictModel):
     enabled: bool = False
+    allow_writes: bool = Field(default=False, strict=True)
     tenant_id: str = Field(default='organizations', pattern=rf'^(organizations|{MICROSOFT_GUID})$')
     client_id: str = Field(default='', max_length=36)
     client_secret: SecretStr | None = None

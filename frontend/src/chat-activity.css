@@ -105,6 +105,19 @@
 .activity-log summary {cursor:pointer;color:var(--muted)}
 .activity-log pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 .chat-workspace .activity-line + .composer-wrap {padding-top:2px}
+.exchange-result {
+  display:flex;
+  align-items:flex-start;
+  gap:9px;
+  margin:8px 0;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+  color:var(--muted);
+}
+.exchange-result>svg {flex:none;margin-top:2px;color:var(--accent)}
+.exchange-result strong {color:var(--text);font-size:14px;font-weight:550}
 .mail-batch-result {
   margin:6px 0;
   font-size:12px;

@@ -1,5 +1,5 @@
-"""Read-only tools exposed by the current user's enabled connections."""
-from superagent.integrations.cloud_sources import SOURCES, TOOL_FIELDS
+"""Tools exposed by the current user's enabled connections."""
+from superagent.integrations.cloud_sources import EXCHANGE_TOOLS, EXCHANGE_WRITES, SOURCES, TOOL_FIELDS
 from superagent.integrations.garant import GARANT_TOOLS
 
 WEB_READ_TOOLS = frozenset({'web_read', 'web_search', 'git_repository'})
@@ -58,9 +58,16 @@ def connection_tool(skill, config, *, mail_analysis=False):
     return tool
 
 
+def _source_tools(config, name):
+    tools = CONNECTIONS[name][1]
+    if name == 'exchange_online' and not config.connections.exchange_online.allow_writes:
+        return [tool for tool in tools if tool not in EXCHANGE_WRITES]
+    return tools[:]
+
+
 def available(config):
     return [{'id': name, 'title': title, 'enabled': bool(getattr(config.connections, name).enabled),
-             'tools': tools[:], 'inbox': name in INBOX_TOOLS} for name, (title, tools) in CONNECTIONS.items()]
+             'tools': _source_tools(config, name), 'inbox': name in INBOX_TOOLS} for name, (title, _) in CONNECTIONS.items()]
 
 
 def inbox_call(config, allowed, task=''):
@@ -82,21 +89,33 @@ def tools_for(config, selected=None):
     if selected is not None and (len(selected) > len(CONNECTIONS) or len(set(selected)) != len(selected) or any(name not in CONNECTIONS for name in selected)):
         raise ValueError('Некорректный список подключений чата')
     names = list(CONNECTIONS) if selected is None else selected
-    return [tool for name in names if getattr(config.connections, name).enabled for tool in CONNECTIONS[name][1]]
+    return [tool for name in names if getattr(config.connections, name).enabled for tool in _source_tools(config, name)]
 
 
-def agent_tool_names(agent, config, *, chat_connections=None, garant_browser=False,
-                     selected_folders=(), knowledge=(), web_enabled=None, word_file=None, code_mode=None):
-    """Use the same default tool set for a new conversation and a draft test."""
+def _connected_skills(agent, config, chat_connections):
     names = set(agent.skills)
     if agent.template_id:
         from superagent.gateway.template_catalog import CATALOG
         template = CATALOG.get(agent.template_id)
         if template:
-            scope = template.sources if chat_connections is None else [
-                source for source in template.sources if source in chat_connections
-            ]
-            names.update(tools_for(config, list(scope)))
+            scope = [name for name in template.sources if chat_connections is None or name in chat_connections]
+            # Existing mail/calendar templates grant reads. Writes are individual skills.
+            names.update(set(tools_for(config, scope)) - EXCHANGE_WRITES)
+    # A connection switch can narrow an agent's grants, never extend them.
+    if names & EXCHANGE_TOOLS:
+        allowed = set(tools_for(config, chat_connections))
+        names.difference_update(EXCHANGE_TOOLS - allowed)
+    return names
+
+
+def exchange_access(agents, config):
+    return {agent.name: sorted(_connected_skills(agent, config, None) & EXCHANGE_TOOLS) for agent in agents}
+
+
+def agent_tool_names(agent, config, *, chat_connections=None, garant_browser=False,
+                     selected_folders=(), knowledge=(), web_enabled=None, word_file=None, code_mode=None):
+    """Use the same default tool set for a new conversation and a draft test."""
+    names = _connected_skills(agent, config, chat_connections)
     from superagent.integrations.legal_practice import uses_legal_practice
     garant = config.connections.garant
     use_garant_browser = garant.auth_mode == 'browser' and garant_browser

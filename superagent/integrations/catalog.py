@@ -1,5 +1,5 @@
 from superagent.gateway.models import Skill
-from .cloud_sources import CLOUD_TOOLS, SOURCES, TOOL_FIELDS
+from .cloud_sources import CLOUD_TOOLS, EXCHANGE_WRITES, SOURCES, TOOL_FIELDS
 
 
 BUILTINS = {
@@ -48,9 +48,13 @@ EXAMPLES['garant_search'] = {'query': 'Федеральный закон 127-Ф�
 for tool, (source, action) in CLOUD_TOOLS.items():
     title, kind, _ = SOURCES[source]
     inputs, key, description = TOOL_FIELDS[kind][action]
+    outputs = {key: 'dict' if action in ('import', 'message') else 'list[dict]'}
+    if tool in EXCHANGE_WRITES:
+        outputs = {'saved': 'bool', 'id': 'str', 'kind': 'str', 'subject': 'str'}
+        outputs.update({'sent': 'bool'} if action == 'create_draft' else
+                       {'invitations_sent': 'bool', 'start': 'str', 'end': 'str'})
     BUILTINS[tool] = Skill(name=tool, description=f'{title}. {description}', inputs=inputs,
-                           outputs={key: 'dict' if action in ('import', 'message') else 'list[dict]'},
-                           irreversible=action == 'import')
+                           outputs=outputs, irreversible=action == 'import' or tool in EXCHANGE_WRITES)
     CONNECTION_FOR[tool] = source
 
 BUILTINS['ssh_run'] = Skill(name='ssh_run', description='Выполняет точную команду из списка разрешённых на настроенном SSH-сервере. Всегда требует подтверждения.', inputs={'command':'str'}, outputs={'exit_code':'int','stdout':'str','stderr':'str'})

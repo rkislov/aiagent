@@ -14,7 +14,7 @@ from pydantic import Field
 
 from superagent.gateway.models import StrictModel
 from superagent.integrations.exchange import (
-    ExchangeConnectionError, SCOPE, exchange_session, has_permissions, microsoft_endpoint, microsoft_grant,
+    ExchangeConnectionError, exchange_session, has_permissions, microsoft_endpoint, microsoft_grant, microsoft_scope,
 )
 from superagent.settings import public, unpack, update
 
@@ -97,7 +97,7 @@ def register_exchange(app, service, lock, tests_lock):
             pending[state] = (expires, workspace, session, config, redirect_uri, verifier)
         return {'url': microsoft_endpoint(config, 'authorize') + '?' + urlencode({
             'client_id': config.client_id, 'response_type': 'code', 'response_mode': 'fragment',
-            'redirect_uri': redirect_uri, 'scope': SCOPE, 'prompt': 'select_account',
+            'redirect_uri': redirect_uri, 'scope': microsoft_scope(config.allow_writes), 'prompt': 'select_account',
             'state': state, 'code_challenge': challenge, 'code_challenge_method': 'S256',
         })}
 
@@ -116,7 +116,7 @@ def register_exchange(app, service, lock, tests_lock):
         except httpx.RequestError:
             raise ValueError('Microsoft не ответил при входе. Повторите подключение.') from None
         token = grant.get('refresh_token')
-        if not isinstance(token, str) or not token or not has_permissions(grant):
+        if not isinstance(token, str) or not token or not has_permissions(grant, previous.allow_writes):
             raise ValueError('Microsoft не выдал постоянный доступ. Проверьте Client Secret, адрес возврата и разрешения Microsoft Graph.')
         with lock:
             if service.config.connections.exchange_online != previous:

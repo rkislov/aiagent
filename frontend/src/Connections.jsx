@@ -50,10 +50,10 @@ function initialTab() {
  return source === 'google' ? 'cloud' : source === 'exchange' ? 'exchange' : '';
 }
 
-export default function Connections({api,currentUser,refresh,notify,reportError,onTestRelease, privacySetup=false}) {
+export default function Connections({api,currentUser,refresh,notify,reportError,onTestRelease, exchangeSetup, privacySetup=false}) {
  const isAdmin = !!currentUser?.admin;
  const settingsPath = isAdmin ? '/settings' : '/connections/settings';
- const [channelStates,setChannelStates]=useState([]),[tab,setTab]=useState(privacySetup?'providers':initialTab),[selected,setSelected]=useState({}),[data,setData]=useState(null),[busy,setBusy]=useState(false),[tests,setTests]=useState({}),[results,setResults]=useState({}),[presets,setPresets]=useState({}),[testModels,setTestModels]=useState({}),[activeTest,setActiveTest]=useState('');
+ const [channelStates,setChannelStates]=useState([]),[tab,setTab]=useState(privacySetup?'providers':exchangeSetup?'exchange':initialTab),[selected,setSelected]=useState({}),[data,setData]=useState(null),[busy,setBusy]=useState(false),[tests,setTests]=useState({}),[results,setResults]=useState({}),[presets,setPresets]=useState({}),[testModels,setTestModels]=useState({}),[activeTest,setActiveTest]=useState('');
  const activeTab = !tab || (!isAdmin && !['connections', 'channels', 'mcp', 'cloud', 'exchange'].includes(tab)) ? 'connections' : tab;
  useEffect(()=>{const load=()=>api('/channels/status').then(setChannelStates).catch(()=>{});load();const t=setInterval(load,5000);return()=>clearInterval(t)},[api]);
  useEffect(() => {
@@ -115,7 +115,7 @@ export default function Connections({api,currentUser,refresh,notify,reportError,
   {isAdmin && <AutoModelSettings entry={entry} models={chatModels(entry)} onChange={routing=>changeField(group,name,'routing',routing)}/>}
   <label>Модель для проверки<select value={testModels[name]||chatModels(entry)[0]||''} onChange={e=>setTestModels({...testModels,[name]:e.target.value})}>{chatModels(entry).map(m=><option key={m} value={m}>{m}</option>)}</select></label><button className="button secondary" disabled={busy||!!activeTest||!chatModels(entry).length} onClick={()=>test(name+':'+(testModels[name]||chatModels(entry)[0]))}>Сохранить и проверить модель</button></>}{group==='providers' && results[name+':'+(testModels[name]||chatModels(entry)[0])] && <pre>{results[name+':'+(testModels[name]||chatModels(entry)[0])]}</pre>}</div>)}</div></section>}
  return <div className="workspace-page"><div className="page-heading"><div><h1>Подключения</h1><p>{isAdmin ? 'Модели, источники и мессенджеры.' : 'Ваши личные источники данных и мессенджеры.'}</p></div>{!['connections', 'users', 'tests', 'mcp', 'cloud', 'exchange'].includes(activeTab) && <button className="button primary" disabled={busy||!!activeTest} onClick={save}>Сохранить настройки</button>}</div><nav className="settings-tabs" aria-label="Разделы настроек">{[['connections','Источники'],['cloud','Google, Яндекс и Mail'],['exchange','Exchange'],['mcp','MCP'],...(isAdmin?[['providers','Модели']]:[]),['channels','Мессенджеры'],...(isAdmin?[['tests','Проверка'],['tools','Изображения и база знаний'],['users','Пользователи']]:[])].map(([id,label])=><button type="button" key={id} className={activeTab===id?'active':''} onClick={()=>setTab(id)}>{label}</button>)}</nav>{activeTab==='mcp'&&<MCPConnections api={api}/>}
- {activeTab==='exchange'&&<ExchangeConnection api={api} sources={settings.connections}
+ {activeTab==='exchange'&&<ExchangeConnection initialSource={exchangeSetup} api={api} sources={settings.connections}
    onSaved={(name, entry) => {setSettings(current => ({...current, connections: {...current.connections, [name]: entry}})); refresh().catch(reportError);}}/>}
  {activeTab==='cloud'&&<CloudServices api={api} sources={settings.connections} notify={notify}
    onSaved={(name, entry) => {setSettings(current => ({...current, connections: {...current.connections, [name]: entry}})); refresh().catch(reportError);}}/>}

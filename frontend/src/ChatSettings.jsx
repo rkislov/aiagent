@@ -3,9 +3,10 @@ import {Bookmark, Bot, Plug, Scale, Search, SlidersHorizontal, X} from 'lucide-r
 import {RouteOptions} from './AutoRouting';
 import ThemeToggle from './ThemeToggle';
 import LegalPractice from './LegalPractice';
+import {exchangeTools} from './exchange-tools';
 
 export default function ChatSettings({auto, reasoningModels=[], privateMode, initialSection, onClose, models, model, setModel, agents, connected, onAgent,
-  busy, sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
+  busy, legacy, exchangeAccess=[], sources, selectedSources, onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange,
   onManageMemory, accountMenu, onLegalPractice}) {
   const dialog = useRef(null);
   const [section, setSection] = useState(initialSection);
@@ -13,9 +14,12 @@ export default function ChatSettings({auto, reasoningModels=[], privateMode, ini
   useEffect(() => {dialog.current.showModal();}, []);
   const close = () => dialog.current.close();
   const selected = selectedSources ?? sources.filter(source => source.enabled).map(source => source.id);
+  const exchange = sources.filter(source => source.enabled && ['exchange_server','exchange_online'].includes(source.id));
+  const others = sources.filter(source => !exchange.includes(source));
+  const toggleSource = (id, checked) => onSources(checked ? [...selected, id] : selected.filter(item => item !== id));
   const items = [
     {id: 'assistant', title: privateMode ? 'Модель анализа' : 'Модель и агент', icon: Bot, words: 'модель подключить отключить агент рассуждение авто приоритет скорость стоимость экономия доверенные качество переключение сбой таймаут замена резервная'},
-    {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта'},
+    {id: 'sources', title: 'Источники и знания', icon: Plug, words: 'подключения папки база знаний почта exchange microsoft 365 календарь контакты черновик событие'},
     {id: 'memory', title: 'Память', icon: Bookmark, words: 'правила контекст запоминание'},
     ...(onLegalPractice ? [{id: 'legal', title: 'Судебная практика', icon: Scale, words: 'кад поиск суд'}] : []),
     {id: 'appearance', title: 'Интерфейс и профиль', icon: SlidersHorizontal, words: 'тема светлая темная тёмная авто учетная запись аккаунт'},
@@ -64,12 +68,32 @@ export default function ChatSettings({auto, reasoningModels=[], privateMode, ini
           </>}
           {active?.id === 'sources' && <div className="chat-context-options grid gap-2">
             {knowledgePicker}
+            {!exchange.length && <button type="button" className="button secondary" disabled={busy}
+              onClick={() => {close(); onSettings('exchange_server');}}>Подключить Exchange</button>}
+            {exchange.map(source => {
+              const tools = source.tools.filter(name => exchangeTools[name] && (!connected || exchangeAccess.includes(name)));
+              const enabled = tools.length > 0 && (legacy || selected.includes(source.id));
+              return <div key={source.id} className="exchange-chat-source">
+                <label className="checkbox-label">
+                  {!legacy && <input type="checkbox" disabled={busy || !tools.length} checked={enabled}
+                    onChange={event => toggleSource(source.id, event.target.checked)}/>}
+                  {source.title}
+                </label>
+                <small className="muted">{tools.length === 0
+                  ? 'Добавьте навыки Exchange в конструкторе агента или выберите обычный чат.'
+                  : enabled ? tools.map(name => exchangeTools[name].title.split(' · ')[0]).join(' · ')
+                    : 'Отключено в этом чате'}</small>
+                {source.id === 'exchange_online' && !source.tools.includes('exchange_online_create_draft') &&
+                  <button type="button" className="studio-link" disabled={busy}
+                    onClick={() => {close(); onSettings(source.id);}}>Настроить запись в Microsoft 365</button>}
+              </div>;
+            })}
             {!connected && <details className="chat-sources">
-              <summary><Plug size={15}/>Источники этого чата · {sources.filter(source => source.enabled && selected.includes(source.id)).length}</summary>
+              <summary><Plug size={15}/>{exchange.length ? 'Другие источники' : 'Источники этого чата'} · {others.filter(source => source.enabled && selected.includes(source.id)).length}</summary>
               <div className="chat-sources-menu">
-                {sources.map(source => <label className="checkbox-label" key={source.id}>
+                {others.map(source => <label className="checkbox-label" key={source.id}>
                   <input type="checkbox" disabled={busy || !source.enabled} checked={source.enabled && selected.includes(source.id)}
-                    onChange={event => onSources(event.target.checked ? [...selected, source.id] : selected.filter(id => id !== source.id))}/>
+                    onChange={event => toggleSource(source.id, event.target.checked)}/>
                   {source.title}{!source.enabled && <small>не настроено</small>}
                 </label>)}
                 <button type="button" className="button secondary" disabled={busy} onClick={() => {close(); onSettings();}}>Настроить подключения</button>

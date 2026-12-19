@@ -9,7 +9,7 @@ const authMethods = {auto: 'Автоматически', ntlm: 'NTLM', basic: 'B
 
 function makeDraft(source, settings) {
   const {enabled, tenant_id, client_id, url, username, auth_mode} = settings;
-  return source === online ? {enabled, tenant_id, client_id, client_secret: ''}
+  return source === online ? {enabled, tenant_id, client_id, client_secret: '', allow_writes: !!settings.allow_writes}
     : {enabled, url, username, auth_mode: auth_mode || 'auto', password: ''};
 }
 
@@ -29,9 +29,9 @@ function AccessChecks({result}) {
   </ul>;
 }
 
-export default function ExchangeConnection({api, sources, onSaved}) {
-  const [picked, setPicked] = useState(() => sources[server].enabled &&
-    !sources[online].enabled && new URLSearchParams(location.search).get('cloud') !== 'exchange' ? server : online);
+export default function ExchangeConnection({api, sources, onSaved, initialSource}) {
+  const [picked, setPicked] = useState(() => initialSource || (sources[server].enabled &&
+    !sources[online].enabled && new URLSearchParams(location.search).get('cloud') !== 'exchange' ? server : online));
   const [draft, setDraft] = useState(() => makeDraft(picked, sources[picked]));
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
@@ -71,7 +71,8 @@ export default function ExchangeConnection({api, sources, onSaved}) {
   const isOnline = picked === online;
   const clientChanged = isOnline && draft.client_id.trim() !== previous.client_id;
   const applicationChanged = isOnline && (clientChanged || draft.tenant_id.trim() !== previous.tenant_id);
-  const connected = isOnline && previous.refresh_token_present && !applicationChanged;
+  const permissionsChanged = isOnline && previous.refresh_token_present && !!previous.allow_writes !== draft.allow_writes;
+  const connected = isOnline && previous.refresh_token_present && !applicationChanged && !permissionsChanged;
   const enabled = isOnline ? connected && draft.enabled : draft.enabled;
 
   function clearStatus() {
@@ -112,7 +113,7 @@ export default function ExchangeConnection({api, sources, onSaved}) {
 
   return <section className="panel cloud-services">
     <h2>Microsoft Exchange</h2>
-    <p className="muted">Подключите личную почту, календари и контакты для чтения в диалогах и агентах.</p>
+    <p className="muted">Читайте письма, просматривайте календари и находите контакты в чате.</p>
     <div className="button-row" aria-label="Тип сервера Exchange">
       {[[online, 'Microsoft 365', Cloud], [server, 'Exchange Server', Server]].map(([source, label, Icon]) =>
         <button type="button" className={'button ' + (picked === source ? 'primary' : 'secondary')} key={source}
@@ -120,7 +121,7 @@ export default function ExchangeConnection({api, sources, onSaved}) {
           <Icon size={16}/>{label}{sources[source].enabled && ' · включён'}
         </button>)}
     </div>
-    <form className="quick-action-editor" onSubmit={event => {event.preventDefault(); save();}}>
+    <form className="quick-action-editor" onSubmit={event => {event.preventDefault(); if (!permissionsChanged) save();}}>
       <fieldset disabled={!!pending}>
         {isOnline ? <>
           <label>Tenant ID<input value={draft.tenant_id} placeholder="organizations"
@@ -130,11 +131,19 @@ export default function ExchangeConnection({api, sources, onSaved}) {
           <label>Client Secret<input type="password" autoComplete="new-password" value={draft.client_secret}
             placeholder={previous.client_secret_present && !clientChanged ? 'Сохранён' : 'Значение секрета'}
             onChange={event => change('client_secret', event.target.value)}/></label>
+          <label className="checkbox-label"><input type="checkbox" checked={draft.allow_writes}
+            onChange={event => change('allow_writes', event.target.checked)}/>Создавать черновики писем и события календаря</label>
+          {permissionsChanged && <p role="status" className="muted text-sm">
+            Чтобы изменить права, войдите в Microsoft заново. До завершения входа подключение будет отключено.
+          </p>}
           <details>
             <summary>Как настроить приложение в Microsoft Entra</summary>
             <p className="muted">Зарегистрируйте приложение типа <strong>Web</strong>. Добавьте адрес возврата{' '}
               <code className="break-all">{location.origin}/exchange/callback</code> и делегированные разрешения{' '}
-              <code>Mail.Read</code>, <code>Calendars.Read</code> и <code>Contacts.Read</code>. Для приложения одной
+              <code>{draft.allow_writes ? 'Mail.ReadWrite' : 'Mail.Read'}</code>,{' '}
+              <code>{draft.allow_writes ? 'Calendars.ReadWrite' : 'Calendars.Read'}</code> и <code>Contacts.Read</code>.
+              {draft.allow_writes && <> Они дают доступ к изменению почты и календаря. Для контактов достаточно чтения.
+                Право <code>Mail.Send</code> не требуется.</>} Для приложения одной
               организации введите её Directory (tenant) ID. Если организация требует согласия администратора,
               запросите его в Entra.{' '}
               <a href="https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app"
@@ -157,15 +166,18 @@ export default function ExchangeConnection({api, sources, onSaved}) {
             onChange={event => change('password', event.target.value)}/></label>
           <p className="muted text-sm">aiagent добавит путь <code>/EWS/Exchange.asmx</code>. Сервер должен быть доступен по HTTPS с доверенным сертификатом.</p>
         </>}
+        {(!isOnline || draft.allow_writes) && <p className="muted text-sm">
+          После вашего подтверждения агент сохранит черновик или добавит событие в календарь. Письма и приглашения не отправляются.
+        </p>}
         <label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={isOnline && !connected}
           onChange={event => change('enabled', event.target.checked)}/>Подключение включено</label>
         <div className="button-row">
           {isOnline && <button type="button" className="button primary"
             disabled={!draft.client_id.trim() || !draft.tenant_id.trim() ||
               !(draft.client_secret || (!clientChanged && previous.client_secret_present))}
-            onClick={() => save(true)}>{connected ? 'Войти заново через Microsoft' : 'Войти через Microsoft'}</button>}
-          <button type="submit" className={'button ' + (isOnline ? 'secondary' : 'primary')}>
-            {enabled ? 'Сохранить и проверить' : 'Сохранить'}</button>
+            onClick={() => save(true)}>{permissionsChanged ? 'Изменить права и войти в Microsoft' : connected ? 'Войти заново через Microsoft' : 'Войти через Microsoft'}</button>}
+          {!permissionsChanged && <button type="submit" className={'button ' + (isOnline ? 'secondary' : 'primary')}>
+            {enabled ? 'Сохранить и проверить' : 'Сохранить'}</button>}
         </div>
       </fieldset>
     </form>
@@ -174,6 +186,6 @@ export default function ExchangeConnection({api, sources, onSaved}) {
       {!isOnline && authMethods[result?.auth_mode] && <> Проверка через <strong>{authMethods[result.auth_mode]}</strong>.</>}
     </p>}
     {error && <p role="alert" className="quick-action-error">{error}</p>}
-    {result && <AccessChecks result={result}/>}
+    {result && <><p className="muted text-sm">Проверка доступа к чтению</p><AccessChecks result={result}/></>}
   </section>;
 }

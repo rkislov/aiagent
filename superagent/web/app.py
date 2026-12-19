@@ -1289,7 +1289,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def workspace(request: Request):
         with registry_lock:
             service.registry.scan()
-            from superagent.core.chat_connections import available
+            from superagent.core.chat_connections import available, exchange_access
             from superagent.core.providers.capabilities import supports_chat, supports_reasoning_toggle
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
@@ -1299,6 +1299,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
                     "starter_guides": starter_catalog(),
+                    "exchange_access": exchange_access(service.registry.agents.values(), service.config),
                     "guides": [dict(g.model_dump(by_alias=True, exclude={'instructions'}),
                                     **instruction_info(g.instructions))
                                for g in service.registry.guides.values()] + [

@@ -17,7 +17,7 @@ from .exchange import ExchangeConnectionError, RESPONSE_LIMIT, _http_error, cale
 SOAP = 'http://schemas.xmlsoap.org/soap/envelope/'
 MSG = 'http://schemas.microsoft.com/exchange/services/2006/messages'
 TYPES = 'http://schemas.microsoft.com/exchange/services/2006/types'
-NS = {'m': MSG, 't': TYPES}
+NS = {'m': MSG, 't': TYPES, 's': SOAP, 'e': 'http://schemas.microsoft.com/exchange/services/2006/errors'}
 
 FIELDS = {
     'inbox': ('item:Subject', 'item:DateTimeReceived', 'message:From', 'message:IsRead'),
@@ -41,11 +41,18 @@ def _folder(parent, default, external=''):
         _element(parent, TYPES, 'DistinguishedFolderId', Id=default)
 
 
-def _build(action, payload):
+def _envelope():
     envelope = Element(f'{{{SOAP}}}Envelope')
     header = _element(envelope, SOAP, 'Header')
     _element(header, TYPES, 'RequestServerVersion', Version='Exchange2010_SP2')
     body = _element(envelope, SOAP, 'Body')
+    return envelope, body
+
+
+def _build(action, payload):
+    if action not in FIELDS and action != 'calendars':
+        raise ValueError('Неизвестная операция чтения Exchange')
+    envelope, body = _envelope()
     operation = {'message': 'GetItem', 'calendars': 'FindFolder'}.get(action, 'FindItem')
     query = _element(body, MSG, operation)
     if action == 'calendars':
@@ -88,6 +95,35 @@ def _build(action, payload):
     return operation, tostring(envelope, encoding='utf-8')
 
 
+def _create_request(action, payload):
+    envelope, body = _envelope()
+    if action == 'create_draft':
+        query = _element(body, MSG, 'CreateItem', MessageDisposition='SaveOnly')
+        _folder(_element(query, MSG, 'SavedItemFolderId'), 'drafts')
+        item = _element(_element(query, MSG, 'Items'), TYPES, 'Message')
+        _element(item, TYPES, 'Subject', payload['subject'])
+        _element(item, TYPES, 'Body', payload['body'], BodyType='Text')
+        for field, tag in (('to', 'ToRecipients'), ('cc', 'CcRecipients')):
+            if payload[field]:
+                recipients = _element(item, TYPES, tag)
+                for address in payload[field]:
+                    _element(_element(recipients, TYPES, 'Mailbox'), TYPES, 'EmailAddress', address)
+    elif action == 'create_event':
+        start, end = calendar_window(payload)
+        query = _element(body, MSG, 'CreateItem', SendMeetingInvitations='SendToNone')
+        _folder(_element(query, MSG, 'SavedItemFolderId'), 'calendar', payload['calendar'])
+        item = _element(_element(query, MSG, 'Items'), TYPES, 'CalendarItem')
+        _element(item, TYPES, 'Subject', payload['subject'])
+        _element(item, TYPES, 'Body', payload['body'], BodyType='Text')
+        _element(item, TYPES, 'Start', start.removesuffix('+00:00') + 'Z')
+        _element(item, TYPES, 'End', end.removesuffix('+00:00') + 'Z')
+        if payload['location']:
+            _element(item, TYPES, 'Location', payload['location'])
+    else:
+        raise ValueError('Неизвестная операция записи Exchange')
+    return tostring(envelope, encoding='utf-8')
+
+
 def _text(item, path):
     return item.findtext(path, default='', namespaces=NS)
 
@@ -122,22 +158,40 @@ def _row(action, item):
     return row
 
 
-def _parse(raw, action, operation, payload):
+def _response(raw, operation, status=200):
     try:
         tree = fromstring(raw)
-    except (ParseError, DefusedXmlException):
+    except (ParseError, DefusedXmlException, LookupError, ValueError):
+        if status != 200:
+            _http_error(status, 'Exchange Server')
         raise ValueError('Exchange Server вернул некорректный ответ EWS') from None
-    reply_path = f'.//m:{operation}ResponseMessage'
-    reply = tree.find(reply_path, NS)
-    if reply is None or reply.get('ResponseClass') != 'Success':
-        code = _text(reply, 'm:ResponseCode') if reply is not None else ''
+    fault = tree.find('.//s:Fault', NS)
+    replies = tree.findall(f'.//m:{operation}ResponseMessage', NS)
+    reply = replies[0] if len(replies) == 1 else None
+    if fault is not None or reply is None or reply.get('ResponseClass') != 'Success':
+        if fault is not None:
+            code = _text(fault, './/e:ResponseCode') or _text(fault, './/m:ResponseCode')
+        else:
+            code = _text(reply, 'm:ResponseCode') if reply is not None else ''
         message = {
             'ErrorAccessDenied': 'Exchange запретил доступ к папке или письму.',
+            'ErrorCannotCreateCalendarItemInNonCalendarFolder': 'Выбранная папка Exchange не является календарём.',
+            'ErrorInvalidRecipients': 'Exchange отклонил адрес получателя черновика.',
+            'ErrorQuotaExceeded': 'В почтовом ящике Exchange недостаточно места.',
             'ErrorFolderNotFound': 'Папка Exchange не найдена или недоступна.',
             'ErrorItemNotFound': 'Письмо Exchange не найдено или недоступно.',
             'ErrorServerBusy': 'Exchange Server занят. Повторите позже.',
-        }.get(code, 'Exchange не выполнил запрос EWS. Проверьте доступ к почтовому ящику.')
-        raise ValueError(message)
+        }.get(code)
+        if not message and status != 200:
+            _http_error(status, 'Exchange Server')
+        raise ValueError(message or 'Exchange не выполнил запрос EWS. Проверьте доступ к почтовому ящику.')
+    if status != 200:
+        _http_error(status, 'Exchange Server')
+    return reply
+
+
+def _parse(raw, action, operation, payload, status=200):
+    reply = _response(raw, operation, status)
     if action == 'message':
         item = reply.find('m:Items/t:Message', NS)
         if item is None:
@@ -250,7 +304,7 @@ def _detect_auth(session, url):
 
 
 @contextmanager
-def ews_session(config):
+def _transport(config):
     with requests.Session() as session:
         session.trust_env = False
         session.mount('https://', _EwsAdapter())
@@ -258,8 +312,7 @@ def ews_session(config):
         session.auth = (_ExchangeNtlmAuth(config.username, config.key()) if mode == 'ntlm'
                         else requests.auth.HTTPBasicAuth(config.username, config.key()))
 
-        def read(action, payload):
-            operation, body = _build(action, payload)
+        def request(operation, body):
             with _post(session, config.url, body, operation) as reply:
                 if reply.status_code == 401:
                     schemes = _offered(reply)
@@ -268,14 +321,56 @@ def ews_session(config):
                     raise ExchangeConnectionError(
                         f'Exchange отклонил вход через {mode.upper()} (HTTP 401). Проверьте логин, пароль и разрешённые способы входа.'
                     )
-                if reply.status_code != 200:
+                # Exchange also returns structured SOAP faults with HTTP 500.
+                if reply.status_code not in (200, 500):
                     _http_error(reply.status_code, 'Exchange Server')
                 raw = bytearray()
                 for chunk in reply.iter_content(65536):
                     raw.extend(chunk)
                     if len(raw) > RESPONSE_LIMIT:
                         raise ValueError('Ответ Exchange слишком большой. Уменьшите число записей или интервал.')
-            return _parse(bytes(raw), action, operation, payload)
+                return bytes(raw), reply.status_code
+
+        yield request, mode
+
+
+@contextmanager
+def ews_session(config):
+    with _transport(config) as (request, mode):
+        def read(action, payload):
+            operation, body = _build(action, payload)
+            raw, status = request(operation, body)
+            return _parse(raw, action, operation, payload, status)
 
         read.auth_mode = mode
         yield read
+
+
+def _created_id(reply, action):
+    kind = 'Message' if action == 'create_draft' else 'CalendarItem'
+    items = reply.findall('m:Items/*', NS)
+    if (_text(reply, 'm:ResponseCode') != 'NoError' or len(items) != 1
+            or items[0].tag != f'{{{TYPES}}}{kind}' or len(items[0].findall('t:ItemId', NS)) != 1
+            or (kind == 'Message' and _text(items[0], 't:IsDraft') not in ('', 'true', '1'))):
+        raise ValueError('Exchange не подтвердил сохранение элемента.')
+    item_id = _identifier(items[0])
+    try:
+        exchange_id(item_id)
+    except ValueError:
+        raise ValueError('Exchange не подтвердил сохранение элемента. Идентификатор некорректен.') from None
+    return item_id
+
+
+def create_ews_item(config, action, payload):
+    """Run a single approved CreateItem. Never replay a write on an ambiguous response."""
+    if not config.enabled:
+        raise ValueError('Подключение Exchange выключено')
+    body = _create_request(action, payload)
+    with _transport(config) as (request, _):
+        try:
+            raw, status = request('CreateItem', body)
+            reply = _response(raw, 'CreateItem', status)
+            return _created_id(reply, action)
+        except ValueError as exc:
+            target = 'папку «Черновики»' if action == 'create_draft' else 'календарь'
+            raise ValueError(f'{exc} Перед повтором проверьте {target} в Exchange.') from None

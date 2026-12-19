@@ -2,6 +2,7 @@ import React from 'react';
 import {skillLabel} from './SkillActivity';
 import {gitActions} from './git-repository';
 import {isMailReader,mailApproval} from './mail-batch';
+import {exchangeTools, exchangePreview} from './exchange-tools';
 
 const actionLabels = {
   git_repository: 'прочитать публичный Git-репозиторий',
@@ -40,8 +41,11 @@ const fields = {
   slide: 'Слайд', replace_slide: 'Изменить только слайд', style_from_slide: 'Образец оформления', topic: 'Документ ГАРАНТа',
 };
 const mailFields = {...fields,account:'Почтовый ящик',query:'Условия поиска',limit:'Сколько писем',batch_size:'Писем за один шаг'};
+const exchangeFields = {...fields,service:'Подключение',account:'Учётная запись',to:'Кому',cc:'Копия',subject:'Тема',
+  body:'Текст',location:'Место',start:'Начало',end:'Окончание',message_id:'ID письма',unread:'Только непрочитанные',offset:'Пропустить записей'};
 
 export function approvalTitle(row) {
+  if (exchangeTools[row.skill]) return `Разрешить агенту ${exchangeTools[row.skill].approval}?`;
   if (row.skill === 'presentation_create' && row.preview?.replace_slide) return `Изменить слайд № ${row.preview.replace_slide} в копии презентации?`;
   if (row.tool_title) return 'Разрешить вызов «' + row.tool_title + '»?';
   return actionLabels[row.skill] ? `Разрешить агенту ${actionLabels[row.skill]}?` : `Разрешить действие «${skillLabel(row.skill)}»?`;
@@ -77,7 +81,8 @@ export default function ApprovalDetails({row}) {
   const rights = Object.fromEntries(Object.entries(row.permissions || {}).filter(([, value]) => Array.isArray(value) ? value.length : value));
   return <>
     {notice && <p className="approval-notice">{notice}</p>}
-    {isMailReader(row.skill) ? <DataFields data={mailApproval(values)} labels={mailFields}/> : <DataFields data={values}/>}
+    {exchangeTools[row.skill] ? <DataFields data={exchangePreview(values)} labels={exchangeFields}/> :
+      isMailReader(row.skill) ? <DataFields data={mailApproval(values)} labels={mailFields}/> : <DataFields data={values}/>}
     {(request_fields || current || Object.keys(rights).length > 0) && <details className="approval-more">
       <summary>Дополнительные детали и права</summary>
       <DataFields data={{...(request_fields ? {request_fields} : {}), ...(current ? {current} : {}), ...rights}}/>

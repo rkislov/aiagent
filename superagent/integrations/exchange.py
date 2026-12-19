@@ -1,4 +1,4 @@
-"""Read-only Exchange mail, calendar and contacts for the current workspace."""
+"""Exchange reads and opt-in Microsoft Graph creation for the current workspace."""
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -6,15 +6,23 @@ from hashlib import sha256
 import json
 import re
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
 GRAPH = 'https://graph.microsoft.com/v1.0/me'
 PERMISSIONS = ('Mail.Read', 'Calendars.Read', 'Contacts.Read')
-SCOPE = ' '.join(['offline_access', *('https://graph.microsoft.com/' + p for p in PERMISSIONS)])
+WRITE_PERMISSIONS = ('Mail.ReadWrite', 'Calendars.ReadWrite', 'Contacts.Read')
 READ_LIMIT = 25
 RESPONSE_LIMIT = 3_000_000
+
+
+def microsoft_scope(allow_writes=False):
+    permissions = WRITE_PERMISSIONS if allow_writes else PERMISSIONS
+    return ' '.join(['offline_access', *('https://graph.microsoft.com/' + p for p in permissions)])
+
+
+SCOPE = microsoft_scope()
 
 
 class ExchangeConnectionError(ValueError):
@@ -36,7 +44,7 @@ def microsoft_endpoint(config, action):
 def microsoft_grant(client, config, **fields):
     reply = client.post(microsoft_endpoint(config, 'token'), data={
         'client_id': config.client_id, 'client_secret': config.client_secret.get_secret_value(),
-        'scope': SCOPE, **fields,
+        'scope': microsoft_scope(config.allow_writes), **fields,
     })
     if not reply.is_success:
         return {}
@@ -47,10 +55,11 @@ def microsoft_grant(client, config, **fields):
     return payload if isinstance(payload, dict) else {}
 
 
-def has_permissions(grant):
+def has_permissions(grant, allow_writes=False):
     granted = grant.get('scope', '')
-    return isinstance(granted, str) and {p.lower() for p in PERMISSIONS} <= {
-        scope.rsplit('/', 1)[-1].lower() for scope in granted.split()
+    required = WRITE_PERMISSIONS if allow_writes else PERMISSIONS
+    return isinstance(granted, str) and {p.lower() for p in required} <= {
+        scope.lower().removeprefix('https://graph.microsoft.com/') for scope in unquote(granted).split()
     }
 
 
@@ -58,8 +67,11 @@ def _token(client, config, root):
     from superagent.gateway.registry import atomic_write
 
     token = config.key()
-    identity = sha256(json.dumps([config.tenant_id, config.client_id,
-                                 config.client_secret.get_secret_value(), token]).encode()).hexdigest()
+    # Keep existing rotated read-only refresh tokens, but never mix grant profiles.
+    cache_key = [config.tenant_id, config.client_id, config.client_secret.get_secret_value(), token]
+    if config.allow_writes:
+        cache_key.append(microsoft_scope(True))
+    identity = sha256(json.dumps(cache_key).encode()).hexdigest()
     if root is None:
         return _refresh(client, config, token)['access_token']
     cache = root / 'exchange-online-token.json'
@@ -84,21 +96,17 @@ def _token(client, config, root):
 def _refresh(client, config, token):
     grant = microsoft_grant(client, config, grant_type='refresh_token', refresh_token=token)
     access = grant.get('access_token')
-    if not isinstance(access, str) or not re.fullmatch(r'[!-~]+', access) or not has_permissions(grant):
+    if not isinstance(access, str) or not re.fullmatch(r'[!-~]+', access) or not has_permissions(grant, config.allow_writes):
         raise ValueError('Microsoft не обновил доступ. Войдите заново и проверьте разрешения Microsoft Graph.')
     return grant
 
 
-def _graph_json(client, path, params, *, body=False):
-    headers = {'Prefer': 'outlook.body-content-type="text"'} if body else {}
-    with client.stream('GET', GRAPH + path, params=params, headers=headers) as response:
-        if not response.is_success:
-            _http_error(response.status_code, 'Microsoft Graph')
-        data = bytearray()
-        for chunk in response.iter_bytes():
-            data.extend(chunk)
-            if len(data) > RESPONSE_LIMIT:
-                raise ValueError('Ответ Exchange слишком большой. Уменьшите число записей или интервал.')
+def _graph_data(response):
+    data = bytearray()
+    for chunk in response.iter_bytes():
+        data.extend(chunk)
+        if len(data) > RESPONSE_LIMIT:
+            raise ValueError('Ответ Exchange слишком большой. Уменьшите число записей или интервал.')
     try:
         result = json.loads(data)
     except ValueError:
@@ -106,6 +114,14 @@ def _graph_json(client, path, params, *, body=False):
     if not isinstance(result, dict):
         raise ValueError('Microsoft Graph вернул некорректный ответ')
     return result
+
+
+def _graph_json(client, path, params, *, body=False):
+    headers = {'Prefer': 'outlook.body-content-type="text"'} if body else {}
+    with client.stream('GET', GRAPH + path, params=params, headers=headers) as response:
+        if not response.is_success:
+            _http_error(response.status_code, 'Microsoft Graph')
+        return _graph_data(response)
 
 
 def _http_error(status, title):
@@ -142,6 +158,8 @@ def _graph_read(client, action, payload):
         content = (row.pop('body', {}) or {}).get('content', '')
         row['body'] = content[:20000]
         return {'message': row, 'truncated': len(content) > 20000, 'untrusted': True}
+    if action not in COLLECTIONS:
+        raise ValueError('Неизвестная операция чтения Exchange')
     path, key, fields = COLLECTIONS[action]
     params = {'$top': payload['limit'], '$select': fields}
     if action == 'inbox':
@@ -166,12 +184,63 @@ def _graph_read(client, action, payload):
 
 
 @contextmanager
+def _graph_client(config, root):
+    with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+        try:
+            client.headers['Authorization'] = 'Bearer ' + _token(client, config, root)
+        except httpx.RequestError:
+            raise ExchangeConnectionError('Microsoft не ответил при обновлении доступа. Повторите подключение.') from None
+        yield client
+
+
+def _graph_create_request(action, payload):
+    if action not in ('create_draft', 'create_event'):
+        raise ValueError('Неизвестная операция записи Exchange')
+    item = {'subject': payload['subject'], 'body': {'contentType': 'text', 'content': payload['body']}}
+    if action == 'create_draft':
+        for field in ('to', 'cc'):
+            item[field + 'Recipients'] = [{'emailAddress': {'address': address}} for address in payload[field]]
+        return '/messages', item
+    calendar = '/calendars/' + exchange_id(payload['calendar']) if payload['calendar'] else '/calendar'
+    for key, utc in zip(('start', 'end'), calendar_window(payload)):
+        item[key] = {'dateTime': utc.removesuffix('+00:00'), 'timeZone': 'UTC'}
+    if payload['location']:
+        item['location'] = {'displayName': payload['location']}
+    return calendar + '/events', item
+
+
+def create_graph_item(config, root, action, payload):
+    """Create one confirmed draft or appointment. Do not retry an uncertain POST."""
+    if not config.enabled or not config.allow_writes:
+        raise ValueError('Разрешите создание черновиков и событий в подключении Microsoft 365 и войдите заново.')
+    path, item = _graph_create_request(action, payload)
+    uncertain = 'Microsoft Graph не подтвердил сохранение. Проверьте результат в Outlook перед повтором.'
+    try:
+        with _graph_client(config, root) as client:
+            with client.stream('POST', GRAPH + path, json=item) as response:
+                if 400 <= response.status_code < 500:
+                    _http_error(response.status_code, 'Microsoft Graph')
+                if response.status_code != 201:
+                    raise ValueError(f'HTTP {response.status_code}. {uncertain}')
+                try:
+                    result = _graph_data(response)
+                    identity = result.get('id')
+                    if not isinstance(identity, str) or (action == 'create_draft' and result.get('isDraft') is not True):
+                        raise ValueError
+                    exchange_id(identity)
+                except ValueError:
+                    raise ValueError(uncertain) from None
+                return identity
+    except httpx.RequestError:
+        raise ValueError(uncertain) from None
+
+
+@contextmanager
 def exchange_session(config, root):
     from superagent.gateway.config import ExchangeOnlineConfig
 
     if isinstance(config, ExchangeOnlineConfig):
-        with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
-            client.headers['Authorization'] = 'Bearer ' + _token(client, config, root)
+        with _graph_client(config, root) as client:
             yield lambda action, payload: _graph_read(client, action, payload)
     else:
         from .exchange_ews import ews_session

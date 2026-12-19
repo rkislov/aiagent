@@ -8,6 +8,7 @@ import ChatFolderPicker, {ChatFolderChips} from './ChatFolderPicker';
 import ComposerTools from './ComposerTools';
 import PresentationProfile from './PresentationProfile';
 import {isPresentationTask, presentationTask} from './presentation-profiles.js';
+import {exchangeHint} from './exchange-tools';
 import {offerGitWeb} from './git-repository';
 import GuideChips from './GuideChips';
 import {maxGuides} from './agent-mention';
@@ -113,9 +114,10 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
+export default function Composer({api,exchange,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
+ const exchangeNotice=exchangeHint(selectedGuides,exchange);
  const slideGuide=selectedGuides.some(item=>item.name.startsWith('starter:slides-'));
  useEffect(()=>{if(privateMode)setSelectedGuides([]);},[privateMode]);
  function addGuide(name) {
@@ -519,6 +521,8 @@ export default function Composer({api,routing,switchedTo,allowArtifacts,guides,a
     select={selection=>setTranscripts(current=>current.map(item=>item.id===row.id?{...item,selection}:item))}/>)}
   </div>}
   {!busy&&slashQuery(input)!==null&&<button className="studio-link prompt-hint" type="button" onClick={()=>showPrompts({query:slashQuery(input),replace:true})}>Открыть промпты · Enter</button>}
+  {!privateMode&&!locked&&!enqueue&&exchangeNotice&&exchange&&
+   <button type="button" className="studio-link prompt-hint" onClick={exchange.open}>{exchangeNotice} · Настройки</button>}
   {offerGitWeb({input,selectedGuides,web,privateMode,temporary,busy:locked||webBusy||enqueue})&&
    <button type="button" className="studio-link prompt-hint" title="Включить веб-доступ в этом диалоге для чтения публичных репозиториев GitHub и GitLab"
      onClick={()=>{setWeb(true);messageField.current?.focus();}}><GitBranch size={15} aria-hidden="true"/>Включить веб для чтения Git</button>}

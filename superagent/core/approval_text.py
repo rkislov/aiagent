@@ -22,8 +22,13 @@ for source in ('exchange_online', 'exchange_server'):
         f'{source}_calendars': 'посмотреть список календарей Exchange',
         f'{source}_calendar': 'прочитать события календаря Exchange',
         f'{source}_contacts': 'прочитать личные контакты Exchange',
+        f'{source}_create_draft': 'сохранить черновик письма в Exchange без отправки',
+        f'{source}_create_event': 'добавить событие в календарь Exchange без приглашений',
     })
 LABELS = {'folder': 'Папка', 'query': 'Запрос', 'limit': 'Максимум записей', 'name': 'Название', 'file_id': 'Файл',
+          'subject': 'Тема', 'body': 'Текст', 'calendar': 'Календарь', 'to': 'Кому', 'cc': 'Копия',
+          'service': 'Подключение', 'server': 'Сервер', 'location': 'Место', 'unread': 'Только непрочитанные',
+          'message_id': 'Письмо', 'offset': 'Пропустить записей',
           'batch_size': 'Писем за один шаг', 'account': 'Почтовый ящик',
           'start': 'Начало периода', 'end': 'Конец периода', 'notice': 'Что произойдёт', 'input': 'Параметры запроса',
           'url': 'Адрес', 'model': 'Модель', 'provider': 'Провайдер', 'prompt': 'Описание', 'size': 'Размер',
