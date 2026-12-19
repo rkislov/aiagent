@@ -16,6 +16,11 @@ SCOPE = ' '.join(['offline_access', *('https://graph.microsoft.com/' + p for p i
 READ_LIMIT = 25
 RESPONSE_LIMIT = 3_000_000
 
+
+class ExchangeConnectionError(ValueError):
+    """A session-wide failure. Do not retry credentials for each folder."""
+
+
 COLLECTIONS = {
     'inbox': ('/mailFolders/inbox/messages', 'messages', 'id,subject,from,receivedDateTime,isRead,bodyPreview'),
     'calendars': ('/calendars', 'calendars', 'id,name,isDefaultCalendar'),

@@ -196,7 +196,7 @@ class ExchangeOnlineConfig(StrictModel):
 
 class ExchangeServerConfig(PasswordConnection):
     url: str = Field(default='', max_length=512)
-    auth_mode: Literal['ntlm', 'basic'] = 'ntlm'
+    auth_mode: Literal['auto', 'ntlm', 'basic'] = 'auto'
 
     @field_validator('url')
     @classmethod

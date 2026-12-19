@@ -13,7 +13,9 @@ import httpx
 from pydantic import Field
 
 from superagent.gateway.models import StrictModel
-from superagent.integrations.exchange import SCOPE, exchange_session, has_permissions, microsoft_endpoint, microsoft_grant
+from superagent.integrations.exchange import (
+    ExchangeConnectionError, SCOPE, exchange_session, has_permissions, microsoft_endpoint, microsoft_grant,
+)
 from superagent.settings import public, unpack, update
 
 
@@ -30,19 +32,38 @@ def _checks(config, root):
         'contacts': {'limit': 1, 'offset': 0},
     }
     result = {}
+    mode = None
     try:
         with exchange_session(config, root) as read:
+            mode = getattr(read, 'auth_mode', None)
             for name, payload in probes.items():
                 try:
                     read(name, payload)
                     result[name] = {'ok': True}
+                except ExchangeConnectionError:
+                    raise
                 except ValueError as exc:
                     result[name] = {'ok': False, 'error': str(exc)}
                 except httpx.RequestError:
                     result[name] = {'ok': False, 'error': 'Нет ответа от Microsoft Graph. Проверьте доступ сервера aiagent к Microsoft.'}
     except (ValueError, httpx.RequestError) as exc:
         error = str(exc) if isinstance(exc, ValueError) else 'Не удалось подключиться к Microsoft. Проверьте доступ сервера aiagent к Microsoft.'
-        return {name: {'ok': False, 'error': error} for name in probes}
+        for name in probes:
+            result.setdefault(name, {'ok': False, 'error': error})
+    report = {'checks': result, 'ok': all(row['ok'] for row in result.values())}
+    if mode:
+        report['auth_mode'] = mode
+    return report
+
+
+def check_access(service, source):
+    config = getattr(service.config.connections, source)
+    if not config.enabled:
+        raise ValueError('Включите подключение Exchange и сохраните настройки')
+    started = time.monotonic()
+    result = _checks(config, service.root)
+    service.audit.record(agent='__test__', kind='skill', skill='exchange_check', status='ok' if result['ok'] else 'error',
+                         output={'source': source, **result}, duration_ms=(time.monotonic()-started)*1000)
     return result
 
 
@@ -108,17 +129,9 @@ def register_exchange(app, service, lock, tests_lock):
     def check_exchange(source: str):
         if source not in ('exchange_online', 'exchange_server'):
             raise HTTPException(404, 'Подключение Exchange не найдено')
-        config = getattr(service.config.connections, source)
-        if not config.enabled:
-            raise ValueError('Включите подключение Exchange и сохраните настройки')
         if not tests_lock.acquire(blocking=False):
             raise HTTPException(429, 'Сейчас выполняются другие проверки. Повторите через несколько секунд.')
-        started = time.monotonic()
         try:
-            result = _checks(config, service.root)
+            return check_access(service, source)
         finally:
             tests_lock.release()
-        ok = all(row['ok'] for row in result.values())
-        service.audit.record(agent='__test__', kind='skill', skill='exchange_check', status='ok' if ok else 'error',
-                             output={'source': source, 'checks': result}, duration_ms=(time.monotonic()-started)*1000)
-        return {'ok': ok, 'checks': result}

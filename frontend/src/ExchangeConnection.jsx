@@ -5,11 +5,28 @@ const online = 'exchange_online';
 const server = 'exchange_server';
 const endpoint = '/connections/settings/';
 const checks = [['inbox', 'Почта'], ['calendar', 'Календарь'], ['contacts', 'Контакты']];
+const authMethods = {auto: 'Автоматически', ntlm: 'NTLM', basic: 'Basic по HTTPS'};
 
 function makeDraft(source, settings) {
   const {enabled, tenant_id, client_id, url, username, auth_mode} = settings;
   return source === online ? {enabled, tenant_id, client_id, client_secret: ''}
-    : {enabled, url, username, auth_mode, password: ''};
+    : {enabled, url, username, auth_mode: auth_mode || 'auto', password: ''};
+}
+
+function AccessChecks({result}) {
+  const {inbox, calendar, contacts} = result.checks;
+  const commonError = inbox.error && inbox.error === calendar.error && inbox.error === contacts.error;
+  if (commonError) return <p role="alert" className="quick-action-error">
+    Почта, календарь и контакты недоступны. {inbox.error}
+  </p>;
+  return <ul aria-label="Проверка доступа" className="grid gap-2 mt-4">
+    {checks.map(([name, label]) => {
+      const entry = result.checks[name];
+      const Icon = entry.ok ? CheckCircle2 : TriangleAlert;
+      return <li key={name} className="flex items-start gap-2"><Icon size={16} aria-hidden="true"/>
+        <span><strong>{label}</strong> · {entry.ok ? 'доступ есть' : entry.error}</span></li>;
+    })}
+  </ul>;
 }
 
 export default function ExchangeConnection({api, sources, onSaved}) {
@@ -56,16 +73,24 @@ export default function ExchangeConnection({api, sources, onSaved}) {
   const applicationChanged = isOnline && (clientChanged || draft.tenant_id.trim() !== previous.tenant_id);
   const connected = isOnline && previous.refresh_token_present && !applicationChanged;
   const enabled = isOnline ? connected && draft.enabled : draft.enabled;
-  const change = (field, value) => setDraft(current => ({...current, [field]: value}));
+
+  function clearStatus() {
+    setError(''); setNotice(''); setResult(null);
+  }
+
+  function change(field, value) {
+    clearStatus();
+    setDraft(current => ({...current, [field]: value}));
+  }
 
   function choose(source) {
     setPicked(source);
     setDraft(makeDraft(source, sources[source]));
-    setError(''); setNotice(''); setResult(null);
+    clearStatus();
   }
 
   async function save(authorize = false) {
-    setError(''); setNotice(''); setResult(null);
+    clearStatus();
     setPending('Сохраняю подключение…');
     try {
       const fields = isOnline
@@ -118,9 +143,13 @@ export default function ExchangeConnection({api, sources, onSaved}) {
         </> : <>
           <label>Адрес Exchange<input required={enabled} value={draft.url} placeholder="https://exchange.example.com"
             onChange={event => change('url', event.target.value)}/></label>
-          <label>Способ входа<select value={draft.auth_mode} onChange={event => change('auth_mode', event.target.value)}>
-            <option value="ntlm">NTLM</option><option value="basic">Basic по HTTPS</option>
+          <label>Способ входа<select value={draft.auth_mode} onChange={event => change('auth_mode', event.target.value)}
+            aria-describedby={draft.auth_mode === 'auto' ? 'exchange-auth-hint' : undefined}>
+            {Object.entries(authMethods).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
+          {draft.auth_mode === 'auto' && <p id="exchange-auth-hint" className="muted text-sm">
+            Приоритет у NTLM. Если сервер не предлагает NTLM или Negotiate, aiagent проверит доступность Basic по HTTPS.
+          </p>}
           <label>Логин<input required={enabled} value={draft.username} autoComplete="username"
             placeholder="DOMAIN\user или user@example.com" onChange={event => change('username', event.target.value)}/></label>
           <label>Пароль<input required={enabled && !previous.password_present} type="password" autoComplete="new-password"
@@ -141,15 +170,10 @@ export default function ExchangeConnection({api, sources, onSaved}) {
       </fieldset>
     </form>
     {pending && <p role="status">{pending}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p role="status">{notice}
+      {!isOnline && authMethods[result?.auth_mode] && <> Проверка через <strong>{authMethods[result.auth_mode]}</strong>.</>}
+    </p>}
     {error && <p role="alert" className="quick-action-error">{error}</p>}
-    {result && <ul aria-label="Проверка доступа" className="grid gap-2 mt-4">
-      {checks.map(([name, label]) => {
-        const entry = result.checks[name];
-        const Icon = entry.ok ? CheckCircle2 : TriangleAlert;
-        return <li key={name} className="flex items-start gap-2"><Icon size={16} aria-hidden="true"/>
-          <span><strong>{label}</strong> · {entry.ok ? 'доступ есть' : entry.error}</span></li>;
-      })}
-    </ul>}
+    {result && <AccessChecks result={result}/>}
   </section>;
 }

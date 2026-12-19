@@ -1,14 +1,17 @@
 """EWS SOAP transport for the user's Exchange Server mailbox."""
 
 from contextlib import contextmanager
+from urllib.request import parse_http_list
 from xml.etree.ElementTree import Element, ParseError, SubElement, tostring
 
 from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 import requests
 from requests_ntlm import HttpNtlmAuth
+from requests_ntlm.requests_ntlm import _get_certificate_hash
+import urllib3
 
-from .exchange import RESPONSE_LIMIT, _http_error, calendar_window, exchange_id
+from .exchange import ExchangeConnectionError, RESPONSE_LIMIT, _http_error, calendar_window, exchange_id
 
 
 SOAP = 'http://schemas.xmlsoap.org/soap/envelope/'
@@ -160,32 +163,119 @@ def _parse(raw, action, operation, payload):
     return result
 
 
+class _EwsAdapter(requests.adapters.HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        # NTLM needs a single HTTP/1.1 connection. Only urllib3-future
+        # negotiates HTTP/2 or HTTP/3 by default in this requests stack.
+        versions = getattr(urllib3, 'HttpVersion', None)
+        if versions is not None:
+            kwargs['disabled_svn'] = {versions.h2, versions.h3}
+        super().init_poolmanager(*args, **kwargs)
+
+
+def _offered(reply):
+    # requests joins repeated WWW-Authenticate headers. A quoted realm may
+    # itself contain commas or names of other authentication schemes.
+    challenges = parse_http_list(reply.headers.get('WWW-Authenticate', ''))
+    return {parts[0].lower() for item in challenges if (parts := item.split(None, 1))
+            and (len(parts) == 1 or not parts[1].startswith('='))}
+
+
+class _ExchangeNtlmAuth(HttpNtlmAuth):
+    def _get_server_cert(self, response):
+        # requests-ntlm 1.3 expects http.client's private fp.raw._sock.
+        # Use the verified connection that actually returned this challenge.
+        connection = response.raw.connection
+        cert = getattr(getattr(connection, 'conn_info', None), 'certificate_der', None)
+        if not cert:
+            sock = getattr(connection, 'sock', None)
+            if hasattr(sock, 'getpeercert'):
+                cert = sock.getpeercert(binary_form=True)
+        binding = _get_certificate_hash(cert) if cert else None
+        if not binding:
+            raise ExchangeConnectionError('Не удалось привязать NTLM к TLS-соединению Exchange. Вход остановлен.')
+        return binding
+
+    def response_hook(self, r, **kwargs):
+        if r.status_code != 401:
+            return r
+        schemes = _offered(r)
+        method = 'NTLM' if 'ntlm' in schemes else 'Negotiate' if 'negotiate' in schemes else None
+        if not method:
+            return r
+        try:
+            return self.retry_using_http_NTLM_auth('www-authenticate', 'Authorization', r, method, kwargs)
+        except (requests.RequestException, ExchangeConnectionError):
+            r.close()
+            raise
+        except Exception:
+            # Protocol/library errors may contain challenge bytes or login details.
+            r.close()
+            raise ExchangeConnectionError(
+                'Не удалось завершить согласование NTLM. Проверьте поддержку NTLM на сервере Exchange и прокси.'
+            ) from None
+
+
+@contextmanager
+def _post(session, url, body=b'', operation=None):
+    headers = {'Content-Type': 'text/xml; charset=utf-8'}
+    if operation:
+        headers['SOAPAction'] = f'"{MSG}/{operation}"'
+    try:
+        with session.post(url, data=body, timeout=(6, 12), stream=True, allow_redirects=False, headers=headers) as reply:
+            yield reply
+    except requests.exceptions.SSLError:
+        raise ExchangeConnectionError('Не удалось проверить TLS-сертификат Exchange. Проверьте имя и цепочку сертификата.') from None
+    except requests.exceptions.Timeout:
+        raise ExchangeConnectionError('Exchange Server не ответил вовремя. Проверьте доступность сервера.') from None
+    except requests.RequestException:
+        raise ExchangeConnectionError('Не удалось подключиться к EWS. Проверьте адрес и доступность сервера.') from None
+    except UnicodeEncodeError:
+        raise ExchangeConnectionError('Не удалось передать логин или пароль в выбранной кодировке входа Exchange.') from None
+
+
+def _detect_auth(session, url):
+    # Empty EWS request before attaching any credentials or mailbox data.
+    with _post(session, url) as reply:
+        if reply.status_code != 401:
+            raise ExchangeConnectionError(
+                f'Exchange не запросил способ входа (HTTP {reply.status_code}). Проверьте адрес EWS или выберите способ вручную.'
+            )
+        schemes = _offered(reply)
+        if schemes & {'ntlm', 'negotiate'}:
+            return 'ntlm'
+        if 'basic' in schemes:
+            return 'basic'
+        raise ExchangeConnectionError('Exchange не предложил NTLM, Negotiate или Basic (HTTP 401). Проверьте настройки входа EWS.')
+
+
 @contextmanager
 def ews_session(config):
     with requests.Session() as session:
         session.trust_env = False
-        session.auth = (HttpNtlmAuth(config.username, config.key()) if config.auth_mode == 'ntlm'
+        session.mount('https://', _EwsAdapter())
+        mode = _detect_auth(session, config.url) if config.auth_mode == 'auto' else config.auth_mode
+        session.auth = (_ExchangeNtlmAuth(config.username, config.key()) if mode == 'ntlm'
                         else requests.auth.HTTPBasicAuth(config.username, config.key()))
 
         def read(action, payload):
             operation, body = _build(action, payload)
-            try:
-                with session.post(config.url, data=body, timeout=(6, 12), stream=True, allow_redirects=False, headers={
-                    'Content-Type': 'text/xml; charset=utf-8', 'SOAPAction': f'"{MSG}/{operation}"',
-                }) as reply:
-                    if reply.status_code != 200:
-                        _http_error(reply.status_code, 'Exchange Server')
-                    raw = bytearray()
-                    for chunk in reply.iter_content(65536):
-                        raw.extend(chunk)
-                        if len(raw) > RESPONSE_LIMIT:
-                            raise ValueError('Ответ Exchange слишком большой. Уменьшите число записей или интервал.')
-            except requests.exceptions.SSLError:
-                raise ValueError('Не удалось проверить TLS-сертификат Exchange. Проверьте имя и цепочку сертификата.') from None
-            except requests.exceptions.Timeout:
-                raise ValueError('Exchange Server не ответил вовремя. Проверьте доступность сервера.') from None
-            except requests.exceptions.RequestException:
-                raise ValueError('Не удалось подключиться к EWS. Проверьте адрес и режим входа.') from None
+            with _post(session, config.url, body, operation) as reply:
+                if reply.status_code == 401:
+                    schemes = _offered(reply)
+                    if mode == 'basic' and 'basic' not in schemes and schemes & {'ntlm', 'negotiate'}:
+                        raise ExchangeConnectionError('Exchange не предлагает Basic (HTTP 401). Выберите «Автоматически» или NTLM.')
+                    raise ExchangeConnectionError(
+                        f'Exchange отклонил вход через {mode.upper()} (HTTP 401). Проверьте логин, пароль и разрешённые способы входа.'
+                    )
+                if reply.status_code != 200:
+                    _http_error(reply.status_code, 'Exchange Server')
+                raw = bytearray()
+                for chunk in reply.iter_content(65536):
+                    raw.extend(chunk)
+                    if len(raw) > RESPONSE_LIMIT:
+                        raise ValueError('Ответ Exchange слишком большой. Уменьшите число записей или интервал.')
             return _parse(bytes(raw), action, operation, payload)
 
+        read.auth_mode = mode
         yield read
