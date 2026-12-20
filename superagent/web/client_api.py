@@ -10,8 +10,7 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field, model_validator
 
-from superagent.core.providers.capabilities import supports_chat
-from superagent.core.providers.pool import effective_providers
+from superagent.core.providers.pool import configured_chat_models
 from superagent.gateway.models import StrictModel
 from superagent.integrations.office_files import OfficeFiles
 from superagent.web.word_addin import WordReview, require_word
@@ -38,19 +37,28 @@ def office_agents(registry):
     """Call under the registry lock for both Office panels and their draft checks."""
     registry.scan()
     published = {entry['id']: entry['original_name'] for entry in registry.shared_store.list()} if registry.shared_store else {}
-    return {agent.name: {'id': agent.name, 'name': agent.title or published.get(agent.name, agent.name),
-                         'model': agent.model} for agent in registry.agents.values()}
+    models = configured_chat_models(registry.config, include_demo=True)
+    agents = {}
+    for agent in registry.agents.values():
+        model = agent.model
+        if agent.name.startswith('shared_') and models:
+            model = _shared_choice(models, model)
+        if model in models:
+            agents[agent.name] = {'id': agent.name, 'name': agent.title or published.get(agent.name, agent.name),
+                                  'model': model}
+    return agents
 
 
 def chat_models(config):
-    return [{'id': f'{name}:{model}', 'provider': name}
-            for name, provider in effective_providers(config).items()
-            if provider.key() or provider.type in ('demo', 'ollama')
-            for model in provider.models if supports_chat(provider, model)]
+    return [{'id': ref, 'provider': ref.partition(':')[0]}
+            for ref in configured_chat_models(config, include_demo=True)]
 
 
 def shared_chat_model(config, preferred):
-    available = [row['id'] for row in chat_models(config)]
+    return _shared_choice(configured_chat_models(config, include_demo=True), preferred)
+
+
+def _shared_choice(available, preferred):
     if not available:
         raise HTTPException(400, 'Для общего агента нужна настроенная модель')
     if preferred in available and not preferred.startswith('demo:'):
@@ -61,8 +69,8 @@ def shared_chat_model(config, preferred):
 def register_client_api(app, service, registry_lock, chat_type, start_chat, poll_chat, cancel_chat):
     def list_agents():
         with registry_lock:
-            service.registry.scan()
-            return {'agents': [{'id': agent.name, 'model': agent.model} for agent in service.registry.agents.values()]}
+            return {'agents': [{'id': row['id'], 'model': row['model']}
+                               for row in office_agents(service.registry).values()]}
 
     def list_models():
         return {'models': chat_models(service.config)}
@@ -70,12 +78,19 @@ def register_client_api(app, service, registry_lock, chat_type, start_chat, poll
     async def start(draft, request):
         if not request.state.user['can_run']:
             raise HTTPException(403, 'У токена нет разрешения на запуск')
-        if draft.model and draft.model not in {row['id'] for row in list_models()['models']}:
+        model = draft.model
+        if draft.agent:
+            with registry_lock:
+                target = office_agents(service.registry).get(draft.agent)
+            if not target:
+                raise HTTPException(404, 'Агент или его модель недоступны')
+            model = target['model']
+        elif model not in {row['id'] for row in list_models()['models']}:
             raise HTTPException(404, 'Модель недоступна')
         request.state.masked_document = draft.masked_document
         session_id = draft.session_id or uuid4().hex
         chat = chat_type(
-            agent=draft.agent, model=draft.model or 'demo:office', conversation=True, connections=[],
+            agent=draft.agent, model=model, conversation=True, connections=[],
             message=draft.message, transport='poll', web_enabled=draft.web_enabled, knowledge_collections=[],
             session_id=f"client_{request.state.user['token_id']}_{session_id}",
         )

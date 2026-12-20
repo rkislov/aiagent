@@ -2,6 +2,7 @@
 
 import hmac
 from contextlib import closing
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +14,7 @@ from superagent.gateway.models import StrictModel
 
 TOKEN_ISSUE = 'client_token_issue'
 PASSWORD_RESET = 'admin_password_reset'
+USER_ACTION = 'admin_user_action'
 
 
 class Proof(StrictModel):
@@ -58,6 +60,19 @@ class ResetPasskeyRequest(CredentialResponse):
     draft: ResetDetails
 
 
+class UserAction(StrictModel):
+    username: str = Field(min_length=1, max_length=256)
+    action: Literal['block', 'unblock', 'promote', 'demote', 'reset_2fa', 'revoke_sessions']
+
+    def binding(self, session, target_id):
+        contents = '\0'.join((USER_ACTION, self.action, target_id, self.username))
+        return hmac.digest(session.encode(), contents.encode(), 'sha256').hex()
+
+
+class UserActionRequest(CredentialResponse):
+    draft: UserAction
+
+
 def access_routes(auth, allowed_hosts, revoke_streams):
     router = APIRouter()
 
@@ -71,6 +86,36 @@ def access_routes(auth, allowed_hosts, revoke_streams):
         response = JSONResponse(options)
         response.set_cookie(passkeys.COOKIE, token, max_age=passkeys.CEREMONY_TTL, path='/api', httponly=True,
                             samesite='strict', secure=request.url.scheme=='https')
+        return response
+
+    @router.post('/api/users/manage/passkey/options')
+    def manage_options(draft: UserAction, request: Request):
+        actor = request.state.user['id']
+        session = browser_session(request)
+        with closing(auth.connect()) as db:
+            target = auth.user_action_target(db, actor, draft.username, draft.action)
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_verified_action(
+            auth, actor, session, rp_id, origin, challenge_cookie(request),
+            USER_ACTION, draft.binding(session, target))
+        return options_response(request, token, options)
+
+    @router.post('/api/users/manage/passkey/verify')
+    def manage_verify(proof: UserActionRequest, request: Request):
+        actor = request.state.user['id']
+        session = browser_session(request)
+        draft = proof.draft
+        with closing(auth.connect()) as db:
+            target = auth.user_action_target(db, actor, draft.username, draft.action)
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        with passkeys.verified_action(auth, actor, session, rp_id, origin, challenge_cookie(request),
+                                      proof.credential, USER_ACTION, draft.binding(session, target)) as db:
+            uid = auth.apply_user_action(db, actor, draft.username, draft.action)
+            if uid != target:
+                raise PermissionError('Учётная запись изменилась. Выберите пользователя заново.')
+        revoke_streams(uid)
+        response = JSONResponse({'ok': True})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
         return response
 
     @router.post('/api/users/reset-password/passkey/options')

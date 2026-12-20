@@ -1,4 +1,5 @@
 """Administrative catalogue and privacy rules. No prompts, keys, or endpoints in the overview."""
+import hashlib
 import json
 import sqlite3
 import time
@@ -15,9 +16,10 @@ from superagent.core.model_routing import model_rates
 from superagent.core.providers import factory
 from superagent.core.providers.base import failover_reason
 from superagent.core.providers.capabilities import provider_reasoning
+from superagent.core.providers.pool import effective_providers
 from superagent.gateway.models import StrictModel
 from . import routing
-from .projects import database, shared_projects, unpack
+from .projects import ID, database, shared_projects, unpack
 
 Ref = Annotated[str, Field(min_length=3, max_length=512)]
 
@@ -30,6 +32,11 @@ class Target(StrictModel):
 class Grant(Target):
     mode: Literal['normal', 'masked', 'local']
     models: list[Ref] | None = Field(min_length=1, max_length=1024)
+
+
+class UserModels(StrictModel):
+    models: list[Ref] | None = Field(min_length=1, max_length=1024)
+    revision: str = Field(pattern=r'^[0-9a-f]{64}$')
 
 
 class Probe(StrictModel):
@@ -46,6 +53,46 @@ def _options(service):
     return {row[0]: row for row in routing._options(service.config, True, management=True)
             if not routing._stock_model(row[0], row[1]) or
             routing.read_timings(service.root, service.config, [row[0]])}
+
+
+def _bindings(models, fingerprints):
+    if models is None:
+        return None
+    if set(models) - fingerprints.keys():
+        raise HTTPException(400, 'Список моделей изменился. Обновите страницу.')
+    return json.dumps({ref: fingerprints[ref] for ref in models})
+
+
+def _user_models(db, uid, config, options, fingerprints):
+    """Preview shared chat grants with the same intersection as live dispatch."""
+    user = db.execute('SELECT admin FROM users WHERE id=?', (uid,)).fetchone()
+    if not user:
+        raise HTTPException(404, 'Пользователь не найден.')
+    rules = policy.applicable_rules(db, uid)
+    mode, raw = next(((mode, raw) for scope, mode, raw in rules if scope == 'user'), ('normal', None))
+    saved = json.loads(raw) if raw is not None else None
+    current = policy.intersect(rules, bool(user[0]))
+    # Preview a selection containing the whole catalogue. The target's own
+    # connections can shadow a shared name and must not inherit its authority.
+    inherited = [rule for rule in rules if rule[0] != 'user']
+    selectable = policy.intersect([*inherited, ('user', mode, json.dumps(fingerprints))], bool(user[0]))
+    providers = effective_providers(config)
+
+    def permitted(access):
+        return [ref for ref in options if (endpoint := providers.get(ref.partition(':')[0]))
+                and access.permits(config, ref, endpoint)]
+
+    rows = [dict(model=ref, provider=ref.partition(':')[0], enabled=rule.enabled, trusted=trusted,
+                 local=policy.local_model(endpoint, ref.partition(':')[2]))
+            for ref, endpoint, rule, trusted, *_ in options.values()]
+    effective = None if current.bindings is None and current.mode == 'normal' else permitted(current)
+    data = dict(mode=mode, models=list(saved) if saved is not None else None, options=rows,
+                unavailable=[ref for ref, value in (saved or {}).items() if fingerprints.get(ref) != value],
+                effective=dict(mode=current.mode, models=effective), eligible=permitted(selectable))
+    # Detect a new endpoint under the same name as well as a concurrent policy edit.
+    version = json.dumps([uid, raw, data, fingerprints], sort_keys=True)
+    data['revision'] = hashlib.sha256(version.encode()).hexdigest()
+    return data
 
 
 def _endpoint(service, ref):
@@ -102,9 +149,8 @@ def register_center(app, service, auth, require_admin, tests_lock):
         bindings = None
         if not deleting and draft.models is not None:
             options = _options(service)
-            if set(draft.models) - options.keys():
-                raise HTTPException(400, 'Список моделей изменился. Обновите страницу.')
-            bindings = json.dumps({ref: policy.fingerprint(ref, options[ref][1]) for ref in draft.models})
+            bindings = _bindings(draft.models, {ref: policy.fingerprint(ref, row[1])
+                                                for ref, row in options.items()})
         with closing(auth.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             auth.groups.require_admin(db, request.state.user['id'])
@@ -128,6 +174,44 @@ def register_center(app, service, auth, require_admin, tests_lock):
     @app.delete('/api/model-center/policy')
     def delete_policy(request: Request, draft: Target):
         return save(request, draft)
+
+    def user_models(request, user_id, draft=None):
+        require_admin(request)
+        with closing(auth.connect()) as db:
+            if not db.execute('SELECT 1 FROM users WHERE id=?', (user_id,)).fetchone():
+                raise HTTPException(404, 'Пользователь не найден.')
+        # Initialise the target's configuration before entering a write transaction.
+        config = auth.service({'id': user_id}).config
+        options = _options(service)
+        fingerprints = {ref: policy.fingerprint(ref, row[1]) for ref, row in options.items()}
+        with closing(auth.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE' if draft else 'BEGIN')
+            auth.groups.require_admin(db, request.state.user['id'])
+            data = _user_models(db, user_id, config, options, fingerprints)
+            if draft is None:
+                return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+            if data['revision'] != draft.revision:
+                raise HTTPException(409, 'Настройки доступа или модели изменились. Обновите список.')
+            bindings = _bindings(draft.models, fingerprints)
+            remove = bindings is None and data['mode'] == 'normal'
+            if remove:
+                db.execute("DELETE FROM model_policies WHERE scope='user' AND target=?", (user_id,))
+            else:
+                # This editor can never relax an existing local or masked requirement.
+                db.execute("""INSERT INTO model_policies VALUES('user',?, 'normal',?)
+                              ON CONFLICT(scope,target) DO UPDATE SET bindings=excluded.bindings""",
+                           (user_id, bindings))
+        service.audit.record(agent='model_center', kind='policy_delete' if remove else 'policy_change',
+                             output=dict(scope='user', target=user_id, mode=data['mode'], models=draft.models))
+        return {'ok': True}
+
+    @app.get('/api/users/{user_id}/models')
+    def get_user_models(request: Request, user_id: ID):
+        return user_models(request, user_id)
+
+    @app.put('/api/users/{user_id}/models')
+    def set_user_models(request: Request, user_id: ID, draft: UserModels):
+        return user_models(request, user_id, draft)
 
     @app.post('/api/model-center/reset')
     def reset(request: Request, draft: Probe):

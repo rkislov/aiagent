@@ -1,0 +1,38 @@
+.admin-confirmation {
+  width:min(415px,calc(100vw - 24px));
+  max-height:calc(100dvh - 24px);
+  padding:clamp(16px,4vw,22px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  color:var(--text);
+}
+.admin-confirmation::backdrop {background:#080d1775;backdrop-filter:blur(3px)}
+.admin-confirmation-form {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:14px;
+  overflow-wrap:anywhere;
+}
+.admin-confirmation-form header,
+.admin-confirmation-form footer,
+.admin-confirmation-key {display:flex;align-items:center;gap:8px}
+.admin-confirmation-form svg {color:var(--accent);flex:none}
+.admin-confirmation-form h2 {margin:0;font-size:17px;line-height:1.35}
+.admin-confirmation-form strong {
+  padding:10px 12px;
+  background:var(--surface-raised);
+  font-size:14px;
+  font-weight:550;
+  border-radius:11px;
+}
+.admin-confirmation-form input[readonly] {background:var(--surface-raised);color:var(--muted)}
+.admin-confirmation-form p {margin:0;font-size:13px}
+.admin-confirmation-form .admin-confirmation-key {
+  justify-self:start;
+  min-height:32px;
+  color:var(--accent);
+  font-size:13px;
+  font-weight:550;
+}
+.admin-confirmation-key:enabled:hover {text-decoration:underline}
+.admin-confirmation-form footer {justify-content:flex-end;flex-wrap:wrap}

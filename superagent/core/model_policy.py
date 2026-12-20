@@ -111,20 +111,28 @@ def lookup(connect, uid, project_id):
         actor = db.execute('SELECT admin FROM users WHERE id=? AND disabled=0', (uid,)).fetchone()
         if not actor:
             raise PolicyDenied('Учётная запись недоступна.')
-        rules = db.execute("""SELECT mode,bindings FROM model_policies WHERE
-            scope='all' OR (scope='user' AND target=?) OR (scope='project' AND
-            target=COALESCE((SELECT source FROM model_project_sources WHERE id=?), ?))
-            OR (scope='group' AND target IN (SELECT group_id FROM user_group_members WHERE user_id=?))""",
-            (uid, project_id, project_id, uid)).fetchall()
+        rules = applicable_rules(db, uid, project_id)
+    return intersect(rules, bool(actor[0]))
+
+
+def applicable_rules(db, uid, project_id=None):
+    return db.execute("""SELECT scope,mode,bindings FROM model_policies WHERE
+        scope='all' OR (scope='user' AND target=?) OR (scope='project' AND
+        target=COALESCE((SELECT source FROM model_project_sources WHERE id=?), ?))
+        OR (scope='group' AND target IN (SELECT group_id FROM user_group_members WHERE user_id=?))""",
+        (uid, project_id, project_id, uid)).fetchall()
+
+
+def intersect(rules, admin):
     mode, allowed = 'normal', None
-    for level, raw in rules:
+    for _, level, raw in rules:
         if MODES.index(level) > MODES.index(mode):
             mode = level
         if raw is not None:
             incoming = json.loads(raw)
             allowed = incoming if allowed is None else {
                 ref: key for ref, key in allowed.items() if incoming.get(ref) == key}
-    return Policy(mode, allowed, bool(actor[0]))
+    return Policy(mode, allowed, admin)
 
 
 def active_mode():

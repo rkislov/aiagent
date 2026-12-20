@@ -210,3 +210,126 @@ def test_personal_key_does_not_inherit_grant(accounts):
     assert c.get('/api/workspace').json()['models'] == []
     assert c.post('/api/chat',json=dict(conversation=True,model=CLOUD,message='test')).status_code == 403
     assert not calls
+
+
+def test_account_model_editor_limits_and_restores_chat_choices(accounts):
+    from superagent.core.providers.pool import configured_chat_models
+    from superagent.web.client_api import chat_models
+
+    c, auth, _, member, admin, user, calls = accounts
+    path = f"/api/users/{member['id']}/models"
+    response = c.get(path)
+    assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+    assert 'dummy' not in response.text and 'cloud.invalid' not in response.text
+    data = response.json()
+    assert data['models'] is None and data['effective'] == {'mode': 'normal', 'models': None}
+    assert {CLOUD, LOCAL} <= {m['model'] for m in data['options']}
+    assert {CLOUD, LOCAL} <= set(data['eligible'])
+    assert c.put(path, json=dict(models=[LOCAL], revision=data['revision'])).is_success
+    assert c.put(path, json=dict(models=None, revision=data['revision'])).status_code == 409
+    updated = c.get(path).json()
+    assert updated['models'] == [LOCAL] and updated['effective']['models'] == [LOCAL]
+    assert CLOUD in updated['eligible']
+    assert {'scope':'user', 'target':member['id'], 'mode':'normal', 'models':[LOCAL]} in (
+        c.get('/api/model-center').json()['policies'])
+    c.cookies.set('session', user)
+    state = c.get('/api/workspace').json()
+    assert state['models'] == [LOCAL]
+    assert [row['model'] for row in state['auto_models']] == [LOCAL]
+    config = auth.service(member).config
+    assert [row['id'] for row in chat_models(config)] == configured_chat_models(config) == [LOCAL]
+    assert c.post('/api/chat', json=dict(conversation=True,model=CLOUD,message='test')).status_code == 403
+    assert c.post('/api/privacy/runs', json=dict(model=CLOUD,message='test')).status_code == 403
+    assert c.post('/api/temporary-chat', json=dict(model=CLOUD,messages=['test'])).status_code == 403
+    assert not calls
+    assert c.post('/api/temporary-chat', json=dict(model=CLOUD,routing={},messages=['test'])).is_success
+    assert calls == ['qwen3:8b']
+    c.cookies.set('session', admin)
+    assert c.put(path, json=dict(models=None, revision=updated['revision'])).is_success
+    assert c.get(path).json()['models'] is None
+    c.cookies.set('session', user)
+    assert {CLOUD, LOCAL} <= set(c.get('/api/workspace').json()['models'])
+
+
+def test_account_model_editor_preserves_privacy_and_other_restrictions(accounts):
+    c, auth, owner, member, admin, user, _ = accounts
+    uid = member['id']
+    path = f'/api/users/{uid}/models'
+    group = auth.groups.save(owner['id'], GroupDraft(name='team', members=[uid]))
+    rule(c, 'all', models=[CLOUD, LOCAL, 'cloud:beta'], scope='all')
+    rule(c, group, models=[CLOUD, 'cloud:beta'], scope='group')
+    rule(c, uid, mode='masked')
+    data = c.get(path).json()
+    assert data['mode'] == 'masked' and data['eligible'] == [CLOUD]
+    assert c.put(path, json=dict(models=[CLOUD, LOCAL],revision=data['revision'])).is_success
+    data = c.get(path).json()
+    assert data['models'] == [CLOUD, LOCAL]
+    assert data['effective'] == {'mode':'masked', 'models':[CLOUD]}
+    assert c.put(path, json=dict(models=None, revision=data['revision'])).is_success
+    data = c.get(path).json()
+    assert data['models'] is None and data['mode'] == 'masked'
+    assert data['effective'] == {'mode':'masked', 'models':[CLOUD]}
+    c.cookies.set('session', user)
+    assert c.get('/api/workspace').json()['models'] == [CLOUD]
+
+
+def test_account_model_editor_checks_admin_target_and_catalogue(accounts):
+    c, _, _, member, admin, user, _ = accounts
+    path = f"/api/users/{member['id']}/models"
+    revision = c.get(path).json()['revision']
+    missing = '/api/users/' + 'a'*32 + '/models'
+    assert c.get(missing).status_code == 404
+    assert c.put(missing, json=dict(models=None, revision=revision)).status_code == 404
+    assert c.put(path, json=dict(models=None, mode='normal', revision=revision)).status_code == 422
+    assert c.put(path, json=dict(models=[], revision=revision)).status_code == 422
+    assert c.put(path, json=dict(models=['unknown:alpha'], revision=revision)).status_code == 400
+    assert c.get(path).json()['revision'] == revision
+    c.cookies.set('session', user)
+    assert c.get(path).status_code == 403
+    assert c.put(path, json=dict(models=[CLOUD], revision=revision)).status_code == 403
+
+
+def test_account_model_editor_flags_changed_destination_before_grant(accounts):
+    c, _, _, member, admin, user, _ = accounts
+    path = f"/api/users/{member['id']}/models"
+    rule(c, member['id'], models=[CLOUD])
+    data = c.get(path).json()
+    cloud = c.get('/api/settings').json()['providers']['cloud']
+    cloud.update(routing={},base_url='https://other.invalid/v1',api_key='other')
+    assert c.put('/api/settings', json={'providers':{'cloud':cloud}}).is_success
+    assert c.put(path, json=dict(models=[CLOUD], revision=data['revision'])).status_code == 409
+    changed = c.get(path).json()
+    assert changed['unavailable'] == [CLOUD]
+    assert changed['effective']['models'] == [] and CLOUD in changed['eligible']
+    assert c.put(path, json=dict(models=[CLOUD], revision=changed['revision'])).is_success
+    assert c.get(path).json()['unavailable'] == []
+    c.cookies.set('session', user)
+    assert c.get('/api/workspace').json()['models'] == [CLOUD]
+
+
+def test_account_grants_apply_to_existing_clients_and_addins(accounts):
+    from superagent.client_tokens import issue_token
+    from superagent.gateway.models import Agent
+
+    c, auth, _, member, _, _, calls = accounts
+    uid = member['id']
+    registry = auth.service(member).registry
+    for name, model in [('first', CLOUD), ('second', LOCAL)]:
+        registry.save_agent(Agent(name=name, model=model, instructions='Review the input.'))
+    with auth.connect() as db:
+        def token(**scopes):
+            created = issue_token(auth, db, uid, 'Test', True, 1, **scopes)
+            return {'Authorization': 'Bearer ' + created['token']}
+        api, outlook, vscode, word = token(), token(outlook=True), token(vscode=True), token(word=True)
+    rule(c, uid, models=[LOCAL])
+    assert c.get('/api/v1/models', headers=api).json()['models'] == [dict(id=LOCAL, provider='office')]
+    assert c.get('/api/v1/outlook/models', headers=outlook).json()['models'] == [LOCAL]
+    for route, headers in [('agents', api), ('outlook/agents', outlook), ('word/agents', word), ('vscode/agents', vscode)]:
+        agents = c.get('/api/v1/' + route, headers=headers).json()['agents']
+        assert {a['model'] for a in agents} == {LOCAL}
+    assert c.post('/api/v1/runs', headers=api, json=dict(model=CLOUD,message='test')).status_code == 404
+    assert c.post('/api/v1/outlook/analyze', headers=outlook,
+                  json=dict(model=CLOUD,body='test',mode='summary')).status_code == 404
+    assert not calls
+    rule(c, uid, models=[CLOUD])
+    assert c.get('/api/v1/outlook/models', headers=outlook).json()['models'] == [CLOUD]

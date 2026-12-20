@@ -1,0 +1,70 @@
+.account-editor .user-models form {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.user-model-mode {
+  display:grid;
+  grid-template-columns:1fr 1.15fr;
+  padding:3px;
+  border-radius:12px;
+  background:var(--surface-raised);
+}
+.user-model-mode button {
+  min-height:34px;
+  padding:5px;
+  font-size:13px;
+  font-weight:550;
+  border-radius:9px;
+  color:var(--muted);
+}
+.user-model-mode button[aria-pressed=true] {
+  color:var(--accent);
+  background:var(--surface);
+  box-shadow:0 1px 5px #10192c15,inset 0 0 0 1px var(--border);
+}
+.user-models .account-search-field input {
+  padding-block:8px;
+  margin:0;
+  font-size:13px;
+}
+.user-model-list {
+  max-height:min(32dvh,215px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  padding:4px;
+  border-radius:12px;
+  border:1px solid var(--border);
+}
+.account-editor .user-model-list label {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:38px;
+  margin:0;
+  padding:7px 9px;
+  border-radius:8px;
+  font-size:13px;
+  line-height:1.45;
+  color:var(--text);
+  cursor:pointer;
+}
+.user-model-list label:is(:hover,:focus-within) {background:var(--surface-raised)}
+.user-model-list label:has(input:checked) {background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.user-model-list label input[type=checkbox] {
+  flex:none;
+  width:16px;
+  height:16px;
+  margin:0;
+  accent-color:var(--accent);
+}
+.user-model-list small {display:block}
+.user-model-list>small {padding:8px}
+.user-model-provider {color:var(--muted)}
+.user-model-footer,.user-model-saved {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.user-model-footer {justify-content:space-between}
+.account-editor .user-models .user-model-warning {color:light-dark(#944704,#ffbf77)}
+.account-editor .user-models .user-model-saved {color:light-dark(#107359,#71d7b6)}

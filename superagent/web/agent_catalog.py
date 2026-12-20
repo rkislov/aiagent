@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from superagent.core.chat_connections import CONNECTIONS
-from superagent.core.providers.capabilities import supports_chat
-from superagent.core.providers.pool import effective_providers
+from superagent.core.providers.pool import configured_chat_models
 from superagent.core.studio_permissions import skill_title
 from superagent.gateway.chat_guides import instruction_info
 from superagent.gateway.engineering_guides import ENGINEERING_GUIDES
@@ -28,12 +27,6 @@ def find_template(template_id):
     if template_id not in CATALOG:
         raise HTTPException(404, 'Шаблон не найден')
     return CATALOG[template_id]
-
-
-def working_models(config):
-    return [f'{name}:{model}' for name, provider in effective_providers(config).items()
-            if provider.type != 'demo' and (provider.key() or provider.type == 'ollama')
-            for model in provider.models if supports_chat(provider, model)]
 
 
 def example_bytes(sample):
@@ -144,7 +137,7 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
     def install(template_id: str, draft: InstallTemplate):
         template = find_template(template_id)
         with registry_lock:
-            if draft.model not in working_models(service.config):
+            if draft.model not in configured_chat_models(service.config):
                 raise ValueError('Выберите подключённую модель для агента')
             for number in count(1):
                 name = template.id if number == 1 else f'{template.id}_{number}'
@@ -164,7 +157,7 @@ def register_agent_catalog(app, owner_root, service, registry_lock):
             if name.startswith('shared_') or not agent.template_id:
                 raise HTTPException(404, 'Создайте личную копию шаблона для пробного запуска')
             template = find_template(agent.template_id)
-            if agent.model not in working_models(service.config):
+            if agent.model not in configured_chat_models(service.config):
                 raise ValueError('Модель агента недоступна. Выберите подключённую модель в его настройках')
             files = trial_files(OfficeFiles(service.root), template)
         return {'message': template.trial, 'files': files}

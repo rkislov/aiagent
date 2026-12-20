@@ -7,8 +7,7 @@ from uuid import uuid4
 from fastapi import HTTPException, Request
 from pydantic import Field, model_validator
 
-from superagent.core.providers.capabilities import supports_chat
-from superagent.core.providers.pool import effective_providers
+from superagent.core.providers.pool import configured_chat_models
 from superagent.gateway.agent_templates import software_developer
 from superagent.gateway.models import StrictModel
 
@@ -57,9 +56,7 @@ RunRequest = Annotated[CodeRequest | ProjectRequest, Field(discriminator='mode')
 
 def register_vscode(app, service, registry_lock, chat_type, start_chat, poll_chat, cancel_chat):
     def available_agents():
-        models = [f'{name}:{model}' for name, cfg in effective_providers(service.config).items()
-                  if cfg.type != 'demo' and (cfg.key() or cfg.type == 'ollama')
-                  for model in cfg.models if supports_chat(cfg, model)]
+        models = configured_chat_models(service.config)
         if not models:
             return {}
         agents = {}

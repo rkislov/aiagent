@@ -11,9 +11,8 @@ from fastapi.responses import FileResponse, Response
 from pydantic import Field
 
 from superagent.core.providers.base import ProviderError
-from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.factory import make_provider
-from superagent.core.providers.pool import effective_providers
+from superagent.core.providers.pool import configured_chat_models
 from superagent.gateway.models import StrictModel
 from superagent.web.word_addin import WORD_CSP
 
@@ -50,14 +49,6 @@ class MailAnalysis(MailContent):
 def register_outlook_addin(app, static, service):
     analysis_slots = BoundedSemaphore(4)
 
-    def available_models(config):
-        return [
-            f'{name}:{model}'
-            for name, cfg in effective_providers(config).items()
-            if cfg.type != 'demo' and (cfg.key() or cfg.type == 'ollama')
-            for model in cfg.models if supports_chat(cfg, model)
-        ]
-
     @app.get('/outlook/manifest.xml')
     def outlook_manifest(request: Request):
         origin = str(request.base_url).rstrip('/')
@@ -79,12 +70,12 @@ def register_outlook_addin(app, static, service):
 
     @app.get('/api/v1/outlook/models')
     def outlook_models():
-        return {'models': available_models(service.config)}
+        return {'models': configured_chat_models(service.config)}
 
     @app.post('/api/v1/outlook/analyze')
     def analyze(draft: MailAnalysis):
         config = service.config
-        if draft.model not in available_models(config):
+        if draft.model not in configured_chat_models(config):
             raise HTTPException(404, 'Модель недоступна')
         if not (draft.subject.strip() or draft.body.strip() or draft.attachments):
             raise HTTPException(400, 'Откройте письмо или вставьте текст')

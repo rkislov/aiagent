@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {api} from './api-response.js';
 const official=new Set(['https://api.openai.com/v1','https://api.deepseek.com','https://api.deepseek.com/v1']);
 export default function ModelDiscovery({name,entry,onModels}) {
  const [status,setStatus]=useState({}),[retry,setRetry]=useState(0);
@@ -17,11 +18,9 @@ export default function ModelDiscovery({name,entry,onModels}) {
        if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:'Не удалось загрузить модели');
        if(!active)return;
        setStatus({loading:true,text:'Сохранение списка моделей…'});
-       const savedResponse=await fetch('/api/providers/models/save',{method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,body:JSON.stringify({ticket:data.save_ticket})});
-       const saved=await savedResponse.json();
-       if(!savedResponse.ok)throw Error(typeof saved.detail==='string'?saved.detail:'Не удалось сохранить список моделей');
+       const saved=await api('/providers/models/save',{method:'POST',signal:controller.signal,body:JSON.stringify({ticket:data.save_ticket})});
        if(active){callback.current(saved.models);setStatus({text:`Ключ и список сохранены. Моделей: ${saved.models.length}. Список доступен в агентах.`});}
-     }catch(e){if(active&&e.name!=='AbortError')setStatus({error:true,text:e.message});}
+     }catch(e){if(active)setStatus({error:e.name!=='AbortError',text:e.message});}
    },800);
    return()=>{active=false;clearTimeout(timer);controller.abort();};
  },[name,base,entry.api_key,entry.type,supported,retry]);

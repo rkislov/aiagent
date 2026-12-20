@@ -3,6 +3,7 @@ import {ArrowUpRight, Fingerprint, Plus, Search, ShieldCheck, ShieldMinus, UserR
 import {browserSupportsWebAuthn, startAuthentication} from '@simplewebauthn/browser';
 import Progress from './Progress';
 import UserGroups from './UserGroups';
+import UserModels from './UserModels';
 import {AdminBudget} from './TokenBudget';
 
 const labels = {
@@ -13,7 +14,7 @@ const labels = {
 const post = body => ({method: 'POST', body: JSON.stringify(body)});
 const blankProof = {password: '', code: '', new_password: ''};
 
-export default function Users({api, currentUser, notify, reportError}) {
+export default function Users({api, currentUser, notify, reportError, refresh}) {
   const [users, setUsers] = useState(null);
   const [groups, setGroups] = useState(null);
   const [tab, setTab] = useState('accounts');
@@ -30,7 +31,7 @@ export default function Users({api, currentUser, notify, reportError}) {
   const [canUseKey, setCanUseKey] = useState(false);
   const [withPassword, setWithPassword] = useState(false);
   const reset = action === 'reset_password';
-  const byKey = reset && canUseKey && !withPassword;
+  const byKey = canUseKey && !withPassword;
   const details = useRef(null);
   const load = () => api('/users').then(setUsers);
   const loadGroups = () => api('/user-groups').then(rows => {
@@ -56,7 +57,7 @@ export default function Users({api, currentUser, notify, reportError}) {
   function chooseAction(next) {
     setAction(next);
     setProof(blankProof);
-    setWithPassword(!canUseKey);
+    setWithPassword(false);
     setFormError('');
     setSuccess('');
   }
@@ -91,7 +92,7 @@ export default function Users({api, currentUser, notify, reportError}) {
   async function execute(event) {
     event.preventDefault();
     if (!action || !selection || busy) return;
-    const draft = {username:selection, new_password:proof.new_password};
+    const draft = reset ? {username:selection, new_password:proof.new_password} : {username:selection, action};
     if (reset && (Array.from(proof.new_password).length < 12 || Array.from(proof.new_password).length > 256)) {
       setFormError('Новый пароль пользователя должен содержать от 12 до 256 символов.');
       return;
@@ -101,7 +102,7 @@ export default function Users({api, currentUser, notify, reportError}) {
     let submitted = false;
     try {
       if (byKey) {
-        const path = '/users/reset-password/passkey/';
+        const path = reset ? '/users/reset-password/passkey/' : '/users/manage/passkey/';
         const optionsJSON = await api(path+'options', post(draft));
         const credential = await startAuthentication({optionsJSON});
         submitted = true;
@@ -214,6 +215,8 @@ export default function Users({api, currentUser, notify, reportError}) {
         {busy && <Progress label="Создаётся пользователь"/>}
       </>}
       {chosen && <>
+        <UserModels key={'models-'+chosen.id} api={api} userId={chosen.id} busy={busy} setBusy={setBusy} notify={notify}
+          onSaved={self && refresh ? () => refresh().catch(reportError) : undefined}/>
         <AdminBudget key={chosen.id} api={api} userId={chosen.id} busy={busy} setBusy={setBusy} notify={notify}/>
         <form onSubmit={execute}>
           <label>Действие<select value={action} disabled={busy} onChange={event => chooseAction(event.target.value)}>
@@ -235,7 +238,7 @@ export default function Users({api, currentUser, notify, reportError}) {
               <label>Ваш код 2FA или резервный код<input required disabled={busy} autoComplete="one-time-code" value={proof.code}
                 onChange={event => setProof({...proof, code: event.target.value})}/></label>
             </>}
-            {reset && canUseKey && <button type="button" className="button secondary mb-3" disabled={busy}
+            {canUseKey && <button type="button" className="button secondary mb-3" disabled={busy}
               onClick={()=>{setWithPassword(byKey);setProof({...blankProof,new_password:proof.new_password});setFormError('');}}>
               {byKey?'Использовать пароль и 2FA':'Использовать ключ доступа'}</button>}
           </>}

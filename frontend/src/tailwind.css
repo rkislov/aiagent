@@ -22,6 +22,8 @@
 @import "./auto-model-settings.css";
 @import "./auto-routing.css";
 @import "./model-center.css";
+@import "./user-models.css";
+@import "./admin-confirmation.css";
 @import "./private-history.css";
 @import "./presentation-profile.css";
 @source "./**/*.{jsx,js}";

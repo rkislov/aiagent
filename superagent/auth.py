@@ -420,47 +420,54 @@ class Auth:
                     raise ValueError('Неверный пароль администратора. Проверьте поле «Ваш пароль» или используйте ключ доступа.') from None
                 except InvalidSecondFactor:
                     raise ValueError('Код администратора неверен или уже использован. Введите новый код 2FA или резервный код.') from None
-            proof=self.reauthenticate(actor,password,code)
-            with self.connect() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if not db.execute('SELECT 1 FROM users u JOIN sessions s ON s.user=u.id WHERE u.id=? AND u.admin=1 AND u.disabled=0 AND s.token=? AND s.expires>?',(actor,proof,time.time())).fetchone():raise PermissionError('Права администратора изменились')
-                row=db.execute('SELECT id,admin,disabled,hash FROM users WHERE username=?',(target,)).fetchone()
-                if not row:raise ValueError('Пользователь не найден')
-                uid,admin,disabled,password_hash=row
-                if password_hash == DIRECTORY_HASH and action == 'promote':
-                    raise ValueError('Паролем управляет каталог. Для администрирования используйте локальную учётную запись.')
-                if uid==actor and action in ('block','demote'):raise ValueError('Блокировка и снятие собственной роли запрещены')
-                if admin and not disabled and action in ('block','demote') and db.execute('SELECT count(*) FROM users WHERE admin=1 AND disabled=0').fetchone()[0]<=1:raise ValueError('Нельзя отключить последнего администратора')
-                db.execute('DELETE FROM sessions WHERE token=?',(proof,))
-                if action in ('block','unblock'):db.execute('UPDATE users SET disabled=? WHERE id=?',(int(action=='block'),uid))
-                elif action in ('promote','demote'):db.execute('UPDATE users SET admin=? WHERE id=?',(int(action=='promote'),uid))
-                db.execute('DELETE FROM sessions WHERE user=?',(uid,))
-                if action in ('block', 'revoke_sessions'):
-                    self.revoke_client_access(db, uid)
-                self.security_event(db,actor,uid,'admin_'+action)
-                return uid
+            check = (self.verified_action(actor, session, password, code) if session is not None
+                     else self._password_proof(actor, password, code))
+            with check as db:
+                return self.apply_user_action(db, actor, target, action)
 
-    def reset_two_factor(self, actor, target, password, code):
-        with self.lock:
-            with self.connect() as db:
-                if not db.execute('SELECT 1 FROM users WHERE id=? AND admin=1 AND disabled=0',(actor,)).fetchone():
-                    raise PermissionError('Только администратор')
-                victim = db.execute('SELECT id FROM users WHERE username=?',(target,)).fetchone()
-                if not victim: raise ValueError('Пользователь не найден')
-                if victim[0] == actor: raise ValueError('Сброс собственной 2FA через администратора запрещён')
-            proof = self.reauthenticate(actor,password,code)
-            with self.connect() as db:
-                db.execute('BEGIN IMMEDIATE')
-                if not db.execute('SELECT 1 FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.user=? AND u.admin=1 AND u.disabled=0 AND s.expires>?',(proof,actor,time.time())).fetchone():
-                    raise ValueError('Повторите проверку личности')
-                db.execute('DELETE FROM sessions WHERE token=?',(proof,))
-                db.execute('UPDATE users SET totp=?,enrolled=0,last_step=-1 WHERE id=?',(pyotp.random_base32(),victim[0]))
-                db.execute('DELETE FROM sessions WHERE user=?',(victim[0],))
-                db.execute('DELETE FROM recovery WHERE user=?',(victim[0],))
-                db.execute('DELETE FROM attempts WHERE key=?',('totp:'+victim[0],))
-                self.revoke_client_access(db, victim[0], passkeys=True)
-                self.security_event(db,actor,victim[0],'two_factor_reset')
-                return victim[0]
+    def user_action_target(self, db, actor, target, action):
+        self.groups.require_admin(db, actor)
+        if action not in ('block', 'unblock', 'promote', 'demote', 'reset_2fa', 'revoke_sessions'):
+            raise ValueError('Неизвестное действие')
+        row = db.execute('SELECT id,admin,disabled,hash FROM users WHERE username=?', (target,)).fetchone()
+        if not row:
+            raise ValueError('Пользователь не найден')
+        uid, admin, disabled, password_hash = row
+        if password_hash == DIRECTORY_HASH and action == 'promote':
+            raise ValueError('Паролем управляет каталог. Для администрирования используйте локальную учётную запись.')
+        if uid == actor and action == 'reset_2fa':
+            raise ValueError('Сброс собственной 2FA через администратора запрещён')
+        if uid == actor and action in ('block', 'demote'):
+            raise ValueError('Блокировка и снятие собственной роли запрещены')
+        if admin and not disabled and action in ('block', 'demote'):
+            if db.execute('SELECT count(*) FROM users WHERE admin=1 AND disabled=0').fetchone()[0] <= 1:
+                raise ValueError('Нельзя отключить последнего администратора')
+        return uid
+
+    def apply_user_action(self, db, actor, target, action):
+        """Apply within the transaction that verified the administrator's proof."""
+        uid = self.user_action_target(db, actor, target, action)
+        if action in ('block', 'unblock'):
+            db.execute('UPDATE users SET disabled=? WHERE id=?', (int(action == 'block'), uid))
+        elif action in ('promote', 'demote'):
+            db.execute('UPDATE users SET admin=? WHERE id=?', (int(action == 'promote'), uid))
+        elif action == 'reset_2fa':
+            db.execute('UPDATE users SET totp=?,enrolled=0,last_step=-1 WHERE id=?', (pyotp.random_base32(), uid))
+            db.execute('DELETE FROM recovery WHERE user=?', (uid,))
+            db.execute('DELETE FROM attempts WHERE key=?', ('totp:' + uid,))
+        db.execute('DELETE FROM sessions WHERE user=?', (uid,))
+        if action in ('block', 'revoke_sessions', 'reset_2fa'):
+            self.revoke_client_access(db, uid, passkeys=action == 'reset_2fa')
+        self.security_event(db, actor, uid, 'two_factor_reset' if action == 'reset_2fa' else 'admin_' + action)
+        return uid
+
+    def reset_two_factor(self, actor, target, password, code, *, session=None):
+        with self.connect() as db:
+            self.user_action_target(db, actor, target, 'reset_2fa')
+        check = (self.verified_action(actor, session, password, code) if session is not None
+                 else self._password_proof(actor, password, code))
+        with check as db:
+            return self.apply_user_action(db, actor, target, 'reset_2fa')
 
     def local_reset(self, username, password=None, *, reset_2fa=False, admin_only=False):
         """Only the local ownership-checked CLI calls this recovery operation."""

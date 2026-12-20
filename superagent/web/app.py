@@ -467,7 +467,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             response = await call_next(request)
         finally:
             if context_token is not None: current_service.reset(context_token)
-        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens', '/api/privacy/', '/api/users/')):
+        if client_api or path=='/' or path.startswith(('/api/auth/', '/api/passkeys', '/api/access-tokens', '/api/privacy/', '/api/users/', '/api/admin/')):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -496,6 +496,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return JSONResponse({'detail': 'Некорректные данные приватного запроса.'}, status_code=422)
         if request.url.path.startswith('/api/users/reset-password/'):
             return JSONResponse({'detail': 'Проверьте логин и новый пароль пользователя (12–256 символов).'}, status_code=422)
+        if request.url.path.startswith(('/api/admin/', '/api/users/manage/passkey/')):
+            return JSONResponse({'detail': 'Проверьте параметры подтверждения.'}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
     @app.exception_handler(VersionConflict)
@@ -515,8 +517,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     async def provider_error(request,exc):
         return JSONResponse({'detail':service.audit.redact(str(exc))},status_code=400)
 
-    def require_admin(request):
-        if auth is None or not getattr(request.state,'user',{}).get('admin'):raise HTTPException(403,'Только администратор')
+    from superagent.web.admin_confirmation import register_admin_confirmation
+    require_admin_role, require_admin = register_admin_confirmation(app, auth, owner.config.web_hosts)
 
 
     from superagent.web.notifications import register_notifications
@@ -573,8 +575,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post('/api/users/reset-2fa')
     def reset_two_factor(request: Request, draft: dict):
-        require_admin(request)
-        uid = auth.reset_two_factor(request.state.user['id'],draft.get('username',''),draft.get('password',''),draft.get('code',''))
+        require_admin_role(request)  # Password + 2FA alternative to /users/manage/passkey.
+        uid = auth.reset_two_factor(request.state.user['id'],draft.get('username',''),draft.get('password',''),draft.get('code',''),
+                                    session=request.cookies.get('session',''))
         revoke_streams(uid)
         return {'ok':True}
 
@@ -615,7 +618,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post('/api/users/manage')
     def manage_user(request: Request,draft: dict):
-        require_admin(request)
+        require_admin_role(request)  # These actions always verify the admin in the write transaction.
         uid=auth.manage_user(request.state.user['id'],draft.get('username',''),draft.get('action',''),
                              draft.get('password',''),draft.get('code',''),new_password=draft.get('new_password'),
                              session=request.cookies.get('session',''))
@@ -1047,9 +1050,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def save_settings(draft: dict, request: Request):
         from superagent.settings import update
         providers = draft.get('providers')
-        if auth and isinstance(providers, dict) and any(
+        # Administrator providers also populate the shared model catalogue.
+        if auth and isinstance(providers, dict) and (request.state.user.get('admin') or any(
             isinstance(p, dict) and (p.get('privacy_model') is not None or p.get('routing')) for p in providers.values()
-        ):
+        )):
             require_admin(request)
         with registry_lock:
             return update(service, draft)
@@ -1226,8 +1230,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         return JSONResponse({'models': models, 'save_ticket':ticket}, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/providers/models/save')
-    def persist_discovered_models(draft: dict):
+    def persist_discovered_models(draft: dict, request: Request):
         from superagent.gateway.model_lists import save_models
+        if auth and request.state.user.get('admin'):
+            require_admin(request)
         ticket = draft.get('ticket')
         if not isinstance(ticket,str): raise ValueError('Некорректный запрос сохранения')
         with registry_lock:

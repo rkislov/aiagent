@@ -104,7 +104,20 @@ export async function readJson(response, validate) {
 const validJob = data => typeof data?.run_id === 'string' && /^[a-zA-Z0-9_-]+$/.test(data.run_id);
 
 export async function api(path, options = {}, validate) {
-  const response = await request(path, options);
+  let response = await request(path, options);
+  if (response.status === 428 && response.headers.get('X-Aiagent-Confirm') === 'admin'
+      && ['POST','PUT','PATCH','DELETE'].includes(options.method)) {
+    checkRedirect(response);
+    const challenge = await response.json().catch(() => null);
+    if (!/^[a-f0-9]{64}$/.test(challenge?.confirmation?.binding)) throw unexpectedResponse(response);
+    const {confirmAdmin} = await import('./AdminConfirmation.jsx');
+    const verify = async proof => readJson(await request('/admin/confirm', {
+      method:'POST', body:JSON.stringify(proof), signal:options.signal, cache:'no-store',
+    }));
+    const ticket = await confirmAdmin(challenge.confirmation, verify, options.signal);
+    // Exactly one replay of the unchanged, explicitly gated request.
+    response = await request(path, {...options, headers:{...options.headers, 'X-Aiagent-Admin-Ticket':ticket}});
+  }
   return readJson(response, path === '/privacy/runs' ? validJob : validate);
 }
 

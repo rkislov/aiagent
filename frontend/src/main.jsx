@@ -109,7 +109,7 @@ function savedNavigationMode(key = navigationKey, fallback = 'rail') {
   return fallback;
 }
 
-function App({accountMenu}) {
+function App({renderAccountMenu}) {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [automation, setAutomation] = useState(null);
   const [automationPreset, setAutomationPreset] = useState(null);
@@ -1049,6 +1049,10 @@ function App({accountMenu}) {
       return false;
     }
     const turnRoute=queuedId ? outbox.items.find(item=>item.id===queuedId)?.routing : routing;
+    if (!turnRoute && !quickAction && policy?.models && !policy.models.includes(agent.model)) {
+      reportError(Error('Модель этого диалога больше не доступна. Выберите другую модель или смените агента.'));
+      return false;
+    }
     const imported = !editor && !queuedId && !legalPractice && !quickAction && clientDraft;
     const task = text;
     if (imported) {
@@ -1288,13 +1292,17 @@ function App({accountMenu}) {
   }
   const dialogTitle = sessions.find(item => item.id === session)?.title ||
     messages.find(message => message.role === 'user' && !message.private)?.text.split('\n')[0];
+  const pinnedModels = routing ? null : policy?.models;
   const chatAgents = useMemo(() => {
-    // Keep the runnable roster as the source of truth, even for an administrator.
+    // Shared agents take the chat model. A personal agent uses its own model in manual mode.
     const shared = new Map((workspace.shared_agents || []).map(row=>[row.id,row.original_name]));
-    return workspace.agents.map(item => ({...item, display_name:display(item.name), alias:shared.get(item.name)}));
-  }, [workspace.agents, workspace.shared_agents]);
-  const availableAgents = useMemo(() => developer
-    ? [developer, ...chatAgents.filter(item => item.name !== developer.name)] : chatAgents, [developer,chatAgents]);
+    return workspace.agents.filter(item => !pinnedModels || (pinnedModels.length &&
+      (item.name.startsWith('shared_') || pinnedModels.includes(item.model))))
+      .map(item => ({...item, display_name:display(item.name), alias:shared.get(item.name)}));
+  }, [workspace.agents, workspace.shared_agents, pinnedModels]);
+  const availableAgents = useMemo(() => developer && (!policy?.models || policy.models.includes(developer.model))
+    ? [developer, ...chatAgents.filter(item => item.name !== developer.name)] : chatAgents, [developer,chatAgents,policy?.models]);
+  const accountMenu = renderAccountMenu(() => selectPage('users'), busy);
   const chatAgentName = chatMode ? connected : agentName;
   const exchangeAccess = chatAgentName ? workspace.exchange_access?.[chatAgentName] || [] : null;
   const teamAgents = useMemo(() => chatAgents.filter(item => !item.model.startsWith('demo:')), [chatAgents]);
@@ -1355,7 +1363,7 @@ function App({accountMenu}) {
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
       {page === 'releases' && workspace.current_user?.admin && <Releases api={api} onConnections={() => navigate('connections')}/>}
       {page === 'model-center' && workspace.current_user?.admin && <ModelCenter api={api} onChange={refresh} onConnections={()=>navigate('connections')}/>}
-      {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
+      {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError} refresh={refresh}/></div>}
       {page === 'connections' && <Connections exchangeSetup={automationPreset?.kind==='exchange'?automationPreset.source:null} privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
         <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates,reasoning:effort?.request}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
@@ -1521,4 +1529,4 @@ const sourceEnd = query.get('end') || '';
 const sourceLink = /^[a-f0-9]{32}$/.test(sourceFile) && /^[1-9][0-9]{0,4}$/.test(sourceIndex);
 createRoot(document.getElementById('root')).render(<Login>{accountMenu => sourceLink
   ? <SourceFragment file={sourceFile} index={sourceIndex} end={/^[1-9][0-9]{0,4}$/.test(sourceEnd) ? sourceEnd : ''}/>
-  : <App accountMenu={accountMenu}/>}</Login>);
+  : <App renderAccountMenu={accountMenu}/>}</Login>);
