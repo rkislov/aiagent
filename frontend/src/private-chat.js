@@ -1,3 +1,4 @@
+import {unpack as nerWeights} from './ner-model.js';
 import {strFromU8, unzipSync} from 'fflate';
 import {clientRequest} from '../../extensions/desktop-client/src/api.mjs';
 import {readPrivateText} from './private-text.js';
@@ -114,7 +115,7 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the pinned private model gets originals. Never pass the draft to analysis.
-export async function privateChat({api, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat({api, usePublishedNer=false, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   if (pinned) {
     files = await pinned.open(signal);
@@ -181,9 +182,13 @@ export async function privateChat({api, run, task, files, pinned, previousDeck, 
     if (isDocument) blocks.set(text,data.entities);
     return data.entities;
   } : undefined;
-  const redactor = localOnly ? 'aiagent NER' : 'aiagent NER + ' + (settings.model || settings.localModel || 'браузер');
+  // Snapshot one version per request, including all chunks of all attachments.
+  const release = usePublishedNer ? await api('/privacy/ner', {signal,cache:'no-store'}) : null;
+  const ner = usePublishedNer ? nerWeights(release) : undefined;
+  const name = 'aiagent NER' + (release?.weights ? ' v'+release.revision : '');
+  const redactor = localOnly ? name : name + ' + ' + (settings.model || settings.localModel || 'браузер');
   const prepared = await prepareParts({
-    request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
+    request,settings,ner,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
   });
   const {draft}=prepared;

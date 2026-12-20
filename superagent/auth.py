@@ -62,6 +62,9 @@ class Auth:
             from .core.model_policy import create_tables as create_policy_tables
             create_team_tables(db)
             create_policy_tables(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS ner_releases(
+                id INTEGER PRIMARY KEY, format INTEGER NOT NULL, created REAL NOT NULL,
+                source INTEGER, weights TEXT, summary TEXT NOT NULL)""")
             db.execute('''CREATE TABLE IF NOT EXISTS shared_prompts(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 version INTEGER NOT NULL, revision TEXT NOT NULL, snapshot TEXT NOT NULL)''')

@@ -22,6 +22,7 @@
 @import "./auto-model-settings.css";
 @import "./auto-routing.css";
 @import "./model-center.css";
+@import "./ner-studio.css";
 @import "./user-models.css";
 @import "./users-table.css";
 @import "./admin-confirmation.css";

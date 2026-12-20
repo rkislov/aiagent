@@ -137,7 +137,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
       const prompt=privacy?[task,...docs]:text+docs.join('');
       let answer, restoration, protectedValues, deck;
       if(privacy){
-        const result=await privateChat({api,run,task,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
+        const result=await privateChat({usePublishedNer:true,api,run,task,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           previousDeck:files.length ? undefined : history.at(-1)?.deck,
           protectedValues:[...new Set(history.slice(-20).flatMap(turn=>turn.protectedValues))],
           onProtectedValues:values=>{protectedValues=values;},

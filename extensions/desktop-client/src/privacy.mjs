@@ -106,10 +106,10 @@ export function maskSlice(text, entries, tokenFor, limit = text.length) {
   return {value:result + text.slice(cursor, limit), consumed:Math.max(cursor, limit)};
 }
 
-export function collectRuleValues(field, values) {
+export function collectRuleValues(field, values, ner) {
   // Local classifier supplements deterministic rules and the selected redactor.
   // Never weaken a match made by either of them.
-  for (const item of detectPrivateEntities(field)) {
+  for (const item of detectPrivateEntities(field, ner)) {
     const key = item.value.toLowerCase();
     if (!values.has(key)) values.set(key, item);
   }
@@ -168,11 +168,11 @@ export function createMaskTable() {
   };
 }
 
-export function createDraft(task, document, detected = [], unmatched = 0) {
+export function createDraft(task, document, detected = [], unmatched = 0, ner) {
   if (/\[\[AIA-/i.test(task + document)) throw new Error('Откройте текст без меток другого сеанса.');
   const values = new Map();
   for (const {kind, value} of detected) values.set(value.toLowerCase(), {kind, value});
-  for (const field of [task, document]) collectRuleValues(field, values);
+  for (const field of [task, document]) collectRuleValues(field, values, ner);
   const table = createMaskTable();
   const {tokenFor, known, replacements} = table;
   if (values.size > 2500) throw new Error('В документе слишком много замен для одной проверки. Разделите его на части.');
@@ -237,7 +237,7 @@ export async function localDetector(request, settings, signal) {
 }
 
 export async function prepare(request, settings, {
-  task, document = '', linkTargets = [], protectedValues = [], allowTextOnly = false, trustedFirst = false,
+  task, document = '', linkTargets = [], protectedValues = [], allowTextOnly = false, trustedFirst = false, ner,
 }, signal, progress, detect) {
   if (!task.trim() || (!document.trim() && (!allowTextOnly || document))) throw new Error('Добавьте документ и укажите задачу.');
   if (!document && task.length > 100_000) throw new Error('Сообщение превышает 100 000 знаков.');
@@ -255,7 +255,7 @@ export async function prepare(request, settings, {
   // The final draft always combines model annotations and the built-in rules.
   let prompt = task, body = document;
   if (!trustedFirst) {
-    const known = createDraft(task, document, entities);
+    const known = createDraft(task, document, entities, 0, ner);
     known.payload();
     const preview = known.preview();
     prompt = annotationText(preview.task);
@@ -285,5 +285,5 @@ export async function prepare(request, settings, {
       }
     }
   }
-  return createDraft(task, document, entities, unmatched);
+  return createDraft(task, document, entities, unmatched, ner);
 }

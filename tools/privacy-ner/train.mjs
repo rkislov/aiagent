@@ -5,7 +5,8 @@ import {classes,candidates,posterior,infer} from '../../extensions/desktop-clien
 function load(path) {
   return readFileSync(path,'utf8').trim().split(/\r?\n/).map((line,i)=>{
     try{
-      const {text,entities}=JSON.parse(line);
+      const {text,entities,test=false}=JSON.parse(line);
+      if (typeof test!=='boolean') throw Error();
       if (typeof text!=='string'||!text.trim()||!Array.isArray(entities)) throw Error();
       const labels=new Map();
       for (const {kind,value,start} of entities) {
@@ -15,14 +16,14 @@ function load(path) {
             (start==null&&text.indexOf(value,pos+1)>=0)) throw Error();
         labels.set(pos,{kind,value});
       }
-      return {text,labels};
+      return {text,labels,test};
     } catch {throw Error('Некорректная разметка JSONL, строка '+(i+1));}
   });
 }
 
 const [trainFile,testFile,output]=process.argv.slice(2);
 if (!trainFile || !testFile || !output) throw Error('Usage: node train.mjs train.jsonl test.jsonl weights.mjs');
-const training=load(trainFile), testing=load(testFile);
+const training=load(trainFile).filter(row=>!row.test), testing=load(testFile);
 const samples=[], seen=new Set(), totals=classes.map(()=>0);
 let uncovered=0;
 for(const {text,labels} of training){

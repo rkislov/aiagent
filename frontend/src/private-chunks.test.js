@@ -267,3 +267,26 @@ test('local only mode uses the embedded detector without a redaction request',as
   assert.match(result.text,/Компания Ветер/);
   assert.match(result.text,/Ледяное Море/);
 });
+
+test('one NER revision covers all parts and restores fine-tuned names after analysis',async()=>{
+  const {fineTune}=await import('./ner-model.js');
+  const text='Встречу организовала Лидия Громова.';
+  const entities=[{start:text.indexOf('Лидия'),value:'Лидия Громова',kind:'PERSON'}];
+  const {payload}=await fineTune([{text,entities,reviewed:true}],[],{format:1,revision:0,weights:null});
+  for(const gap of ['','Материал. '.repeat(13000)]){
+    const {opts,analysis}=fixture(text+' '+gap+text);
+    const api=opts.api;
+    let reads=0;
+    opts.api=async(path,options)=>{
+      if(path!=='/privacy/ner')return api(path,options);
+      assert.equal(options.cache,'no-store');
+      reads++;
+      return payload;
+    };
+    const result=await privateChat({...opts,usePublishedNer:true});
+    assert.equal(reads,1);
+    assert.ok(analysis.length>=(gap?2:1));
+    assert.doesNotMatch(analysis.join(' '),/Лидия|Громова/);
+    assert.match(result.text,/Лидия Громова/);
+  }
+});

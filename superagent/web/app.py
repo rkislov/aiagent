@@ -495,7 +495,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             return JSONResponse({'detail': 'Некорректные данные приватного запроса.'}, status_code=422)
         if request.url.path.startswith('/api/users/reset-password/'):
             return JSONResponse({'detail': 'Проверьте логин и новый пароль пользователя (12–256 символов).'}, status_code=422)
-        if request.url.path.startswith(('/api/admin/', '/api/users/manage/passkey/')):
+        if request.url.path.startswith(('/api/admin/', '/api/users/manage/passkey/', '/api/model-center/ner')):
             return JSONResponse({'detail': 'Проверьте параметры подтверждения.'}, status_code=422)
         return await request_validation_exception_handler(request, exc)
 
@@ -668,6 +668,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.model_center import register_center, workspace_policy
     from superagent.web.privacy import verify_masked
     register_center(app, service, auth, require_admin, tests_lock)
+    from superagent.web.ner import register_ner
+    register_ner(app, service, auth, require_admin)
 
     @app.exception_handler(model_policy.PolicyDenied)
     async def policy_denied(request, exc):

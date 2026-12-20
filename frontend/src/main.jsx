@@ -150,6 +150,7 @@ function App({renderAccountMenu}) {
   const [resultPanel,setResultPanel]=useState(null);
   const quoteRef=useRef(null), previewTrigger=useRef(null);
   const editorGuard=useRef(null);
+  const nerGuard=useRef(null);
   const allowCloseEditor=()=>!editorGuard.current||editorGuard.current();
   function openPreview(result){
     if(!allowCloseEditor())return;
@@ -469,6 +470,7 @@ function App({renderAccountMenu}) {
   function navigate(value, preset = null) {
     if (activeRun.current?.private && value !== 'chat') return;
     if (busy && value !== 'operations' && value !== 'chat') return;
+    if(value!=='model-center' && nerGuard.current && !nerGuard.current())return;
     if(value!=='chat'&&!allowCloseEditor())return;
     setAutomationPreset(preset);
     setPage(value);
@@ -1008,7 +1010,7 @@ function App({renderAccountMenu}) {
       text: task + (privateFiles.length ? '\n\n' + privateFiles.map(file => file.name).join(', ') : '')};
     setMessages(current => [...current, question]);
     try {
-      const result = await privateChat({
+      const result = await privateChat({usePublishedNer:true,
         api, run, task, reasoning:effort?.request, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
         previousDeck: lastPrivateTurn.current?.selection === privateFiles && messages.at(-1)?.private &&
           messages.at(-2)?.localOnly === localOnly ? messages.at(-1).deck : undefined,
@@ -1362,7 +1364,7 @@ function App({renderAccountMenu}) {
         preset={automationPreset?.kind === 'folder' ? automationPreset : null}/>}
       {page === 'notifications' && <EmailNotifications api={api} admin={!!workspace.current_user?.admin} reportError={reportError} notify={notify}/>}
       {page === 'releases' && workspace.current_user?.admin && <Releases api={api} onConnections={() => navigate('connections')}/>}
-      {page === 'model-center' && workspace.current_user?.admin && <ModelCenter api={api} onChange={refresh} onConnections={()=>navigate('connections')}/>}
+      {page === 'model-center' && workspace.current_user?.admin && <ModelCenter api={api} nerGuard={nerGuard} onChange={refresh} onConnections={()=>navigate('connections')}/>}
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError} refresh={refresh}/></div>}
       {page === 'connections' && <Connections exchangeSetup={automationPreset?.kind==='exchange'?automationPreset.source:null} privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>

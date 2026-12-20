@@ -39,10 +39,10 @@ function slices(fields) {
 
 // Also guard the seam with the next text slice. Individual redaction blocks
 // overlap by 400 code points, covering the redactor's 350-character entities.
-async function inspect(field, tail, detect, values, signal, progress) {
+async function inspect(field, tail, detect, values, signal, progress, ner) {
   const sample=field+tail;
   if (/\[\[AIA-/i.test(sample)) throw stale();
-  collectRuleValues(sample,values);
+  collectRuleValues(sample,values,ner);
   for (const match of sample.matchAll(/(?:https?:\/\/|mailto:)[^\s<>"\x60]+/gi)) {
     if (match.index>=field.length) break;
     const value=match[0].replace(/\)$/,'');
@@ -135,9 +135,9 @@ function addMasked(parts, text) {
 
 // Inspect all source data before the first analysis call. In particular a
 // detection near the end also protects earlier occurrences and the question.
-export async function prepareParts({request,settings,task,fields,links,protectedValues,localOnly,detect,signal,progress,output=''}) {
+export async function prepareParts({request,settings,task,fields,links,protectedValues,localOnly,detect,signal,progress,ner,output=''}) {
   if (!fields.length) {
-    const draft=await prepare(request, settings, {task,protectedValues,allowTextOnly:true,trustedFirst:!localOnly},
+    const draft=await prepare(request, settings, {task,protectedValues,ner,allowTextOnly:true,trustedFirst:!localOnly},
       signal,progress,localOnly?async()=>[]:detect);
     if (draft.preview().unmatched) throw mismatch();
     return {draft,message:output+draft.payload().message};
@@ -149,7 +149,7 @@ export async function prepareParts({request,settings,task,fields,links,protected
   for (const value of protectedValues) if (value.length>=2) values.set(value.toLowerCase(),{kind:'PRIVATE',value});
   for (const value of links) if (value.length>=2) values.set(value.toLowerCase(),{kind:'INTERNAL',value});
   const redactor=localOnly?null:detect||await localDetector(request,settings,signal);
-  await inspect(task,'',redactor,values,signal,()=>progress('Задача'));
+  await inspect(task,'',redactor,values,signal,()=>progress('Задача'),ner);
   let lastYield=Date.now();
   for (let i=0;i<raw.length;i++) {
     signal.throwIfAborted();
@@ -157,7 +157,7 @@ export async function prepareParts({request,settings,task,fields,links,protected
     progress(label);
     await inspect(raw[i],raw[i+1]?.slice(0,16_800)||'',redactor,values,signal,(offset,length)=>{
       if (length>5200) progress(label+' · фрагмент '+(offset/4800+1)+' из '+Math.ceil((length-400)/4800));
-    });
+    },ner);
     if (Date.now()-lastYield>40) {await yieldUI();lastYield=Date.now();}
   }
   signal.throwIfAborted();

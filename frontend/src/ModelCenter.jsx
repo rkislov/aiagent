@@ -1,10 +1,11 @@
+import NerStudio from './NerStudio';
 import React, {useEffect, useState} from 'react';
 import {Activity, Check, ChevronDown, CircleAlert, Coins, Cpu, Database,
   KeyRound, Plug, Radio, RefreshCw, Search, ShieldCheck, Trash2, TriangleAlert, Wallet} from 'lucide-react';
 import Progress from './Progress';
 import {allowedModels, modeLabels, modelHealth, overview, parseDollars} from './model-center.js';
 
-const tabs = [['overview', 'Обзор', Activity], ['policies', 'Политики', KeyRound], ['cost', 'Расходы', Wallet]];
+const tabs = [['overview', 'Обзор', Activity], ['policies', 'Политики', KeyRound], ['cost', 'Расходы', Wallet], ['ner', 'Обезличивание', ShieldCheck]];
 const health = {healthy:'Без ошибок', warning:'Есть ошибки', paused:'На паузе', manual:'Вручную', idle:'Нет вызовов'};
 const scopes = {all:'Все пользователи', group:'Группа', user:'Пользователь', project:'Проект'};
 const count = n => n.toLocaleString('ru-RU');
@@ -387,7 +388,7 @@ function Costs({users, ...props}) {
   </div>;
 }
 
-export default function ModelCenter({api, onChange, onConnections}) {
+export default function ModelCenter({api, onChange, onConnections, nerGuard}) {
   const [tab, setTab] = useState('overview');
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -423,6 +424,7 @@ export default function ModelCenter({api, onChange, onConnections}) {
         {tabs.map(([id, label, Icon]) => <button type="button" key={id} disabled={saving} className="mc-line"
           aria-pressed={tab === id} onClick={() => setTab(id)}><Icon size={15}/>{label}</button>)}
       </nav>
+      <NerStudio active={tab==='ner'} {...{api,execute,saving,revision,nerGuard}}/>
       {pending && !data && <Progress label="Загружаются модели"/>}
       {error && <p role="alert">Не удалось обновить центр моделей. {error}</p>}
       {syncError && <p role="alert">{syncError}</p>}
