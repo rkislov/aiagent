@@ -3,6 +3,8 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./document-diff.css";
 @import "./composer-tools.css";
+@import "./chat-controls.css";
+@import "./answer-actions.css";
 @import "./agent-picker.css";
 @import "./chat-folder-picker.css";
 @import "./folder-question.css";

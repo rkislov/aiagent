@@ -1,0 +1,81 @@
+.answer-actions {
+  container:answer-actions / inline-size;
+  display:flex;
+  flex-wrap:wrap;
+  gap:7px;
+  margin-top:12px;
+  --answer-hit:33px;
+}
+.answer-action-group {
+  display:inline-flex;
+  align-items:center;
+  max-width:100%;
+  padding:3px;
+  gap:2px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:color-mix(in srgb,var(--surface) 80%,transparent);
+  box-shadow:0 2px 6px #10192c08;
+}
+.answer-divider {
+  height:16px;
+  width:1px;
+  background:var(--border);
+  margin-inline:4px;
+}
+.answer-action-group :is(button,a) {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:var(--answer-hit);
+  min-height:var(--answer-hit);
+  border-radius:10px;
+  padding:0;
+  color:var(--muted);
+  line-height:1;
+  white-space:nowrap;
+}
+.answer-action-group a {
+  padding-inline:9px;
+  gap:5px;
+  font-size:12px;
+  font-weight:600;
+  color:var(--text);
+}
+.answer-action-group svg {flex:none;stroke-width:1.85}
+.answer-action-group .answer-word {--file-tone:color-mix(in srgb,#3385ff 70%,var(--text))}
+.answer-action-group .answer-pdf {--file-tone:color-mix(in srgb,#e46262 70%,var(--text))}
+.answer-action-group a svg {color:var(--file-tone)}
+.answer-action-group .answer-word[data-report=true] {
+  background:color-mix(in srgb,var(--file-tone) 11%,var(--surface));
+}
+.answer-report-label + .answer-format {display:none}
+.answer-action-group :is(button:enabled,a):is(:hover,:focus-visible),
+.answer-action-group [aria-pressed=true] {
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 10%,var(--surface));
+}
+.answer-action-group :is(button,a):focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:-2px;
+}
+.answer-action-group [aria-pressed=true] {
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 28%,transparent);
+}
+.answer-action-group [aria-pressed=true] svg {fill:color-mix(in srgb,currentColor 18%,transparent)}
+@media (prefers-reduced-motion:no-preference) {
+  .answer-action-group :is(button,a) {transition:background-color .15s,color .15s,transform .15s}
+  .answer-action-group :is(button:enabled,a):active {transform:scale(.94)}
+}
+@media (pointer:coarse) {
+  .answer-actions {--answer-hit:44px}
+}
+@container answer-actions (max-width:610px) {
+  .answer-report-label {display:none}
+  .answer-report-label + .answer-format {display:inline}
+}
+@container answer-actions (max-width:265px) {
+  .answer-action-group {flex-wrap:wrap}
+  .answer-divider {display:none}
+  .answer-action-group a {padding-inline:6px}
+}

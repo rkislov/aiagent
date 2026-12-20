@@ -23,7 +23,7 @@ import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
 import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
-import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
+import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole,LoaderCircle} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB,
   imagePreviewUrl, isImageFile, libraryIndex, stageFile} from './officeUpload';
 import {defaultWordReport, mergeAttachments, privateCompatible, splitAttachments} from './chat-documents';
@@ -35,6 +35,7 @@ const dictationStatus = {
  starting:'Подключаю микрофон…',
  listening:'Диктовка идёт',
  stopping:'Завершаю распознавание…',
+ sending:'Завершаю диктовку и отправляю…',
 };
 
 const noFiles = [];
@@ -146,6 +147,7 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
  const [contractAgent,setContractAgent]=useState(''),[annexAgent,setAnnexAgent]=useState('');
  const [voice,setVoice]=useState('idle'),[preview,setPreview]=useState('');
+ const sendAfterVoice=useRef(false);
  const picker=useRef(null),filePicker=useRef(null),recognition=useRef(null),lifetime=useRef(null);
  const audioPicker=useRef(null), audioRun=useRef(null);
  const privateAudio=useRef(privateMode);
@@ -248,11 +250,13 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    controller.abort();
    audioRun.current?.abort();
    clearRecordings();
+   sendAfterVoice.current=false;
    recognition.current?.dispose();
    recognition.current=null;
   };
  },[clearRecordings]);
  function cancelDictation(){
+  sendAfterVoice.current=false;
   if(!recognition.current)return;
   recognition.current.dispose();
   recognition.current=null;
@@ -260,7 +264,7 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
   setPreview('');
  }
  useEffect(()=>{if(!allowTeam)setTeam(false);},[allowTeam]);
- useEffect(()=>{if(busy)cancelDictation();},[busy]);
+ useEffect(()=>{if(busy||privateMode||temporary)cancelDictation();},[busy,privateMode,temporary]);
  useEffect(()=>watchPromptWidth(messageField.current),[]);
  useLayoutEffect(()=>{
   const field=messageField.current;
@@ -392,16 +396,22 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
   };
  },[dropArea,busy,loading]);
  function microphone(){
-  if(recognition.current){recognition.current.stop();return;}
+  if(recognition.current){
+   recognition.current.stop();
+   messageField.current?.focus({preventScroll:true});
+   return;
+  }
   const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!Recognition){reportError(Error('Голосовой ввод недоступен в этом браузере. Откройте aiagent в Chrome с поддержкой распознавания речи.'));return;}
   try{
    recognition.current=createDictation(Recognition,{
     onState:state=>{setVoice(state);if(state==='idle')recognition.current=null;},
     onTranscript:(text,partial)=>{if(text)setInput(current=>appendDictation(current,text));setPreview(partial);},
+    onSend:()=>{sendAfterVoice.current=true;},
     onError:reportError,
    });
    recognition.current.start();
+   messageField.current?.focus({preventScroll:true});
   }catch(error){reportError(error);}
  }
  function sendWhileBusy(action){
@@ -414,9 +424,10 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
   if(assistant.pending)return;
   if(audioPending&&!busy){setShowAudioHint(true);return;}
   if(busy){sendWhileBusy(enqueue);return;}
+  if(dictating){recognition.current?.stop({send:true});return;}
   const query=slashQuery(input);
-  if(query!==null&&!busy&&!loading&&!dictating){showPrompts({query,replace:true});return;}
-  if(budget.blocked||privateBlocked||dictating||busy||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
+  if(query!==null&&!loading){showPrompts({query,replace:true});return;}
+  if(budget.blocked||privateBlocked||webBusy||loading||!agent||teamBlocked||(!input.trim()&&!images.length&&!files.length))return;
   const teamPlan=team?{contract_file_id:contract.id,contract_agent:contractAgent||null,annex_agent:annexAgent||null}:null;
   const prompt=makeDeck?outputDraft:input.trim();
   if(prompt.length>100000){
@@ -439,6 +450,18 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
   if(!privateMode)setOrdinaryFiles([]);
   setTranscripts([]);setImages([]);setWordReport(null);setContractId('');setTeam(false);
  }
+ // Submit from the render containing the final transcript, with the usual
+ // budget, attachment and model checks. Never send from a stale speech callback.
+ useLayoutEffect(()=>{
+  if(voice!=='idle'||!sendAfterVoice.current)return;
+  sendAfterVoice.current=false;
+  if(busy||privateMode||temporary)return;
+  if(!input.trim()&&!images.length&&!files.length){
+   reportError(Error('Речь не распознана. Сообщение не отправлено.'));
+   return;
+  }
+  void submit();
+ },[voice]);
  return <div className="composer-wrap">{dragging&&!busy&&!loading&&<div className="chat-file-drop" role="status"><Upload size={24} aria-hidden="true"/>Перетащите файлы в диалог</div>}<form className={'composer floating-tile rounded-2xl'+(privateMode?' private-composer':'')+(enqueue?' queue-composer':'')} onSubmit={submit}>
   {(privateMode||policyEmpty)&&<div className="privacy-hint" role="status"><LockKeyhole size={15}/>
     {privateMode&&(requiredPrivacy ? <b>{localOnly?'Только локально':'Обезличивание'} · по политике</b> :
@@ -591,14 +614,26 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
      title={requiredPrivacy?'Режим закреплён политикой':privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
      disabled={locked||requiredPrivacy} onClick={togglePrivacy}><LockKeyhole size={17}/><span>{localOnly?'Локально':'Приватно'}</span></button>
    {effort&&<ReasoningMenu control={effort} disabled={locked||dictating} onChange={setThinking} onSettings={onChooseModel}/>}
-   {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
+   {!privateMode&&<button type="button" className={'composer-tool voice-toggle'+(dictating?' recording':'')}
+     title={dictating?'Остановить и оставить текст для правки':'Голосовой ввод. Браузер может использовать сервис распознавания речи.'}
+     aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating}
+     disabled={busy||assistant.pending||loading||audioPending||voice==='stopping'||voice==='sending'} onClick={microphone}>
+     {dictating?<Square size={14} fill="currentColor"/>:<Mic size={18}/>}
+   </button>}
   </div><button type="button" className={'composer-model'+(routing?' is-auto':'')} title={routing ? routeTitle(routing) : agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
-    aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}>{routing?<RouteLabel policy={routing} switchedTo={switchedTo}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>
-   {busy?<button key="stop" type="button" className="send-button" aria-label={stopping?'Останавливаю запуск':'Остановить'} disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>:<button key="send" type="submit" className="send-button" aria-label="Отправить" title={audioPending?'Вставьте расшифровку в сообщение или уберите запись':undefined} disabled={assistant.pending||budget.blocked||privateBlocked||dictating||webBusy||loading||audioPending||teamBlocked||(!input.trim()&&!images.length&&!files.length)||!agent}><ArrowUp size={19}/></button>}
+    aria-haspopup="dialog" disabled={busy||assistant.pending||dictating} onClick={onChooseModel}>{routing?<RouteLabel policy={routing} switchedTo={switchedTo}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>
+   {busy?<button key="stop" type="button" className="send-button stop-button" aria-label={stopping?'Останавливаю запуск':'Остановить'}
+      disabled={stopping} onClick={event=>{event.preventDefault();stop();}}><Square size={15} fill="currentColor"/></button>
+    :<button key="send" type="submit" className="send-button" aria-label="Отправить" aria-busy={voice==='sending'}
+      aria-describedby={dictating?'dictation-status':undefined}
+      title={audioPending?'Вставьте расшифровку в сообщение или уберите запись':dictating?'Завершить диктовку и отправить · Enter':'Отправить · Enter'}
+      disabled={assistant.pending||budget.blocked||privateBlocked||voice==='sending'||webBusy||loading||audioPending||teamBlocked||(!dictating&&!input.trim()&&!images.length&&!files.length)||!agent}>
+      {voice==='sending'?<LoaderCircle size={20}/>:<ArrowUp size={21} strokeWidth={2.4}/>}
+    </button>}
   </div>{dictating&&<div className="voice-live" data-state={voice} role="status" id="dictation-status">
     <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/></span>
     <strong>{dictationStatus[voice]}</strong>
-    {voice==='listening'&&<span>Остановите микрофон, чтобы отредактировать текст.</span>}
+    {voice==='listening'&&<span>Нажмите стрелку или Enter для отправки, квадрат — для правки.</span>}
   </div>}{audioProgress?<AudioProgress key={audioProgress.index} progress={audioProgress}
     onStop={reason=>audioRun.current?.abort(reason)}/>:loading&&<div role="status">{fileProgress||'Подготовка вложений…'}</div>}
  </form>
@@ -612,6 +647,6 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
       ? 'Распознавание и обезличивание могут ошибаться. Сверьте имена и цифры с оригиналом.'
       : 'Модель не видит переписку. Автоматическая разметка может пропустить данные.'
     : web?'Веб включён · ссылки и текст страниц доступны агенту':'Проверяйте важные результаты. Агент может ошибаться.'}</div>
-  <span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span>
+  {!dictating&&<span>Enter — {enqueue?'в очередь':'отправить'} · Shift + Enter — новая строка</span>}
  </div></div>
 }

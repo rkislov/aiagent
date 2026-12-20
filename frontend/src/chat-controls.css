@@ -1,0 +1,129 @@
+/* Keep the tool cluster quiet so the primary action is easy to find. */
+.chat-workspace .composer-bottom, .temp-chat .temp-tools {
+  --control-fill:color-mix(in srgb,var(--surface-raised) 66%,var(--surface));
+  --control-line:color-mix(in srgb,var(--border) 68%,transparent);
+  --control-size:32px;
+  --control-hover:color-mix(in srgb,var(--accent) 10%,var(--surface));
+  gap:9px;
+}
+.chat-workspace .composer-bottom .composer-tools {
+  flex:none;
+  gap:2px;
+  padding:3px;
+  border:1px solid var(--control-line);
+  border-radius:15px;
+  background:var(--control-fill);
+}
+.chat-workspace .composer-bottom .composer-tool,
+.temp-chat .temp-tools :is(.quick-icon-button,.temp-mask,.thinking-toggle) {
+  min-height:var(--control-size);
+  min-width:var(--control-size);
+  gap:6px;
+  padding:5px 8px;
+  font-size:12px;
+  font-weight:550;
+  border:0;
+  border-radius:11px;
+  color:var(--muted);
+}
+.chat-workspace .composer-bottom :is(.attach-trigger,.voice-toggle) {
+  padding:0;
+}
+.chat-workspace .composer-bottom .attach-trigger,
+.temp-chat .temp-tools .quick-icon-button {
+  background:var(--surface);
+  color:var(--accent);
+  box-shadow:0 1px 3px #10192c12,inset 0 0 0 1px var(--control-line);
+}
+.chat-workspace .composer-bottom .composer-model,
+.temp-chat .temp-tools select {
+  min-height:calc(var(--control-size) + 4px);
+  border-radius:12px;
+  border:1px solid var(--control-line);
+  background:var(--control-fill);
+  padding-inline:10px;
+  font-weight:550;
+}
+.chat-workspace .composer-bottom .composer-model.is-auto {color:var(--accent)}
+.chat-workspace .composer-bottom :is(.composer-model,.composer-tool):enabled:hover,
+.temp-chat .temp-tools :is(.quick-icon-button,.temp-mask,.thinking-toggle,select):enabled:hover {
+  color:var(--accent);
+  background:var(--control-hover);
+}
+.chat-workspace .composer-bottom .composer-tool:is([aria-expanded=true],.active),
+.temp-chat .temp-tools :is(.temp-mask[aria-pressed=true],.thinking-toggle.active) {
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 14%,var(--surface));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 22%,transparent);
+}
+.chat-workspace .composer-bottom .voice-toggle.recording {
+  color:#fff;
+  background:#ce374e;
+  box-shadow:0 2px 6px #ce374e33;
+}
+.chat-workspace .composer-bottom .voice-toggle.recording:enabled:hover {background:#bb263e;color:white}
+.chat-workspace .composer-bottom .send-button,
+.temp-chat .temp-tools .button.primary {
+  width:calc(var(--control-size) + 8px);
+  height:calc(var(--control-size) + 8px);
+  border:0;
+  border-radius:50%;
+  color:white;
+  background:linear-gradient(145deg,#8168f6,#5843ca);
+  box-shadow:0 3px 9px #6045dd36,inset 0 1px 1px #ffffff38;
+}
+.chat-workspace .composer-bottom .stop-button,
+.temp-chat .temp-tools .button.primary[type=button] {
+  background:var(--text);
+  color:var(--surface);
+  box-shadow:0 2px 5px #10192c18;
+}
+.chat-workspace .composer-bottom .send-button:disabled:not([aria-busy=true]),
+.temp-chat .temp-tools .button.primary:disabled {
+  background:color-mix(in srgb,var(--accent) 12%,var(--control-fill));
+  color:color-mix(in srgb,var(--accent) 75%,var(--muted));
+  box-shadow:none;
+  opacity:.75;
+}
+.chat-workspace .composer-bottom .send-button[aria-busy=true] {opacity:1;cursor:progress}
+.chat-workspace .composer-bottom button:focus-visible,
+.temp-chat .temp-tools :is(button,select):focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+.composer #dictation-status {
+  background:transparent;
+  border:0;
+  padding:0 4px;
+  margin-top:8px;
+  gap:3px 8px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .chat-workspace .composer-bottom button, .temp-chat .temp-tools button {
+    transition:background-color .15s,color .15s,transform .15s,box-shadow .15s;
+  }
+  .chat-workspace .composer-bottom .send-button:enabled:hover, .temp-chat .temp-tools .button.primary:enabled:hover {
+    transform:translateY(-1px);
+    box-shadow:0 4px 11px #6045dd48;
+  }
+  .chat-workspace .composer-bottom button:enabled:active, .temp-chat .temp-tools button:enabled:active {transform:scale(.96)}
+  .chat-workspace .composer-bottom .send-button[aria-busy=true] svg {animation:dictation-finish 1s linear infinite}
+}
+@keyframes dictation-finish {to {transform:rotate(1turn)}}
+@media (pointer:coarse) {
+  .chat-workspace .composer-bottom, .temp-chat .temp-tools {--control-size:38px}
+}
+@container composer (max-width:740px) {
+  .chat-workspace .composer-bottom .composer-tool>span {display:none}
+  .chat-workspace .composer-bottom .composer-tool:not(.thinking-toggle) {padding:0}
+  .chat-workspace .composer-bottom .composer-tool.thinking-toggle {padding-inline:6px;gap:4px}
+  .chat-workspace .composer-bottom .composer-model {padding-inline:6px;gap:3px}
+  .chat-workspace .composer-bottom .composer-tools-toggle i {left:calc(50% + 5px)}
+  .chat-workspace .composer .composer-bottom {gap:5px}
+}
+@container composer (max-width:450px) {
+  .chat-workspace .composer .composer-bottom {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .chat-workspace .composer-bottom .composer-tools {grid-column:1/-1;grid-row:1;justify-content:space-between}
+  .chat-workspace .composer-bottom .composer-model {grid-row:2;grid-column:1;justify-self:start;margin:0;max-width:100%}
+  .chat-workspace .composer-bottom .send-button {grid-row:2;grid-column:2}
+}

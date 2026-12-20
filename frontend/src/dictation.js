@@ -14,7 +14,7 @@ const errors = {
   'language-not-supported': 'Этот браузер не поддерживает распознавание русской речи.',
 };
 
-export function createDictation(Recognition, {onState, onTranscript, onError}) {
+export function createDictation(Recognition, {onState, onTranscript, onError, onSend}) {
   const recognition = new Recognition();
   recognition.lang = 'ru-RU';
   recognition.continuous = true;
@@ -22,19 +22,27 @@ export function createDictation(Recognition, {onState, onTranscript, onError}) {
   let state = 'idle';
   let finalized = 0;
   let preview = '';
+  let stopTimer;
 
   function changeState(next) {
     state = next;
     onState(next);
   }
 
-  function detach() {
+  function detach(abort = false) {
+    clearTimeout(stopTimer);
     recognition.onaudiostart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    if (abort && state !== 'idle') {
+      try { recognition.abort(); } catch { /* already stopped */ }
+    }
   }
 
-  function finish(keepPreview) {
-    detach();
-    onTranscript(keepPreview ? preview : '', '');
+  function finish(success, abort = false) {
+    if (state === 'idle') return;
+    const sending = state === 'sending';
+    detach(abort);
+    onTranscript(success || sending ? preview : '', '');
+    if (success && sending) onSend?.();
     changeState('idle');
   }
 
@@ -57,8 +65,12 @@ export function createDictation(Recognition, {onState, onTranscript, onError}) {
     onTranscript(completed, preview);
   };
   recognition.onerror = ({error}) => {
+    const sending = state === 'sending';
     finish(false);
-    if (error !== 'aborted') onError(new Error(errors[error] || 'Не удалось распознать речь.'));
+    if (error !== 'aborted' || sending) {
+      const message = errors[error] || 'Не удалось распознать речь.';
+      onError(new Error(sending ? message+' Сообщение не отправлено. Проверьте текст.' : message));
+    }
   };
   recognition.onend = () => finish(true);
 
@@ -71,15 +83,24 @@ export function createDictation(Recognition, {onState, onTranscript, onError}) {
         onError(error);
       }
     },
-    stop() {
-      if (state === 'idle' || state === 'stopping') return;
-      changeState('stopping');
+    stop({send = false} = {}) {
+      if (state === 'idle' || state === 'sending') return;
+      if (state === 'stopping') {
+        if (send) changeState('sending');
+        return;
+      }
+      changeState(send ? 'sending' : 'stopping');
+      // Some browsers omit the end event. Release capture and use the visible draft.
+      stopTimer = setTimeout(() => finish(true, true), 2500);
       try { recognition.stop(); }
-      catch { finish(true); }
+      catch {
+        if (state === 'idle') return;
+        finish(false, true);
+        onError(new Error('Не удалось завершить диктовку. Проверьте текст перед отправкой.'));
+      }
     },
     dispose() {
-      detach();
-      if (state !== 'idle') recognition.abort();
+      detach(true);
       state = 'idle';
     },
   };
