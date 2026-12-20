@@ -22,10 +22,86 @@ def supports_autoroute(provider, model):
             and supports_chat(provider, model) and not _NON_CHAT.search(model))
 
 
-def supports_reasoning_toggle(provider, model):
-    """Only families accepting both an explicit on and an explicit off."""
+# Only advertise documented effort values. An alias such as chat-latest may
+# change its underlying model independently of this deployment.
+_BASIC = ('low', 'medium', 'high')
+_EXTENDED = (*_BASIC, 'xhigh')
+_FULL = (*_EXTENDED, 'max')
+_OPENAI_EFFORTS = {
+    **dict.fromkeys(('o1', 'o3', 'o3-mini', 'o4-mini'), _BASIC),
+    **dict.fromkeys(('gpt-5', 'gpt-5-mini', 'gpt-5-nano'), ('minimal', *_BASIC)),
+    'gpt-5.1': ('none', *_BASIC),
+    **dict.fromkeys(('gpt-5.2', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.5'),
+                    ('none', *_EXTENDED)),
+    **dict.fromkeys(('gpt-5.2-pro', 'gpt-5.4-pro', 'gpt-5.5-pro'), ('medium', 'high', 'xhigh')),
+    **dict.fromkeys(('gpt-5.6', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol',
+                     'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-terra'), ('none', *_FULL)),
+    **dict.fromkeys(('gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'), _FULL),
+}
+
+
+def _efforts(model):
+    return _OPENAI_EFFORTS.get(re.sub(r'-\d{4}-\d{2}-\d{2}$', '', model), ())
+
+
+def reasoning_options(provider, model):
+    if provider.type == 'openai' and urlsplit(provider.base_url).hostname == 'api.openai.com':
+        levels = _efforts(model)
+        return ('auto', *levels) if levels else ()
+    # OpenAI-compatible servers do not necessarily implement Responses.
     if provider.type == 'ollama':
-        return model.split(':')[0].lower() in {'qwen3', 'qwen3.5'} and not any(
+        supported = model.split(':')[0].lower() in {'qwen3', 'qwen3.5'} and not any(
             flag in model.lower() for flag in ('instruct', 'thinking', '2507'))
-    return (provider.type == 'openai' and urlsplit(provider.base_url).hostname != 'api.deepseek.com'
-            and bool(re.fullmatch(r'gpt-5\.(?:1|2|4(?:-mini)?|5)(?:-\d{4}-\d{2}-\d{2})?', model)))
+    else:
+        supported = (provider.type == 'openai' and urlsplit(provider.base_url).hostname != 'api.deepseek.com'
+                     and re.fullmatch(r'gpt-5\.(?:1|2|4(?:-mini)?|5)(?:-\d{4}-\d{2}-\d{2})?', model))
+    return ('none', 'medium') if supported else ()
+
+
+def supports_reasoning_toggle(provider, model):
+    """Old clients offer a binary switch and must be able to turn it off."""
+    return 'none' in reasoning_options(provider, model)
+
+
+def effort_name(choice):
+    if isinstance(choice, bool):
+        return 'medium' if choice else 'none'
+    return choice
+
+
+def automatic_effort(model, complexity):
+    # Expensive xhigh/max levels always require an explicit choice.
+    levels = _efforts(model)
+    if not levels:
+        return None
+    return {'simple': levels[0], 'standard': 'medium', 'complex': 'high'}[complexity]
+
+
+def provider_reasoning(endpoint, model, choice, *, complexity=None):
+    """Bind the choice to the actual destination, including each failover."""
+    if choice is None:
+        return None
+    options = reasoning_options(endpoint, model)
+    if choice == 'auto':
+        # The automatic model picker may also select a model without controls.
+        return automatic_effort(model, complexity) if 'auto' in options else None
+    if effort_name(choice) not in options:
+        raise ValueError('Модель не поддерживает этот уровень рассуждения. Выберите другой уровень или «Авто».')
+    if 'auto' not in options:
+        return effort_name(choice) == 'medium'
+    return choice
+
+
+def resolve_reasoning(model, choice, messages):
+    """Translate a provider-level setting without sending any extra request."""
+    if choice == 'auto':
+        from superagent.core.budgets import estimate_tokens
+        from superagent.core.model_routing import task_complexity
+        task = next((msg.get('content') for msg in reversed(messages) if msg.get('role') == 'user'), '')
+        text = task if isinstance(task, str) else ' '.join(
+            part.get('text', '') for part in task or () if isinstance(part, dict))
+        return automatic_effort(model, task_complexity(text, estimate_tokens(task)))
+    value = effort_name(choice)
+    if value is not None and value not in _efforts(model):
+        raise ValueError('Модель не поддерживает этот уровень рассуждения.')
+    return value

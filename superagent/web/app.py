@@ -95,7 +95,7 @@ class ChatRequest(StrictModel):
     selected_guides: list[ChatGuideName] = Field(default_factory=list, max_length=3)
     selected_guide_hashes: dict[ChatGuideName, InstructionHash] = Field(default_factory=dict, max_length=3)
     excluded_rules: list[Annotated[str, Field(pattern=r'^[a-f0-9]{32}$')]] = Field(default_factory=list, max_length=100)
-    reasoning: bool | None = None
+    reasoning: model_routing.ReasoningChoice | None = None
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     project_revision: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     agent: str | None = None
@@ -151,7 +151,7 @@ class MaskedDocumentRequest(StrictModel):
     local_only: bool = Field(default=False, strict=True)
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
     routing: model_routing.RoutingPolicy | None = None
-    reasoning: bool | None = None
+    reasoning: model_routing.ReasoningChoice | None = None
     model: str = Field(pattern=r"^[a-z][a-z0-9_-]*:.+$", max_length=256)
     message: str = Field(min_length=1, max_length=100_000)
 
@@ -1292,11 +1292,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         with registry_lock:
             service.registry.scan()
             from superagent.core.chat_connections import available, exchange_access
-            from superagent.core.providers.capabilities import supports_chat, supports_reasoning_toggle
+            from superagent.core.providers.capabilities import reasoning_options, supports_chat
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             shared = service.registry.shared_store
             privacy = workspace_policy(service,auth,providers)
+            models = {f"{name}:{m}": reasoning_options(p, m)
+                      for name, p in providers.items() for m in p.models if supports_chat(p, m)
+                      and (privacy['models'] is None or f'{name}:{m}' in privacy['models'])}
             return {"model_policy":privacy, "current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
@@ -1312,9 +1315,9 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "skills": [s.model_dump() for s in service.registry.skills.values()],
                     "errors": service.registry.errors,
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
-                    "reasoning_models": [f"{name}:{m}" for name,p in providers.items() for m in p.models if supports_reasoning_toggle(p,m)],
-                    "models": [f"{name}:{m}" for name, p in providers.items() for m in p.models if supports_chat(p,m)
-                               and (privacy['models'] is None or f'{name}:{m}' in privacy['models'])],
+                    "reasoning_models": [ref for ref, options in models.items() if 'none' in options],
+                    "reasoning_options": {ref: options for ref, options in models.items() if options},
+                    "models": list(models),
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 
     @app.put("/api/agents/{name}")
@@ -1885,18 +1888,22 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if route:
             cancellation.model_route = route['receipt']
         if draft.reasoning is not None:
-            from superagent.core.providers.capabilities import supports_reasoning_toggle
-            from superagent.core.providers.factory import make_provider
-            from superagent.core.providers.pool import resolve_provider
-            ref = selected_agent.model if selected_agent and not selected_agent.name.startswith('shared_') else draft.model
-            name, model_id = ref.split(':', 1)
-            endpoint = resolve_provider(service.config, name)
-            if (source != 'chat' or not draft.conversation or draft.legal_practice or not endpoint
-                    or not supports_reasoning_toggle(endpoint, model_id)):
-                raise ValueError('Модель не поддерживает переключение рассуждения. Выберите автоматический режим.')
+            if source != 'chat' or not draft.conversation or draft.legal_practice:
+                raise ValueError('Выбор уровня рассуждения доступен в веб-чате.')
             if not route:
+                from superagent.core.budgets import estimate_tokens
+                from superagent.core.model_routing import task_complexity
+                from superagent.core.providers.capabilities import provider_reasoning
+                from superagent.core.providers.factory import make_provider
+                if not endpoint:
+                    raise ValueError('Выберите доступную модель чата.')
+                complexity = (task_complexity(original_message, estimate_tokens(original_message),
+                                              len(draft.files), len(draft.photo_ids or draft.images),
+                                              model_routing.task_intent(draft))
+                              if draft.reasoning == 'auto' else None)
+                setting = provider_reasoning(endpoint, ref.partition(':')[2], draft.reasoning, complexity=complexity)
                 override = make_provider(ref, service.config)
-                override.reasoning = draft.reasoning
+                override.reasoning = setting
         check_project = draft.conversation and (draft.project_id or draft.session_id)
         draft.session_id = draft.session_id or uuid4().hex
         session_key = (service.root, '__conversation__' if draft.conversation else draft.agent, draft.session_id)

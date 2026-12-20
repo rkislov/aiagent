@@ -6,6 +6,7 @@ import {quoteResult} from './chat-artifacts';
 import ComposerAttachments from './ComposerAttachments';
 import ChatFolderPicker, {ChatFolderChips} from './ChatFolderPicker';
 import ComposerTools from './ComposerTools';
+import ReasoningMenu from './ReasoningMenu';
 import PresentationProfile from './PresentationProfile';
 import {isPresentationTask, presentationTask} from './presentation-profiles.js';
 import {exchangeHint} from './exchange-tools';
@@ -20,7 +21,7 @@ import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releas
 import {AudioResult} from './AudioResult';
 import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
-import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, Brain, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
+import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB,
@@ -114,7 +115,7 @@ function AudioProgress({progress, onStop}) {
  </section>;
 }
 
-export default function Composer({api,exchange,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,reasoning,switchable,setReasoning,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
+export default function Composer({api,exchange,routing,switchedTo,allowArtifacts,guides,availableAgents,onAgent,plainModel,budget,context,showFiles,folderPicker,enqueue,clarify,clarifying,quoteRef,showPrompts,effort,setThinking,input,setInput,busy,agent,send,stop,stopping=false,reportError,web,setWeb,messageField,dropArea,webBusy=false,allowTeam=false,agents=[],initialFiles=noFiles,onRemoveInitial,onChooseModel,privateFiles,setPrivateFiles,filesSaved,privateMode,onPrivacy,requiredPrivacy,localOnly,setLocal,policyEmpty,privacyModel,privacyConnection,onSetupPrivacy,temporary}){
  // A new chat remounts this component. Switching agents keeps the current draft.
  const [selectedGuides,setSelectedGuides]=useState([]);
  const exchangeNotice=exchangeHint(selectedGuides,exchange);
@@ -589,12 +590,7 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={requiredPrivacy?'Режим закреплён политикой':privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
      disabled={locked||requiredPrivacy} onClick={togglePrivacy}><LockKeyhole size={17}/><span>{localOnly?'Локально':'Приватно'}</span></button>
-   {switchable && <button type="button" className={'composer-tool thinking-toggle'+(reasoning===true?' active':'')} disabled={busy||dictating}
-     aria-label="Рассуждение" aria-pressed={reasoning===null?'mixed':reasoning}
-     title={reasoning?'Выключить рассуждение':'Включить рассуждение. Ответ может занять больше времени'}
-     onClick={()=>setReasoning(reasoning!==true)}>
-     <Brain size={17}/><span>Рассуждение</span><small>{reasoning===null?'Авто':reasoning?'Вкл':'Выкл'}</small>
-   </button>}
+   {effort&&<ReasoningMenu key={effort.key} control={effort} disabled={locked||dictating} onChange={setThinking}/>}
    {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
   </div><button type="button" className={'composer-model'+(routing?' is-auto':'')} title={routing ? routeTitle(routing) : agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
     aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}>{routing?<RouteLabel policy={routing} switchedTo={switchedTo}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>

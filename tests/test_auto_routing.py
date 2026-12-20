@@ -276,7 +276,7 @@ def test_pinned_route_is_rejected_if_connection_changes(platform, calls):
 
 def test_real_adapter_receives_one_resolved_id_without_policy_and_enforces_budget(platform, monkeypatch):
     import json
-    from test_budgets import answer
+    from test_budgets import chat_answer as answer
     from test_providers import transport
 
     seen = []
@@ -300,3 +300,69 @@ def test_real_adapter_receives_one_resolved_id_without_policy_and_enforces_budge
         final = result(client, blocked)['events'][-1]
         assert len(seen) == 1
         assert 'лимит' in str(final).lower()
+
+
+def test_reasoning_options_and_auto_effort_across_chat_modes(platform, calls):
+    endpoint = platform.config.providers['openai']
+    endpoint.models.extend(['gpt-6.3-astra', 'gpt-5.4-nano-2026-03-17', 'gpt-5.5-pro', 'chat-latest'])
+    with web(platform) as client:
+        workspace = client.get('/api/workspace').json()
+        levels = workspace['reasoning_options']
+        astra = 'openai:gpt-6.3-astra'
+        assert levels[astra] == ['auto', 'low', 'medium', 'high', 'xhigh', 'max']
+        assert astra not in workspace['reasoning_models']
+        assert levels[STRONG] == levels['openai:gpt-5.4-nano-2026-03-17'] == [
+            'auto', 'none', 'low', 'medium', 'high', 'xhigh']
+        assert levels['openai:gpt-5.5-pro'] == ['auto', 'medium', 'high', 'xhigh']
+        assert 'openai:chat-latest' not in levels and CHEAP not in levels
+        assert all(m['reasoning_options'] == levels.get(m['model'], []) for m in workspace['auto_models'])
+
+        for model, task, choice, effort in [
+            (STRONG, 'Привет!', 'auto', 'none'),
+            (STRONG, 'Подготовь письмо', 'auto', 'medium'),
+            (STRONG, 'Сверь договор и приложения', 'auto', 'high'),
+            (STRONG, 'Сверь договор и приложения', 'none', 'none'),
+            (astra, 'Привет!', 'auto', 'low'),
+            (astra, 'Привет!', 'max', 'max'),
+            ('openai:gpt-5.5-pro', 'Кратко', 'auto', 'medium'),
+        ]:
+            run = launch(client, model=model, reasoning=choice, message=task)
+            assert result(client, run)['events'][-1]['type'] == 'done'
+            assert calls[-1]['model'] == model and calls[-1]['reasoning'] == effort
+            assert calls[-1]['tools']
+
+        count = len(calls)
+        for model, choice in [(astra, 'none'), (STRONG, 'max'), (STRONG, 'minimal'),
+                              (CHEAP, 'low'), (STRONG, 'off'), (STRONG, 1)]:
+            response = client.post('/api/chat', json=dict(conversation=True, model=model, message='hi', reasoning=choice))
+            assert response.status_code in (400, 422)
+        assert len(calls) == count
+
+        for opts, expected in [({}, 'high'), ({'routing': {'priority':'quality'}}, 'high')]:
+            response = client.post('/api/temporary-chat', json=dict(
+                model=STRONG, messages=['Проверь договор'], reasoning='auto', **opts))
+            assert response.is_success and calls[-1]['reasoning'] == expected and not calls[-1]['tools']
+        rejected = client.post('/api/temporary-chat', json=dict(model=astra, messages=['Hi'], reasoning='none'))
+        assert rejected.status_code == 400
+        private = client.post('/api/privacy/runs', json=dict(
+            model=STRONG, message='Проверь договор [[AIA-1]]', reasoning='auto'))
+        assert private.status_code == 202
+        for _ in range(80):
+            if client.get('/api/chat/runs/' + private.json()['run_id']).json()['done']:
+                break
+            time.sleep(.02)
+        assert len(calls) == count + 3 and calls[-1]['reasoning'] == 'high' and not calls[-1]['tools']
+
+
+def test_reasoning_is_filtered_before_ranking_without_relaxing_privacy(platform, calls):
+    endpoint = platform.config.providers['openai']
+    endpoint.models.extend(['gpt-6.3-astra'])
+    with web(platform) as client:
+        for choice, model, effort in [('auto', CHEAP, None), ('none', STRONG, 'none'),
+                                      ('max', 'openai:gpt-6.3-astra', 'max')]:
+            run = launch(client, message='Привет', routing={'priority': 'cost'}, reasoning=choice)
+            assert result(client, run)['events'][-1]['type'] == 'done'
+            assert calls[-1]['model'] == model and calls[-1]['reasoning'] == effort
+        rejected = client.post('/api/temporary-chat', json=dict(model=FAST, masked=True,
+                               messages=['Hi'], routing={}, reasoning='max'))
+        assert rejected.status_code == 400 and len(calls) == 3

@@ -19,7 +19,7 @@ from superagent.integrations.office_files import OfficeFiles
 from superagent.integrations.smart_folders import SmartFolders
 from superagent.web.app import create_app
 from test_auth import login
-from test_providers import sse
+from test_providers import responses_sse
 
 
 def upload_word(client, name, *paragraphs):
@@ -76,16 +76,14 @@ def test_folder_rule_runs_real_word_report_and_keeps_context_private(platform, m
 
         def model_api(request):
             body = json.loads(request.content)
-            assert 'Отмечай все спорные сроки.' in body['messages'][0]['content']
+            assert 'Отмечай все спорные сроки.' in body['input'][0]['content']
             assert 'tools' not in body
-            payload = json.loads(body['messages'][1]['content'])
+            payload = json.loads(body['input'][1]['content'])
             assert '30 дней' in payload['fragments'][0]['text']
             assert 'Старый договор' not in request.content.decode()
-            assert body['stream_options']['include_usage'] is True
-            return httpx.Response(200, text=sse([
-                {'choices': [{'delta': {'content': '# Риски\n\nУточнить сроки поставки [[D1]].'}}]},
-                {'choices': [], 'usage': {'prompt_tokens': 90, 'completion_tokens': 15, 'total_tokens': 105}},
-            ]))
+            assert body['store'] is False and 'stream_options' not in body
+            return httpx.Response(200, text=responses_sse(
+                '# Риски\n\nУточнить сроки поставки [[D1]].', dict(input_tokens=90, output_tokens=15, total_tokens=105)))
 
         original = httpx.Client
         with monkeypatch.context() as patch:

@@ -14,6 +14,7 @@ from superagent.core.budgets import BudgetExceeded
 from superagent.core.model_routing import model_rates
 from superagent.core.providers import factory
 from superagent.core.providers.base import failover_reason
+from superagent.core.providers.capabilities import provider_reasoning
 from superagent.gateway.models import StrictModel
 from . import routing
 from .projects import database, shared_projects, unpack
@@ -153,6 +154,9 @@ def register_center(app, service, auth, require_admin, tests_lock):
                 client = factory.configured_provider(name, endpoint, model, service.config)
                 client.timeout = min(30, service.config.model_timeout)
                 client.output_limit = 64
+                effort = provider_reasoning(endpoint, model, 'auto', complexity='simple')
+                if effort is not None:
+                    client.reasoning = effort
                 answer = client.chat([{'role':'user','content':'Reply OK'}], [])
             if not answer.get('content'):
                 raise ValueError('empty')

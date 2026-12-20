@@ -186,6 +186,8 @@ def test_cancel_closes_image_request_and_releases_dialog(platform, monkeypatch):
 
 @pytest.mark.parametrize('stall_at', ['headers', 'first_token', 'fallback'])
 def test_cancel_closes_model_request_while_thinking(platform, monkeypatch, stall_at):
+    from test_providers import responses_sse
+
     started = threading.Event()
     closed = threading.Event()
 
@@ -203,8 +205,8 @@ def test_cancel_closes_model_request_while_thinking(platform, monkeypatch, stall
 
     async def call_model(request):
         body = json.loads(request.content)
-        if body['messages'][-1]['content'] == 'next':
-            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"Available"}}]}\n\ndata: [DONE]\n\n')
+        if body['input'][-1]['content'] == 'next':
+            return httpx.Response(200, text=responses_sse('Available'))
         if stall_at == 'first_token':
             return httpx.Response(200, stream=StalledStream())
         if stall_at == 'fallback' and body['stream']:

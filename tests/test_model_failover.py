@@ -286,7 +286,7 @@ def test_restart_pins_last_dispatched_model_without_fresh_attempts(platform, scr
 
 def test_adapter_uses_one_request_per_endpoint_and_charges_success(platform, monkeypatch):
     from superagent.gateway.config import ProviderConfig
-    from test_budgets import answer
+    from test_budgets import chat_answer as answer
     from test_providers import transport
 
     seen = []
@@ -350,3 +350,17 @@ def test_member_cannot_switch_to_revoked_or_newly_admitted_shared_model(platform
             release.set()
         assert result(client, run)['events'][-1]['type'] == 'error'
         assert [c['model'] for c in attempts] == ['shared:first']
+
+
+def test_auto_effort_recomputed_for_backup_and_manual_level_preserved(platform, script):
+    endpoint = platform.config.providers['openai']
+    endpoint.models = ['gpt-5.4', 'gpt-6.3-astra']
+    attempts = script(TimeoutError(), dict(role='assistant', content='OK'), TimeoutError())
+    with web(platform) as client:
+        run = launch(client, routing=COST, reasoning='auto', message='Привет')
+        assert result(client, run)['events'][-1]['type'] == 'done'
+        assert [(a['model'], a['reasoning']) for a in attempts] == [
+            (STRONG, 'none'), ('openai:gpt-6.3-astra', 'low')]
+        run = launch(client, routing=COST, reasoning='none', message='Привет')
+        assert result(client, run)['events'][-1]['type'] == 'error'
+        assert len(attempts) == 3 and attempts[-1]['model'] == STRONG

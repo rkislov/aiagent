@@ -1,76 +1,23 @@
-import React, {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Bot, ChevronLeft, ChevronRight, Globe, Layers, Library, NotebookText, SlidersHorizontal, UsersRound} from 'lucide-react';
 import {ARTIFACT_NAMES} from './artifact-content';
 import {artifactIcons} from './ArtifactIcons';
-import {useComposerPopup} from './useComposerPopup';
+import {useComposerMenu} from './useComposerMenu';
 
 export default function ComposerTools({disabled, privateMode, allowTeam, web, webBusy, setWeb, team,
   setTeam, openPrompts, openAgents, openGuides, activeAgent, chooseFormat}) {
-  const [open, setOpen] = useState(false);
   const [formats, setFormats] = useState(false);
-  const trigger = useRef(null), menu = useRef(null), startLast = useRef(false);
-  const id = useId();
   const active = !privateMode && (web || (allowTeam && team));
-  const visible = open && !disabled;
-  useComposerPopup(trigger, menu, visible);
-
-  function items() {
-    return [...menu.current.querySelectorAll('button:enabled')];
-  }
-  useLayoutEffect(() => {
-    if (!visible) {setFormats(false);return;}
-    const options = items();
-    options[startLast.current ? options.length-1 : 0]?.focus();
-  }, [visible, formats]);
-  useEffect(() => {
-    if (disabled) setOpen(false);
-    if (!visible) return;
-    function outside(event) {
-      if (!menu.current?.contains(event.target) && !trigger.current?.contains(event.target)) setOpen(false);
-    }
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('focusin', outside);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('focusin', outside);
-    };
-  }, [visible, disabled]);
-
-  function close() {
-    setOpen(false);
-    trigger.current?.focus({preventScroll:true});
-  }
-  function navigate(event) {
-    if (event.key === 'Tab') {
-      // Let the browser continue from the trigger in the composer, not the portal.
-      close();
-      return;
-    }
-    if (!['Escape','ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === 'Escape') return formats ? setFormats(false) : close();
-    const options = items(), index = options.indexOf(event.target);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length-1 :
-      (index + (event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
-    options[next]?.focus();
-  }
+  const {visible, close, target, triggerProps, menuProps} = useComposerMenu(disabled, formats, ()=>setFormats(false));
+  useEffect(()=>{ if (!visible) setFormats(false); }, [visible]);
   return <>
-    <button ref={trigger} type="button" className="composer-tool composer-tools-toggle" disabled={disabled}
-      aria-label="Инструменты" title="Инструменты" aria-haspopup="menu" aria-expanded={visible}
-      aria-controls={visible ? id : undefined} onClick={() => {startLast.current=false;setOpen(!open);}}
-      onKeyDown={event => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-        event.preventDefault();
-        startLast.current = event.key === 'ArrowUp';
-        setOpen(true);
-      }}>
+    <button {...triggerProps} className="composer-tool composer-tools-toggle" aria-label="Инструменты" title="Инструменты">
       <SlidersHorizontal size={17} aria-hidden="true"/><span>Инструменты</span>
       {active && <i aria-hidden="true"/>}
     </button>
     {visible && createPortal(
-      <div ref={menu} className="composer-tools-menu" id={id} role="menu" aria-label="Инструменты" onKeyDown={navigate}>
+      <div {...menuProps} className="composer-tools-menu" aria-label="Инструменты">
         {formats && chooseFormat ? <>
           <button type="button" role="menuitem" tabIndex={-1} onClick={()=>setFormats(false)}>
             <ChevronLeft size={17}/>Формат артефакта
@@ -95,7 +42,7 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
           <Library size={17}/><span>Библиотека промптов</span><kbd aria-hidden="true">/</kbd>
         </button>
         {chooseFormat && <button type="button" role="menuitem" tabIndex={-1} aria-label="Создать артефакт"
-          onClick={()=>{startLast.current=false;setFormats(true);}}>
+          onClick={()=>setFormats(true)}>
           <Layers size={17}/><span>Создать артефакт<small>Таблица, диаграмма, слайды…</small></span><ChevronRight size={15}/>
         </button>}
         {!privateMode && <>
@@ -112,6 +59,6 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
           </button>}
         </>}
         </>}
-      </div>, document.body)}
+      </div>, target)}
   </>;
 }

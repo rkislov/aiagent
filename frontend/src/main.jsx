@@ -9,6 +9,7 @@ import {answerDocument} from './artifact-library';
 import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import TemporaryChat from './TemporaryChat';
+import {reasoningControl} from './reasoning';
 import {useTokenBudget} from './TokenBudget';
 import ClientDraft, {UserMessage} from './ClientDraft';
 import {draftId, draftMessage} from './client-draft';
@@ -333,10 +334,8 @@ function App({accountMenu}) {
   const autoAvailable=privateMode||(chatMode&&!usingDeveloper);
   const routing=autoAvailable&&autoEnabled ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
   const candidates=chatCandidates.filter(item=>!item.paused);
-  const thinkingModel=routing?'auto':privateMode?plainModel:agent?.model;
-  const switchable=routing ? candidates.some(m=>m.reasoning&&(!routing.trusted_only||m.trusted)) :
-    (workspace.reasoning_models||[]).includes(thinkingModel)&&(chatMode||privateMode);
-  const reasoning=switchable&&thinking?.model===thinkingModel?thinking.value:null;
+  const effortFor=(model,route)=>reasoningControl({workspace,model,routing:route,candidates,selection:thinking});
+  const effort=(chatMode||privateMode) ? effortFor(privateMode?plainModel:agent?.model,routing) : null;
   const [queues,dispatchQueue]=React.useReducer(updateQueues,{});
   const [clarifying,setClarifying]=useState(false);
   const queueKey=session && JSON.stringify([chatMode?'conversation':agentName,session]);
@@ -1007,7 +1006,7 @@ function App({accountMenu}) {
     setMessages(current => [...current, question]);
     try {
       const result = await privateChat({
-        api, run, task, reasoning, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
+        api, run, task, reasoning:effort?.request, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
         previousDeck: lastPrivateTurn.current?.selection === privateFiles && messages.at(-1)?.private &&
           messages.at(-2)?.localOnly === localOnly ? messages.at(-1).deck : undefined,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
@@ -1158,8 +1157,11 @@ function App({accountMenu}) {
         team = prepared.team;
         resetActivity(team?[]:['thinking']);
       }
+      // Inbox actions use the plain chat model even when an agent was selected.
+      const reasoning = !legalPractice && (chatMode || quickAction)
+        ? effortFor(quickAction ? plainModel : agent.model, turnRoute)?.request ?? null : null;
       const {job, stream} = await startChat({agent:quickAction?null:chatMode?(connected||null):agentName, conversation:chatMode||!!quickAction,
-        project_id:project?.id,project_revision:project?.revision,reasoning:quickAction||legalPractice?null:reasoning,
+        project_id:project?.id,project_revision:project?.revision,reasoning,
         ...(turnRoute&&!legalPractice ? {routing:turnRoute} : {}),
         developer_template:usingDeveloper && !quickAction,
         selected_guides:selectedGuides.map(g=>g.name),
@@ -1307,6 +1309,7 @@ function App({accountMenu}) {
         onDelete={id => {if (!id || id === privateThread.current?.id) clearPrivate();}}
         onClose={() => setHistoryOpen(false)}/>}
     {temporary&&<TemporaryChat api={api} initialRouting={routing} initialModel={plainModel} initialPrivate={privateMode}
+      workspace={workspace} candidates={candidates}
       models={chatModels} localOnly={localOnly} requiredPrivacy={requiredPrivacy} projectId={project?.id}
       onClose={()=>setTemporary(false)}/>}
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>
@@ -1352,8 +1355,9 @@ function App({accountMenu}) {
       {page === 'users' && workspace.current_user?.admin && <div className="workspace-page accounts-page"><UserManagement api={api} currentUser={workspace.current_user} notify={notify} reportError={reportError}/></div>}
       {page === 'connections' && <Connections exchangeSetup={automationPreset?.kind==='exchange'?automationPreset.source:null} privacySetup={automationPreset?.kind === 'privacy'} api={api} currentUser={workspace.current_user} refresh={refresh} notify={notify} reportError={reportError} onTestRelease={() => navigate('releases')}/>}
       {page === 'chat' && <>
-        <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
-          onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_models||[]} privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
+        <ChatToolbar auto={autoAvailable?{policy:routing,setPolicy:setAutoPolicy,setEnabled:setAutoEnabled,candidates,reasoning:effort?.request}:null} artifacts={<ArtifactsButton items={artifacts.items} open={openArtifact} active={!!resultPanel?.artifact}/>}
+          onTemporary={()=>setTemporary(true)} reasoningModels={workspace.reasoning_options ? Object.keys(workspace.reasoning_options) : workspace.reasoning_models||[]}
+          privateMode={privateMode} project={project} onProject={()=>navigate('projects')} onNewProjectChat={()=>startProject(project)}
           onPrivateHistory={owner ? () => setHistoryOpen(true) : null} historyEnabled={!!vault}
           models={chatModels} model={plainModel} setModel={setChatModel}
           agents={availableAgents} connected={chatAgentName} onAgent={chooseAgent} busy={busy} legacy={!chatMode}
@@ -1426,8 +1430,8 @@ function App({accountMenu}) {
         <Composer temporary={temporary} routing={routing} switchedTo={activeRun.current?.routing?.switches?.length ? activeRun.current.routing.model : null}
           folderPicker={!privateMode && !clientDraft ? folderPicker : undefined}
           allowArtifacts={chatMode&&!privateMode} budget={budget} context={context} showFiles={()=>setFilePicker(true)} enqueue={canDetach&&!privateMode&&!courtRequest&&!stopping&&queueKey?enqueue:null}
-          clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts} reasoning={reasoning} switchable={switchable}
-          setReasoning={value=>setThinking({model:thinkingModel,value})} key={composerRevision+'-'+requiredMode} privateMode={privateMode} onPrivacy={togglePrivacy}
+          clarify={activeRun.current?.canClarify?clarify:null} clarifying={clarifying} quoteRef={quoteRef} showPrompts={showPrompts}
+          effort={effort} setThinking={setThinking} key={composerRevision+'-'+requiredMode} privateMode={privateMode} onPrivacy={togglePrivacy}
           requiredPrivacy={requiredPrivacy} localOnly={localOnly} setLocal={setLocalChoice}
           policyEmpty={policy?.models?.length===0 || (localOnly&&!hasLocal)} privacyModel={privacyModel} privacyConnection={privacyConnection}
           onSetupPrivacy={workspace.current_user?.admin ? () => navigate('connections', {kind:'privacy'}) : null} onChooseModel={() => setSettingsSection('assistant')} initialFiles={trialFiles}

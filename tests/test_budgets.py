@@ -16,13 +16,19 @@ from superagent.core.providers.factory import make_provider
 from superagent.integrations.office_files import OfficeFiles
 from superagent.web.app import create_app
 from test_auth import login
-from test_providers import sse, transport
+from test_providers import responses_sse, sse, transport
 
 MODEL = 'openai:gpt-4o-mini'
 TASK = [{'role': 'user', 'content': 'Сверь суммы'}]
 
 
 def answer(text='Ответ', total=140):
+    usage = {'total_tokens': total} if total is not None else None
+    return httpx.Response(200, text=responses_sse(text, usage))
+
+
+def chat_answer(text='Ответ', total=140):
+    """OpenAI-compatible endpoints retain the Chat Completions wire format."""
     items = [{'choices': [{'delta': {'content': text}}]}]
     if total is not None:
         items.append({'choices': [], 'usage': {'total_tokens': total}})
@@ -97,7 +103,7 @@ def test_reservations_atomic_across_parallel_requests_and_cancel(platform, monke
 
     def handle(request):
         body = json.loads(request.content)
-        assert list(v for k,v in body.items() if k in ('max_tokens','max_completion_tokens')) == [
+        assert list(v for k,v in body.items() if k in ('max_tokens','max_completion_tokens','max_output_tokens')) == [
             2000 - estimate_tokens((TASK, []))]
         started.set()
         assert release.wait(5)
@@ -138,7 +144,7 @@ def test_contract_team_shares_run_and_preserves_reports_on_exhaustion(platform, 
     calls = []
 
     def handle(request):
-        messages = json.loads(request.content)['messages']
+        messages = json.loads(request.content)['input']
         calls.append(messages)
         assert len(calls) <= 2
         barrier.wait()
@@ -164,10 +170,8 @@ def test_contract_team_shares_run_and_preserves_reports_on_exhaustion(platform, 
 def test_http_rejection_does_not_spend_and_truncated_reply_is_kept(platform, monkeypatch):
     from superagent.core.providers.base import ProviderError
     snapshot(platform.operations, changes={'user': 30000})
-    replies = iter([httpx.Response(401), httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'Сохрани этот вывод'}, 'finish_reason':'length'}]},
-        {'choices': [], 'usage': {'total_tokens': 2300}},
-    ]))])
+    replies = iter([httpx.Response(401), httpx.Response(200, text=responses_sse(
+        'Сохрани этот вывод', {'total_tokens': 2300}, status='incomplete'))])
     transport(monkeypatch, lambda req: next(replies))
     with pytest.raises(ProviderError, match='401'):
         make_provider(MODEL, platform.config).chat(TASK, [])
@@ -180,10 +184,9 @@ def test_http_rejection_does_not_spend_and_truncated_reply_is_kept(platform, mon
 
 def test_exhausted_run_never_executes_pending_actions(platform, monkeypatch):
     snapshot(platform.operations, changes={'run': 30000})
-    tool = {'index':0,'id':'action','function':{'name':'schedule_list', 'arguments':'{}'}}
-    transport(monkeypatch, lambda req: httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'tool_calls': [tool]}}]}, {'usage': {'total_tokens':30000}},
-    ])))
+    tool = dict(type='function_call', id='fc_0', call_id='action', name='schedule_list', arguments='{}')
+    transport(monkeypatch, lambda req: httpx.Response(200, text=responses_sse(
+        usage={'total_tokens': 30000}, calls=[tool])))
     monkeypatch.setattr(platform.runner.builtins, 'run', lambda *args: pytest.fail('must not dispatch'))
     events = list(platform.runner.run_conversation('Покажи расписание', MODEL))
     assert next(event['status'] for event in events if event['type']=='skill_result') == 'cancelled'
@@ -210,10 +213,7 @@ def test_media_and_guest_use_the_owners_ceiling(platform, monkeypatch, tmp_path)
 
 
 def priced_answer(incoming=100, outgoing=50):
-    return httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'Ответ'}}]},
-        {'choices': [], 'usage': {'prompt_tokens': incoming, 'completion_tokens': outgoing}},
-    ]))
+    return httpx.Response(200, text=responses_sse('Ответ', dict(input_tokens=incoming, output_tokens=outgoing)))
 
 
 def test_usd_limits_partial_updates_and_authority(platform, monkeypatch):
@@ -262,12 +262,12 @@ def test_usd_concurrent_calls_share_atomic_reservation_and_rates_are_frozen(plat
     rule = ModelRoutingSettings(input_usd=1000, output_usd=2000)
     platform.config.providers['openai'].routing['gpt-4o-mini'] = rule
     incoming = estimate_tokens((TASK, []))
-    limit = (incoming + 20) / 1000
+    limit = (incoming + 32) / 1000
     snapshot(ops, changes={'usd': limit, 'user': incoming + 100})
     started, release = Event(), Event()
 
     def handle(request):
-        assert json.loads(request.content)['max_completion_tokens'] == 10
+        assert json.loads(request.content)['max_output_tokens'] == 16
         started.set()
         assert release.wait(5)
         return priced_answer(5, 2)
@@ -280,7 +280,7 @@ def test_usd_concurrent_calls_share_atomic_reservation_and_rates_are_frozen(plat
             assert started.wait(3)
             state = snapshot(ops)
             assert state['usd']['remaining'] == 0 and state['usd']['reserved'] == limit
-            assert state['user']['reserved'] == incoming + 10
+            assert state['user']['reserved'] == incoming + 16
             rule.input_usd = rule.output_usd = 1
             with pytest.raises(BudgetExceeded, match='USD'):
                 make_provider(MODEL, platform.config).chat(TASK, [])
@@ -361,7 +361,10 @@ def test_usd_failover_checks_the_new_model_tariff_before_its_first_request(platf
 
     def handle(request):
         seen.append(json.loads(request.content)['model'])
-        return httpx.Response(503) if len(seen) == 1 else priced_answer()
+        return httpx.Response(503) if len(seen) == 1 else httpx.Response(200, text=sse([
+            {'choices': [{'delta': {'content': 'Ответ'}}]},
+            {'choices': [], 'usage': {'prompt_tokens': 100, 'completion_tokens': 50}},
+        ]))
 
     transport(monkeypatch, handle)
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:

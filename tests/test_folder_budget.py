@@ -11,7 +11,7 @@ from superagent.core import folder_reviews
 from superagent.core.budgets import BudgetExceeded, snapshot
 from superagent.core.operations import run_history
 from superagent.integrations.smart_folders import SmartFolders
-from test_providers import sse, transport
+from test_providers import responses_sse, transport
 
 
 class LimitedModel:
@@ -74,13 +74,10 @@ def test_auto_review_saves_partial_word_and_chat_only_if_findings_exist(platform
     calls = []
 
     def handle(request):
-        data = json.loads(json.loads(request.content)['messages'][-1]['content'])
+        data = json.loads(json.loads(request.content)['input'][-1]['content'])
         calls.append(data['part'])
         answer = f'Вывод {data["part"]} {data["fragments"][0]["citation"]}'
-        return httpx.Response(200, text=sse([
-            {'choices': [{'delta': {'content': answer}}]},
-            {'choices': [], 'usage': {'total_tokens': 10_000}},
-        ]))
+        return httpx.Response(200, text=responses_sse(answer, {'total_tokens': 10_000}))
 
     transport(monkeypatch, handle)
     snapshot(platform.operations, changes={'user': max(1, allowed * 10_000)})

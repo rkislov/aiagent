@@ -58,6 +58,15 @@ test('text alone works and local detections are restored', async () => {
   assert.match((await privateChat(args)).text, /Расскажи о Пример/);
   assert.doesNotMatch(calls[0].message, /Пример|Документ/);
 });
+test('private analysis receives the selected effort without changing the masking request', async () => {
+  const {args,calls}=setup();
+  await privateChat({...args,reasoning:'xhigh',request:async (...params)=>{
+    assert.equal(params[2].body?.reasoning,undefined);
+    return args.request(...params);
+  }});
+  assert.equal(calls[0].reasoning,'xhigh');
+  assert.doesNotMatch(calls[0].message,/ivan@/);
+});
 test('missing connection, local model errors or imprecise annotations never start analysis', async () => {
   for (const reason of ['missing','network','unknown']) {
     const {args, calls} = setup([{kind:'PERSON', value:'Чужое имя'}]);

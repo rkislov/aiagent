@@ -96,3 +96,37 @@
   background:var(--surface);
 }
 .composer-tools-menu [aria-checked=true] i { background:var(--accent); justify-content:flex-end }
+
+.composer-tool.thinking-toggle:is([aria-expanded=true],:enabled:hover),
+.temp-tools .thinking-toggle.active,
+.reasoning-menu button[aria-checked=true] {
+  color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+}
+.thinking-toggle[aria-expanded=true] > svg:last-child { transform:rotate(180deg) }
+.composer .thinking-toggle small,.temp-tools .thinking-toggle small { padding-inline:5px;white-space:nowrap }
+.temp-tools .thinking-toggle > span { display:none }
+.temp-tools .thinking-toggle small { font-size:12px;color:inherit }
+.reasoning-menu { width:228px;max-height:var(--popup-height,65dvh) }
+.reasoning-menu .effort-title {
+  color:var(--muted);
+  padding:6px 10px 8px;
+  font-size:12px;
+  font-weight:550;
+}
+.reasoning-menu button { min-height:36px;padding-block:6px }
+.reasoning-menu .effort-scale { display:flex;align-items:end;gap:1px;height:14px;color:var(--muted) }
+.effort-scale b { flex:1;height:100%;border-radius:1px;background:currentColor;opacity:.22 }
+.effort-scale b:first-child {height:35%}
+.effort-scale b:nth-child(2):not(:last-child) {height:55%}
+.effort-scale b:nth-child(3):not(:last-child) {height:70%}
+.effort-scale b:nth-child(4):not(:last-child) {height:85%}
+.effort-scale b[data-on=true] {opacity:1}
+.reasoning-menu button:is(:hover,:focus-visible,[aria-checked=true]) .effort-scale {color:var(--accent)}
+@container composer (max-width:435px) {
+  .thinking-toggle > svg:last-child {display:none}
+}
+@media(max-width:460px) {
+  .temp-tools .thinking-toggle {padding:6px;gap:2px}
+  .temp-tools .thinking-toggle > svg:last-child {display:none}
+}

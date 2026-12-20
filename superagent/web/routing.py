@@ -4,7 +4,7 @@ import json
 import re
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from superagent.core import model_health, model_policy
 from superagent.core.budgets import estimate_tokens
@@ -12,10 +12,15 @@ from superagent.core.cancellation import RunCancelled
 from superagent.core.model_routing import choose_model, model_rates
 from superagent.core.model_timings import read_timings
 from superagent.core.providers import factory
-from superagent.core.providers.capabilities import supports_autoroute, supports_reasoning_toggle
+from superagent.core.providers.capabilities import (
+    effort_name, provider_reasoning, reasoning_options, supports_autoroute,
+)
 from superagent.core.providers.pool import effective_providers
 from superagent.gateway.config import ModelRoutingSettings
 from superagent.gateway.models import StrictModel
+
+
+ReasoningChoice = StrictBool | Literal['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
 
 class RoutingPolicy(StrictModel):
@@ -24,7 +29,7 @@ class RoutingPolicy(StrictModel):
     failover: bool = Field(default=True, strict=True)
 
 
-_VISION = re.compile(r'(?:^|[/:_-])(?:gpt-4o|gpt-4\.1|gpt-5|chat-latest|claude-(?:3|sonnet|opus|haiku)|'
+_VISION = re.compile(r'(?:^|[/:_-])(?:gpt-4o|gpt-4\.1|gpt-5|gpt-6|chat-latest|claude-(?:3|sonnet|opus|haiku)|'
                      r'llava|pixtral|gemini|vision|vl)(?:$|[.:-])', re.I)
 
 
@@ -47,7 +52,7 @@ def _options(config, admin, *, management=False, preview=False):
             ref = f'{name}:{model}'
             if access and not access.permits(config, ref, endpoint):
                 continue
-            yield ref, endpoint, rule, trusted, vision, supports_reasoning_toggle(endpoint, model)
+            yield ref, endpoint, rule, trusted, vision, bool(reasoning_options(endpoint, model))
 
 
 def _stock_model(ref, endpoint):
@@ -61,9 +66,14 @@ def catalog(config, admin, root=None):
     candidates = [row for row in _options(config, admin, preview=True)
                   if not _stock_model(row[0], row[1]) or (root and read_timings(root, config, [row[0]]))]
     paused = model_health.paused_models(config, {r[0]:r[1] for r in candidates})
-    return [dict(model=ref, trusted=trusted, vision=vision, reasoning=reasoning,
-                 local=model_policy.local_model(endpoint, ref.partition(':')[2]), paused=ref in paused)
-            for ref, endpoint, _, trusted, vision, reasoning in candidates]
+    rows = []
+    for ref, endpoint, _, trusted, vision, _ in candidates:
+        model = ref.partition(':')[2]
+        options = reasoning_options(endpoint, model)
+        rows.append(dict(model=ref, trusted=trusted, vision=vision, reasoning='none' in options,
+                         reasoning_options=options, local=model_policy.local_model(endpoint, model),
+                         paused=ref in paused))
+    return rows
 
 
 def _binding(ref, endpoint, trusted, vision, reasoning):
@@ -71,6 +81,11 @@ def _binding(ref, endpoint, trusted, vision, reasoning):
     values = (ref, endpoint.type, endpoint.base_url.rstrip('/'), endpoint.verify_tls,
               trusted, vision, reasoning)
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
+
+
+def task_intent(draft):
+    return ('contract_team' if draft.contract_team
+            else 'word' if draft.word_report or draft.editor_rewrite else draft.artifact_kind or '')
 
 
 def select_route(service, draft, agent, admin, masked, task):
@@ -85,8 +100,6 @@ def select_route(service, draft, agent, admin, masked, task):
     photos = len(draft.photo_ids or draft.images)
     needs_vision = photos or any(isinstance(m.get('content'), list) and any(
         isinstance(p, dict) and p.get('type') == 'image_url' for p in m['content']) for m in history)
-    intent = ('contract_team' if draft.contract_team
-              else 'word' if draft.word_report or draft.editor_rewrite else draft.artifact_kind or '')
     tokens = estimate_tokens([history, agent.instructions if agent else '', draft.message]) + 1024 * photos
     policy = policy.model_copy(update={
         'trusted_only': trusted_only,
@@ -94,17 +107,18 @@ def select_route(service, draft, agent, admin, masked, task):
     })
     return route_for_task(service, policy, admin=admin,
                           task=task, tokens=tokens, files=len(draft.files), photos=photos,
-                          needs_vision=bool(needs_vision), reasoning_toggle=draft.reasoning is not None, intent=intent)
+                          needs_vision=bool(needs_vision), reasoning_choice=draft.reasoning, intent=task_intent(draft))
 
 
 def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, needs_vision=False,
-                   reasoning_toggle=False, intent=''):
+                   reasoning_choice=None, intent=''):
     config = service.config
     trusted_only = policy.trusted_only
+    required = effort_name(reasoning_choice)
     options = {ref: (endpoint, rule, trusted, vision, reasoning)
                for ref, endpoint, rule, trusted, vision, reasoning in _options(config, admin)
                if (not trusted_only or trusted) and (not needs_vision or vision)
-               and (not reasoning_toggle or reasoning)}
+               and (required in (None, 'auto') or required in reasoning_options(endpoint, ref.partition(':')[2]))}
     timings = read_timings(service.root, config, options)
     for ref, (endpoint, *_) in list(options.items()):
         if _stock_model(ref, endpoint) and ref not in timings:
@@ -120,8 +134,8 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
         needs = ['доверенную' if trusted_only else 'доступную', 'модель']
         if needs_vision:
             needs.append('с поддержкой изображений')
-        if reasoning_toggle:
-            needs.append('с переключением рассуждения')
+        if required not in (None, 'auto'):
+            needs.append('с выбранным уровнем рассуждения')
         raise ValueError('Автовыбор не нашёл ' + ' '.join(needs) + '. Проверьте раздел «Подключения → Модели».')
     candidates = []
     for ref, (endpoint, rule, _, _, reasoning) in options.items():
@@ -165,10 +179,14 @@ def _approved_endpoint(config, route, model, admin, trusted_only):
     raise RouteChanged('Настройки выбранной модели изменились. Проверьте подключение и повторите запрос.')
 
 
-def routed_provider(config, route, model, admin, trusted_only):
+def routed_provider(config, route, model, admin, trusted_only, reasoning=None):
     endpoint = _approved_endpoint(config, route, model, admin, trusted_only)
     name, model_id = model.split(':', 1)
-    return factory.configured_provider(name, endpoint, model_id, config)
+    provider = factory.configured_provider(name, endpoint, model_id, config)
+    if reasoning is not None:
+        provider.reasoning = provider_reasoning(endpoint, model_id, reasoning,
+                                               complexity=route['receipt']['complexity'])
+    return provider
 
 
 class ModelPlan:
@@ -209,11 +227,8 @@ class ModelPlan:
 
     def _resolve(self, entry):
         admin = self._refresh_access()
-        provider = routed_provider(self.service.config, entry, entry['receipt']['model'],
-                                   admin, self.trusted_only)
-        if self.reasoning is not None:
-            provider.reasoning = self.reasoning
-        return provider
+        return routed_provider(self.service.config, entry, entry['receipt']['model'],
+                               admin, self.trusted_only, self.reasoning)
 
     def start(self):
         self.provider = self._resolve(self.route)

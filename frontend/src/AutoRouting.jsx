@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {ArrowRightLeft, ChevronDown, Gauge, Layers, Scale, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
 import {routeSwitches} from './route-status';
+import {supportsRouteEffort} from './reasoning';
 
 const modes = {
   balanced: ['Баланс', Scale, 'Учитывать сложность задачи, тариф и время ответа.'],
@@ -24,9 +25,10 @@ export function FailoverOption({checked, onChange, busy}) {
   </label>;
 }
 
-export function RouteOptions({policy, setPolicy, candidates, privateMode, busy}) {
+export function RouteOptions({policy, setPolicy, candidates, reasoning, privateMode, busy}) {
   const [expanded, setExpanded] = useState(false);
-  const options = candidates.filter(m => !policy.trusted_only || m.trusted);
+  const allowed = candidates.filter(m => !policy.trusted_only || m.trusted);
+  const options = allowed.filter(m=>supportsRouteEffort(m,reasoning));
   const count = options.length;
   return <div className="route-options">
     <div className="route-cap"><Sparkles size={15}/>Приоритет
@@ -34,6 +36,7 @@ export function RouteOptions({policy, setPolicy, candidates, privateMode, busy})
         Доступно моделей · {count}<ChevronDown size={13}/>
       </button>
     </div>
+    {count<allowed.length&&<small>Показаны модели с выбранным уровнем рассуждения.</small>}
     {expanded && count>0 && <ul className="route-list" tabIndex={0} aria-label="Модели для автовыбора">
       {options.map(m=><li key={m.model}><span>{m.model}</span>
         {m.trusted && <small><ShieldCheck size={14}/>Доверенная</small>}

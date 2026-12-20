@@ -22,6 +22,26 @@ def sse(items):
     return "\n\n".join("data: " + json.dumps(item) for item in items) + "\n\ndata: [DONE]\n\n"
 
 
+def responses_sse(text='', usage=None, calls=(), *, status='completed'):
+    """Responses streams finish with an output snapshot, without a [DONE] sentinel."""
+    events, output = [], []
+    if text:
+        events.append(dict(type='response.output_text.delta', output_index=0, item_id='msg_0',
+                           content_index=0, delta=text))
+        output.append(dict(type='message', id='msg_0', role='assistant', status=status,
+                           content=[dict(type='output_text', text=text, annotations=[])]))
+    output.extend(calls)
+    for i, item in enumerate(output):
+        events.append(dict(type='response.output_item.done', output_index=i, item=item))
+    response = dict(status=status, output=output)
+    if usage is not None:
+        response['usage'] = usage
+    if status == 'incomplete':
+        response['incomplete_details'] = {'reason': 'max_output_tokens'}
+    events.append(dict(type='response.' + status, response=response))
+    return ''.join(f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n" for event in events)
+
+
 def test_openai_streaming_tool_fragments(monkeypatch):
     def handle(request):
         assert request.url.path == "/v1/chat/completions"
@@ -40,7 +60,8 @@ def test_openai_streaming_tool_fragments(monkeypatch):
 
 @pytest.mark.parametrize('cancellable', [False, True])
 @pytest.mark.parametrize('sep', ['\n', '\r', '\r\n'])
-def test_openai_unicode_in_sse_text_and_tool_args_survives_byte_boundaries(monkeypatch, cancellable, sep):
+@pytest.mark.parametrize('official', [False, True])
+def test_openai_unicode_in_sse_text_and_tool_args_survives_byte_boundaries(monkeypatch, cancellable, sep, official):
     text = 'До\u0085сейчас\u2028после\u2029финал'
     args = json.dumps({'title':text, 'other':'первая\vвторая'}, ensure_ascii=False)
     call = {'index':0, 'id':'a', 'function':{'name':'presentation_create', 'arguments':args[:10]}}
@@ -53,6 +74,11 @@ def test_openai_unicode_in_sse_text_and_tool_args_survives_byte_boundaries(monke
                     packet(tool_calls=[call]), packet(tool_calls=[tail]), '',
                     'data: {"choices": [],', 'data: "usage":{"total_tokens":12}}', '',
                     'data: [DONE]', '', 'data: invalid', '']).encode()
+    if official:
+        item = dict(type='function_call', id='fc_1', name='presentation_create', call_id='a', arguments=args)
+        wire = responses_sse(text, {'total_tokens': 12}, [item])
+        wire = wire.replace('"usage":', '\ndata: "usage":')
+        raw = ('\ufeff: ping\n' + wire).replace('\n', sep).encode()
 
     class Pieces(httpx.SyncByteStream, httpx.AsyncByteStream):
         def __iter__(self):
@@ -70,7 +96,7 @@ def test_openai_unicode_in_sse_text_and_tool_args_survives_byte_boundaries(monke
         return httpx.Response(200, stream=Pieces())
 
     transport(monkeypatch, handle)
-    provider = OpenAIProvider('chat-latest', 'https://api.openai.com/v1',
+    provider = OpenAIProvider('chat-latest', 'https://api.openai.com/v1' if official else 'https://proxy.invalid/v1',
                               usage_sink=lambda model, counts: usage.append(counts))
     with cancel_model_requests(threading.Event() if cancellable else None):
         events = list(provider.stream([], []))
@@ -94,7 +120,7 @@ def test_openai_rejects_bad_sse_without_partial_tool_calls_or_retries(monkeypatc
 
     def handle(request):
         calls.append(request)
-        valid = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"x"}}]}}]}\n\n'
+        valid = b'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"x","arguments":""}}\n\n'
         return httpx.Response(200, content=valid + damaged)
 
     transport(monkeypatch, handle)
@@ -180,13 +206,15 @@ def test_openai_chat_latest_retries_http_500_with_json(monkeypatch):
     tool_call = {"id": "call_1", "type": "function", "function": {"name": "echo", "arguments": "{}"}}
 
     def handle(request):
+        assert request.url.path == '/v1/responses'
         body = json.loads(request.content)
         requests.append(body)
         if body["stream"]:
             return httpx.Response(500)
-        return httpx.Response(200, json={"choices": [{"message": {
-            "role": "assistant", "content": "Готово", "tool_calls": [tool_call],
-        }}]})
+        return httpx.Response(200, json={'status': 'completed', 'output': [
+            dict(type='message', role='assistant', content=[dict(type='output_text', text='Готово')]),
+            dict(type='function_call', id='fc_1', call_id='call_1', name='echo', arguments='{}'),
+        ]})
 
     transport(monkeypatch, handle)
     provider = OpenAIProvider("chat-latest", "https://api.openai.com/v1", "private")
@@ -194,10 +222,11 @@ def test_openai_chat_latest_retries_http_500_with_json(monkeypatch):
         {"type": "delta", "text": "Готово"},
         {"type": "message", "message": {"role": "assistant", "content": "Готово", "tool_calls": [tool_call]}},
     ]
-    assert requests == [
-        {"model": "chat-latest", "messages": messages, "tools": tools, "stream": stream}
-        for stream in (True, False)
-    ]
+    first, fallback = requests
+    assert first['stream'] is True and fallback == {**first, 'stream': False}
+    assert first['store'] is False and first['model'] == 'chat-latest'
+    assert first['input'] == messages
+    assert first['tools'] == [dict(type='function', name='echo', parameters={'type': 'object'}, strict=False)]
 
 
 def test_model_error_audit_retains_reference_and_request_id(platform, monkeypatch):

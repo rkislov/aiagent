@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from codecs import BOM_UTF8
 from contextlib import closing
@@ -11,13 +12,17 @@ from uuid import uuid4
 import httpx
 
 from superagent.core import model_health
-from superagent.core.budgets import estimate_tokens, model_call
+from superagent.core.budgets import BudgetExceeded, estimate_tokens, model_call
 from superagent.core.model_calls import completed_message
 from superagent.core.operations import capture_usage, token_usage
-from .base import TRANSIENT_STATUSES, ProviderError, check_response, retry_same_model, stream_error, stream_with_usage
+from . import responses
+from .base import (TRANSIENT_STATUSES, ProviderError, check_response, retry_same_model, stream_error,
+                   stream_model_response, stream_with_usage)
 from .connection import check_stream_cancelled, model_connection
 
 
+# These web-search models have a dedicated Chat Completions integration.
+_SEARCH_MODEL = re.compile(r'(?:gpt-5-search-api|gpt-4o(?:-mini)?-search-preview)(?:-\d{4}-\d{2}-\d{2})?')
 _MAX_EVENT_BYTES = 8 * 1024 * 1024  # One SSE event, not the entire reply.
 _INVALID_EVENT = 'Не удалось прочитать фрагмент ответа модели. Поток данных повреждён или оборван.'
 
@@ -93,6 +98,7 @@ class OpenAIProvider:
         self.model, self.base_url, self.api_key, self.timeout = model, base_url.rstrip("/"), api_key, timeout
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
         self.verify_tls = verify_tls
+        self._response_turns = {}
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         with closing(self.stream(messages, tools)) as events:
@@ -131,7 +137,8 @@ class OpenAIProvider:
                     # Ignore time spent delivering deltas to a slow client.
                     started += time.monotonic() - paused
         except Exception as exc:
-            if ticket and isinstance(exc, ProviderError) and exc.status and not output_bytes:
+            if (ticket and not output_bytes and isinstance(exc, ProviderError)
+                    and (exc.status or isinstance(exc, BudgetExceeded))):
                 ticket.rejected = True
             if not recorded:
                 model_health.record(self.health, (time.monotonic() - started) * 1000, counts, self.rates, exc)
@@ -141,13 +148,16 @@ class OpenAIProvider:
                 capture_usage(self.usage_sink, self.model_ref, counts)
 
     def _stream(self, messages: list[dict], tools: list[dict], max_output=None):
+        hostname = urlsplit(self.base_url).hostname
+        if hostname == 'api.openai.com' and not _SEARCH_MODEL.fullmatch(self.model):
+            yield from self._responses(messages, tools, max_output if max_output is not None else self.output_limit)
+            return
         body = {"model": self.model, "messages": messages, "stream": True}
         if max_output:
-            key = 'max_completion_tokens' if urlsplit(self.base_url).hostname == 'api.openai.com' else 'max_tokens'
+            key = 'max_completion_tokens' if hostname == 'api.openai.com' else 'max_tokens'
             body[key] = max_output
         if self.reasoning is not None:
             body["reasoning_effort"] = "medium" if self.reasoning else "none"
-        hostname = urlsplit(self.base_url).hostname
         if hostname == 'api.deepseek.com':
             # Tool turns use the non-thinking mode; no hidden reasoning needs replaying.
             body['thinking'] = {'type': 'disabled'}
@@ -155,52 +165,27 @@ class OpenAIProvider:
             body["tools"] = tools
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         url = f"{self.base_url}/chat/completions"
-        # chat-latest can fail when opening the stream while its JSON response still works.
-        use_json_on_500 = retry_same_model() and hostname == "api.openai.com" and self.model == "chat-latest"
-        retry_statuses = TRANSIENT_STATUSES - {500} if use_json_on_500 else TRANSIENT_STATUSES
         content, calls, counts = "", {}, None
         truncated = False
         try:
             with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
-                try:
-                    with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=retry_statuses,
-                                           include_usage=self.usage_sink is not None) as response:
-                        for data in _sse_events(response):
-                            if "error" in data:
-                                raise stream_error("Provider reported a streaming error", data["error"])
-                            counts = token_usage(data.get("usage")) or counts
-                            for choice in data.get("choices", [])[:1]:
-                                truncated |= choice.get("finish_reason") == "length"
-                                delta = choice.get("delta", {})
-                                if delta.get("content"):
-                                    content += delta["content"]
-                                    yield {"type": "delta", "text": delta["content"]}
-                                for part in delta.get("tool_calls", []):
-                                    call = calls.setdefault(part["index"], {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                                    call["id"] += part.get("id", "")
-                                    for field in ("name", "arguments"):
-                                        call["function"][field] += part.get("function", {}).get(field, "")
-                except ProviderError as exc:
-                    if not use_json_on_500 or exc.status != 500:
-                        raise
-                    response = client.post(url, json={**body, "stream": False}, headers=headers)
-                    check_response(response)
-                    try:
-                        data = response.json()
-                        counts = token_usage(data.get("usage"))
-                        truncated = data["choices"][0].get("finish_reason") == "length"
-                        result = data["choices"][0]["message"]
-                        content = result.get("content") or ""
-                        for index, call in enumerate(result.get("tool_calls") or []):
-                            calls[index] = {
-                                "id": call.get("id"),
-                                "type": "function",
-                                "function": {key: call["function"][key] for key in ("name", "arguments")},
-                            }
-                    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as invalid:
-                        raise ProviderError("Model returned an invalid response") from invalid
-                    if content:
-                        yield {"type": "delta", "text": content}
+                with stream_with_usage(client, url, body=body, headers=headers, retry_statuses=TRANSIENT_STATUSES,
+                                       include_usage=self.usage_sink is not None) as response:
+                    for data in _sse_events(response):
+                        if "error" in data:
+                            raise stream_error("Provider reported a streaming error", data["error"])
+                        counts = token_usage(data.get("usage")) or counts
+                        for choice in data.get("choices", [])[:1]:
+                            truncated |= choice.get("finish_reason") == "length"
+                            delta = choice.get("delta", {})
+                            if delta.get("content"):
+                                content += delta["content"]
+                                yield {"type": "delta", "text": delta["content"]}
+                            for part in delta.get("tool_calls", []):
+                                call = calls.setdefault(part["index"], {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                                call["id"] += part.get("id", "")
+                                for field in ("name", "arguments"):
+                                    call["function"][field] += part.get("function", {}).get(field, "")
         except httpx.HTTPError as exc:
             raise ProviderError("Could not reach model API or streaming request timed out") from exc
         yield {"type": "usage", "counts": counts}
@@ -215,3 +200,36 @@ class OpenAIProvider:
         if max_output and truncated:
             event["truncated"] = True
         yield event
+
+    def _responses(self, messages, tools, max_output):
+        from .capabilities import resolve_reasoning
+
+        if max_output is not None and max_output < 16:
+            raise BudgetExceeded('Для ответа OpenAI нужно не менее 16 выходных токенов. Проверьте лимиты.')
+        effort = resolve_reasoning(self.model, self.reasoning, messages)
+        turns = self._response_turns.setdefault(self.model, {})
+        body = responses.request(self.model, messages, tools, max_output, effort, turns)
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        url = f"{self.base_url}/responses"
+        # Preserve the non-streaming retry for chat-latest, only if the
+        # streaming request was rejected before a single event was read.
+        fallback = self.model == 'chat-latest' and retry_same_model()
+        retry_statuses = TRANSIENT_STATUSES - {500} if fallback else TRANSIENT_STATUSES
+        try:
+            with model_connection(self.timeout, verify_tls=self.verify_tls) as client:
+                try:
+                    with stream_model_response(client, url, body=body, headers=headers,
+                                               retry_statuses=retry_statuses) as response:
+                        yield from responses.events(_sse_events(response), turns, body['input'])
+                except ProviderError as exc:
+                    if not fallback or exc.status != 500:
+                        raise
+                    response = client.post(url, json={**body, 'stream': False}, headers=headers)
+                    check_response(response)
+                    try:
+                        data = response.json()
+                    except (ValueError, RecursionError):
+                        raise ProviderError('Модель вернула некорректный ответ.') from None
+                    yield from responses.events([{'type': 'response.completed', 'response': data}], turns, body['input'])
+        except httpx.HTTPError as exc:
+            raise ProviderError("Could not reach model API or streaming request timed out") from exc

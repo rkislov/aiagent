@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from superagent.core import agent_loop, model_timings as timings
 from superagent.core.operations import Operations
 from superagent.web.app import create_app
-from test_providers import sse, transport
+from test_providers import responses_sse, transport
 from test_studio_test import draft, preview, run
 
 
@@ -108,9 +108,7 @@ def test_studio_supplies_same_duration_as_comparison(platform, monkeypatch):
     endpoint = platform.config.providers['openai']
     endpoint.api_key_env = None
     endpoint.api_key = SecretStr('studio-test-key')
-    transport(monkeypatch, lambda request: httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'answer'}}]},
-    ])))
+    transport(monkeypatch, lambda request: httpx.Response(200, text=responses_sse('answer')))
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
         payload = draft(model=model)
         result = run(client, payload, preview(client, payload))

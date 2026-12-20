@@ -15,7 +15,7 @@ from superagent.core.cancellation import RunCancelled
 from superagent.core.providers.base import ProviderError, failover_attempt
 from superagent.core.providers.factory import make_provider
 from superagent.gateway.config import Config, ProviderConfig
-from test_providers import sse, transport
+from test_providers import responses_sse, sse, transport
 
 REF = 'test:private-model'
 
@@ -96,8 +96,11 @@ def test_public_tariff_and_binding_frozen_at_dispatch(config, monkeypatch):
     original = endpoint.model_copy(deep=True)
     client = make_provider(ref, config)
     endpoint.base_url = 'https://other.invalid'
-    transport(monkeypatch, lambda _: httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'ok'}}], 'usage': dict(prompt_tokens=10, completion_tokens=5)}])))
+    def answer(request):
+        assert str(request.url) == 'https://api.openai.com/v1/responses'
+        return httpx.Response(200, text=responses_sse('ok', dict(input_tokens=10, output_tokens=5)))
+
+    transport(monkeypatch, answer)
     client.chat([], [])
     assert health.snapshot(config, {ref: endpoint})[ref]['attempts'] == 0
     row = health.snapshot(config, {ref: original})[ref]

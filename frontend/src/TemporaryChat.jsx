@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
 import PresentationProfile from './PresentationProfile';
+import ReasoningMenu from './ReasoningMenu';
+import {reasoningControl} from './reasoning';
 import {isPresentationTask, presentationTask} from './presentation-profiles';
 import {PrivateDeck} from './PrivateAnswer';
 import {turnValues} from './private-chunks';
@@ -13,7 +15,7 @@ import {contextTokens, estimateTokens} from './token-budget';
 
 const lifetime=60*60*1000;
 
-export default function TemporaryChat({api,models,initialModel,initialPrivate,initialRouting,projectId,localOnly,requiredPrivacy,onClose}){
+export default function TemporaryChat({api,workspace,candidates,models,initialModel,initialPrivate,initialRouting,projectId,localOnly,requiredPrivacy,onClose}){
   const dialog=useRef(null), list=useRef(null), picker=useRef(null), active=useRef(null);
   const [expires]=useState(()=>Date.now()+lifetime);
   const [remaining,setRemaining]=useState(60);
@@ -31,6 +33,8 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
     priority:selection.slice(5),trusted_only:privacy||inheritedTrust,failover
   }:null;
   const model=routing?initialModel:selection;
+  const [thinking,setThinking]=useState(null);
+  const effort=workspace.reasoning_options && reasoningControl({workspace,model,routing,candidates,selection:thinking});
   const [connection,setConnection]=useState(null);
   const busy=!!stage;
   const budget=useTokenBudget(api,null,busy);
@@ -108,7 +112,8 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
       signal.throwIfAborted();
       if(Date.now()>=expires){end();return;}
       if(messages.join('').length>200000)throw Error('Слишком много текста. Откройте новый временный чат.');
-      const body=JSON.stringify({model,messages,project_id:projectId,masked:privacy,local_only:!!localOnly,...(routing?{routing}:{})});
+      const body=JSON.stringify({model,messages,project_id:projectId,masked:privacy,local_only:!!localOnly,
+        ...(routing?{routing}:{}),...(effort?.request==null?{}:{reasoning:effort.request})});
       const result=await api('/temporary-chat',{method:'POST',cache:'no-store',signal,body});
       receipt=result.routing;
       return result.text;
@@ -197,12 +202,13 @@ export default function TemporaryChat({api,models,initialModel,initialPrivate,in
           <button type="button" className="temp-mask" aria-pressed={privacy} disabled={requiredPrivacy||localOnly||busy||!!history.length}
             title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
             <LockKeyhole size={15}/>{localOnly?'Локально':privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
+          {effort&&<ReasoningMenu key={effort.key} control={effort} disabled={busy} onChange={setThinking}/>}
           <select aria-label="Модель временного чата" value={selection} disabled={busy||!!history.length}
             onChange={e=>{setSelection(e.target.value);setError('');}}>
             <optgroup label="Автоматический выбор">
               {Object.entries(priorities).map(([id,label])=><option key={id} value={'auto/'+id}>Авто · {label}</option>)}
             </optgroup>
-            <optgroup label="Выбрать вручную">{models.map(m=><option key={m}>{m}</option>)}</optgroup>
+            <optgroup label="Выбрать вручную">{models.map(m=><option key={m} value={m}>{m}{workspace.reasoning_options?.[m]?.length?' · рассуждение':''}</option>)}</optgroup>
           </select>
           {busy?<button type="button" aria-label="Остановить" className="button primary" onClick={()=>active.current?.controller.abort()}><Square size={15}/></button>:
             <button type="submit" className="button primary" aria-label="Отправить временное сообщение" disabled={disabled}><ArrowUp size={18}/></button>}

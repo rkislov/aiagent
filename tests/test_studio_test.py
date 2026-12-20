@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from superagent.core.budgets import estimate_tokens
 from superagent.web.app import create_app
 from test_auth import login
-from test_providers import sse, transport
+from test_providers import responses_sse, transport
 
 
 PREVIEW = '/api/studio/preview'
@@ -76,22 +76,24 @@ def test_trial_meters_one_model_turn_without_dispatch_or_persistence(client, pla
     monkeypatch.setattr(platform.runner.builtins, 'run', never_execute)
     monkeypatch.setattr(platform.runner.executor, 'run', never_execute)
     requests, responses = outbound
-    calls = [{'index': i, 'id': f'call_{i}', 'function': {'name': name, 'arguments': '{"text":"secret-argument"}'}}
+    calls = [dict(type='function_call', id=f'fc_{i}', call_id=f'call_{i}', name=name,
+                  arguments='{"text":"secret-argument"}')
              for i, name in enumerate(('office_create', 'save_report'))]
-    responses.append(httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'secret-answer', 'tool_calls': calls}}]},
-        {'usage': {'prompt_tokens': 90, 'completion_tokens': 30, 'total_tokens': 120}},
-    ])))
+    responses.append(httpx.Response(200, text=responses_sse(
+        'secret-answer', dict(input_tokens=90, output_tokens=30, total_tokens=120), calls)))
     result = run(client, payload, plan)
     body, = requests
-    assert body['max_completion_tokens'] == payload['max_output']
-    assert payload['agent']['instructions'] in body['messages'][0]['content']
-    assert GUIDE['instructions'] in body['messages'][0]['content']
-    assert body['messages'][-1]['content'] == payload['message']
-    names = {t['function']['name'] for t in body['tools']}
+    assert body['max_output_tokens'] == payload['max_output']
+    assert payload['agent']['instructions'] in body['input'][0]['content']
+    assert GUIDE['instructions'] in body['input'][0]['content']
+    assert body['input'][-1]['content'] == payload['message']
+    names = {t['name'] for t in body['tools']}
     assert 'office_create' in names and 'save_report' not in names
     estimate = plan['estimate']
-    assert estimate['input_tokens'] == estimate_tokens((body['messages'], body['tools']))
+    # Preview is charged against canonical tools, before the provider flattens them.
+    tools = [{'type': t['type'], 'function': {k: v for k, v in t.items() if k not in ('type', 'strict')}}
+             for t in body['tools']]
+    assert estimate['input_tokens'] == estimate_tokens((body['input'], tools))
     assert estimate['output_tokens'] == 512
     assert estimate['total_tokens'] == estimate['input_tokens'] + 512
     assert result['answer'] == 'secret-answer'
@@ -114,9 +116,8 @@ def test_trial_meters_one_model_turn_without_dispatch_or_persistence(client, pla
 def test_missing_usage_is_estimated_and_charged_once(client, outbound):
     payload = draft()
     plan = preview(client, payload)
-    events = [{'choices': [{'delta': {'content': 'Ответ без статистики'}}]}]
     _, responses = outbound
-    responses.append(httpx.Response(200, text=sse(events)))
+    responses.append(httpx.Response(200, text=responses_sse('Ответ без статистики')))
     usage = run(client, payload, plan)['usage']
     assert usage['estimated'] and usage['output_tokens'] > 0
     assert usage['input_tokens'] == plan['estimate']['input_tokens']
@@ -134,12 +135,10 @@ def test_trial_caps_output_to_budget_and_preserves_a_reported_total_only(client,
     assert plan['remaining'] == plan['estimate']['total_tokens'] == limit
     assert plan['estimate']['output_tokens'] == 64
     requests, responses = outbound
-    responses.append(httpx.Response(200, text=sse([
-        {'choices': [{'delta': {'content': 'Результат'}}]}, {'usage': {'total_tokens': 94}}
-    ])))
+    responses.append(httpx.Response(200, text=responses_sse('Результат', {'total_tokens': 94})))
     usage = run(client, payload, plan)['usage']
     body, = requests
-    assert body['max_completion_tokens'] == 64
+    assert body['max_output_tokens'] == 64
     assert usage['total_tokens'] == 94 and not usage['estimated']
     assert usage['input_tokens'] is usage['output_tokens'] is None
 
@@ -339,17 +338,15 @@ def test_compare_quotes_are_bound_to_each_model_and_survive_partial_failure(clie
     requests, responses = outbound
     assert not requests
     responses.extend([httpx.Response(401, text='secret-key'),
-                      httpx.Response(200, text=sse([
-                          {'choices': [{'delta': {'content': 'Результат'}}]},
-                          {'usage': {'prompt_tokens': 100, 'completion_tokens': 31, 'total_tokens': 131}},
-                      ]))])
+                      httpx.Response(200, text=responses_sse(
+                          'Результат', dict(input_tokens=100, output_tokens=31, total_tokens=131)))])
     failure = client.post(RUN, json={**payload, 'fingerprint': first['fingerprint']})
     assert failure.status_code == 502 and 'secret-key' not in failure.text
     result = run(client, draft(model=SECOND), second)
     assert result['answer'] == 'Результат' and result['duration_ms'] > 0
     assert result['usage']['total_tokens'] == 131
     assert len(requests) == 2
-    for field in ('messages', 'tools', 'max_completion_tokens'):
+    for field in ('input', 'tools', 'max_output_tokens'):
         assert requests[0].get(field) == requests[1].get(field)
     assert client.get('/api/conversations').json() == []
 

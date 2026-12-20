@@ -11,7 +11,8 @@ from superagent.core import model_policy
 from .privacy import verify_masked
 from superagent.core.budgets import BudgetExceeded, estimate_tokens
 from superagent.core.model_calls import ModelsUnavailable, model_events
-from superagent.core.providers.capabilities import supports_chat
+from superagent.core.model_routing import task_complexity
+from superagent.core.providers.capabilities import provider_reasoning, supports_chat
 from superagent.core.providers.connection import cancel_model_requests
 from superagent.core.providers.factory import make_provider
 from superagent.core.providers.pool import effective_providers
@@ -23,6 +24,7 @@ class TemporaryRequest(StrictModel):
     model: str = Field(pattern=r'^[a-z][a-z0-9_-]*:.+$', max_length=200)
     messages: list[str] = Field(min_length=1, max_length=41)
     routing: model_routing.RoutingPolicy | None = None
+    reasoning: model_routing.ReasoningChoice | None = None
     masked: bool = Field(default=False, strict=True)
     local_only: bool = Field(default=False, strict=True)
     project_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
@@ -78,6 +80,12 @@ def register_temporary(app, service, auth, lock, active, users):
             endpoint = effective_providers(config).get(provider)
             if not endpoint or model not in endpoint.models or not supports_chat(endpoint,model):
                 raise HTTPException(400,'Выберите доступную модель чата')
+            try:
+                complexity = (task_complexity(draft.messages[-1], estimate_tokens(draft.messages))
+                              if draft.reasoning == 'auto' else None)
+                setting = provider_reasoning(endpoint, model, draft.reasoning, complexity=complexity)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
         elif draft.masked:
             policy = policy.model_copy(update={'trusted_only': True})
         cancelled = threading.Event()
@@ -98,15 +106,19 @@ def register_temporary(app, service, auth, lock, active, users):
                 plan = None
                 if policy is None:
                     client = make_provider(draft.model, config)
+                    if setting is not None:
+                        client.reasoning = setting
                 else:
                     try:
                         route = model_routing.route_for_task(service, policy, admin=admin, task=draft.messages[-1],
-                                                             tokens=estimate_tokens(messages))
+                                                             tokens=estimate_tokens(messages),
+                                                             reasoning_choice=draft.reasoning)
                     except ValueError as exc:
                         raise HTTPException(400, str(exc)) from None
                     receipt = route['receipt']
                     plan = model_routing.ModelPlan(service, route, cancelled, auth=auth, request=request,
-                                                   agent='temporary_chat', trusted_only=policy.trusted_only)
+                                                   agent='temporary_chat', trusted_only=policy.trusted_only,
+                                                   reasoning=draft.reasoning)
                     client = plan.start()
                 if draft.masked and access.mode != 'normal':
                     verify_masked(config, '\n'.join(draft.messages), cancelled)

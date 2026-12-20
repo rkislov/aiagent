@@ -83,14 +83,15 @@ def test_reasoning_switch_forwards_explicit_values_only(platform, monkeypatch):
     import httpx
     import json
     from superagent.gateway.config import ProviderConfig
-    from test_providers import transport, sse
+    from test_providers import transport, responses_sse
     requests = []
 
     def handler(request):
         requests.append(json.loads(request.content))
         if request.url.path.endswith('/api/chat'):
             return httpx.Response(200, json={'message': {'content': 'ok'}, 'done': True})
-        return httpx.Response(200, text=sse([{'choices':[{'delta':{'content':'ok'}}]}]))
+        assert request.url.path == '/v1/responses'
+        return httpx.Response(200, text=responses_sse('ok'))
 
     transport(monkeypatch, handler)
     platform.config.providers['local'] = ProviderConfig(type='ollama',base_url='http://localhost:11434',models=['qwen3:8b'])
@@ -99,7 +100,8 @@ def test_reasoning_switch_forwards_explicit_values_only(platform, monkeypatch):
         supported = client.get('/api/workspace').json()['reasoning_models']
         assert 'local:qwen3:8b' in supported and 'remote:gpt-5.4' in supported
         draft = dict(message='test', conversation=True)
-        for ref, key, on, off in [('local:qwen3:8b','think',True,False), ('remote:gpt-5.4','reasoning_effort','medium','none')]:
+        for ref, key, on, off in [('local:qwen3:8b','think',True,False),
+                                  ('remote:gpt-5.4','reasoning',{'effort':'medium'},{'effort':'none'})]:
             for choice, expected in [(True,on),(False,off),(None,None)]:
                 count = len(requests)
                 result = client.post('/api/chat', json=dict(draft,model=ref,reasoning=choice))

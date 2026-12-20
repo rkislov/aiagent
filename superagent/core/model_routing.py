@@ -50,7 +50,7 @@ _STANDARD = re.compile(
 )
 
 
-def _complexity(text, tokens, files, photos, intent):
+def task_complexity(text, tokens, files=0, photos=0, intent=''):
     task = text.strip().casefold().replace('ё', 'е')
     if (files + photos >= 2 or tokens >= 8000 or len(task) >= 6000 or
             intent in ('contract_team', 'legal_practice', 'presentation', 'deep_research') or
@@ -115,7 +115,7 @@ def choose_model(candidates, *, text, input_tokens, priority='balanced', files=0
     """Select one eligible model. The receipt contains no query or endpoint data."""
     if priority not in ('balanced', 'quality', 'cost', 'speed'):
         raise ValueError('Неизвестный приоритет выбора модели.')
-    complexity = _complexity(text, input_tokens, files, photos, intent)
+    complexity = task_complexity(text, input_tokens, files, photos, intent)
     target = {'simple': 0, 'standard': 1, 'complex': 2}[complexity]
     output = _OUTPUT[complexity]
     options = [_option(candidate, input_tokens, output) for candidate in candidates]
