@@ -49,3 +49,10 @@
   .ner-tags>div span{grid-column:span 2}
   .ner-scores strong{font-size:17px}
 }
+.ner-vault{margin:0 0 16px;padding:13px 18px}
+.ner-vault .ner-line>div{flex:1;min-width:170px}
+.ner-vault .ner-line>svg{color:var(--accent)}
+.ner-vault form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ner-vault form small{flex-basis:100%}
+.ner-vault form input{flex:1;min-width:min(200px,100%);max-width:100%}
+.ner-vault .ner-link{justify-self:start}

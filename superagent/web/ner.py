@@ -1,4 +1,5 @@
 """Platform-wide NER releases. Only fixed-size numeric parameters cross the wire."""
+import base64
 import json
 import time
 from contextlib import closing
@@ -42,7 +43,8 @@ class Restore(StrictModel):
     version: Index
 
 
-def register_ner(app, service, auth, require_admin):
+def register_ner(app, service, auth, require_admin, require_admin_role):
+    register_vault(app, auth, require_admin, require_admin_role)
     def active(db):
         row = db.execute('SELECT id, weights FROM ner_releases WHERE format=? ORDER BY id DESC LIMIT 1',
                          (FORMAT,)).fetchone()
@@ -105,3 +107,85 @@ def register_ner(app, service, auth, require_admin):
     @app.post('/api/model-center/ner/restore')
     def restore(request: Request, draft: Restore):
         return save(request, draft)
+
+
+Revision = Annotated[str, Field(strict=True, pattern=r'^[0-9a-f]{32}$')]
+MAX_BLOB = 16 * 1024**2
+VAULT = '/api/model-center/ner/vault'
+
+
+class VaultVersion(StrictModel):
+    revision: Revision
+
+
+class VaultWrite(VaultVersion):
+    owner: Revision
+    previous: Revision | None
+    salt: str = Field(min_length=24, max_length=24)
+    iv: str = Field(min_length=16, max_length=16)
+    ciphertext: str = Field(min_length=44, max_length=4*((MAX_BLOB+2)//3))
+
+    def decode(self):
+        try:
+            salt, iv, data = (base64.b64decode(value, validate=True)
+                              for value in (self.salt, self.iv, self.ciphertext))
+            if len(salt) == 16 and len(iv) == 12 and 32 <= len(data) <= MAX_BLOB:
+                return salt, iv, data
+        except ValueError:
+            pass
+        raise HTTPException(422, 'Некорректный формат зашифрованного набора.')
+
+
+def register_vault(app, auth, require_admin, require_admin_role):
+    # Personal autosaves never mutate a shared model. Publication and deletion
+    # remain separate, explicitly confirmed actions. Never log the envelope.
+    def conflict():
+        raise HTTPException(409, 'Набор изменён в другой вкладке. Сохраните локальные правки и откройте его заново.')
+
+    @app.get(VAULT)
+    def read(request: Request, data: bool = False):
+        require_admin_role(request)
+        owner = request.state.user['id']
+        with closing(auth.connect()) as db:
+            row = db.execute('''SELECT revision, updated, salt, iv, CASE WHEN ? THEN ciphertext END
+                                FROM ner_vaults WHERE owner=?''', (data, owner)).fetchone()
+        result = dict(owner=owner, revision=row[0] if row else None, updated=row[1] if row else None)
+        if row and data:
+            for field, raw in zip(('salt','iv','ciphertext'), row[2:]):
+                result[field] = base64.b64encode(raw).decode('ascii')
+        return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+    @app.put(VAULT)
+    def autosave(request: Request, draft: VaultWrite):
+        require_admin_role(request)
+        owner = request.state.user['id']
+        if draft.owner != owner:
+            conflict()
+        salt, iv, data = draft.decode()
+        with closing(auth.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            auth.groups.require_admin(db, owner)
+            row = db.execute('SELECT revision, salt, iv FROM ner_vaults WHERE owner=?', (owner,)).fetchone()
+            if draft.previous != (row[0] if row else None) or draft.previous == draft.revision:
+                conflict()
+            if row and (row[1] != salt or row[2] == iv):
+                conflict()
+            now = time.time()
+            db.execute('''INSERT INTO ner_vaults(owner,revision,salt,iv,ciphertext,updated)
+                          VALUES(?,?,?,?,?,?) ON CONFLICT(owner) DO UPDATE SET
+                          revision=excluded.revision,iv=excluded.iv,ciphertext=excluded.ciphertext,
+                          updated=excluded.updated''', (owner, draft.revision, salt, iv, data, now))
+        return {'revision': draft.revision, 'updated': now}
+
+    @app.post(VAULT+'/remove')
+    def remove(request: Request, version: VaultVersion):
+        require_admin(request)
+        owner = request.state.user['id']
+        with closing(auth.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            auth.groups.require_admin(db, owner)
+            if not db.execute('DELETE FROM ner_vaults WHERE owner=? AND revision=?',
+                              (owner,version.revision)).rowcount:
+                conflict()
+            auth.security_event(db, owner, owner, 'ner_vault_removed')
+        return {'revision': None, 'updated': None}

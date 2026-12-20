@@ -91,7 +91,7 @@ const prefix = (...parts) => IDBKeyRange.bound(parts, [...parts, []]);
 const getHeader = owner => transaction(owner, 'readonly', header => header);
 const randomBytes = size => crypto.getRandomValues(new Uint8Array(size));
 
-async function deriveKey(password, salt) {
+export async function deriveKey(password, salt) {
   const bytes = encoder.encode(password);
   try {
     const material = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveKey']);

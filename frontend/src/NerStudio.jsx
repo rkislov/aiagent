@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ArrowRight, Check, Download, FileUp, Highlighter, History, Play, RotateCcw, ShieldCheck, X} from 'lucide-react';
 import {PRIVATE_FILE_ACCEPT} from './officeUpload';
 import {documentText} from './private-chat';
+import {useNerVault} from './NerVault';
 import {annotate, fineTune, labels, mark, readExamples, splitText, unpack, unsupportedCount} from './ner-model';
 import holdout from '../../tools/privacy-ner/holdout.jsonl';
 
@@ -111,7 +112,12 @@ export default function NerStudio({api,active,execute,saving,revision,nerGuard})
   const current=rows[index];
   const checked=rows.filter(r=>r.reviewed);
   const count=checked.filter(r=>!r.test).length;
-  const busy=!!status||saving;
+  const vault=useNerVault({api,active,rows,index,replace(data,position){
+    for(const row of data)sequence.current=Math.max(sequence.current,parseInt(row.source,10));
+    update(data);setIndex(position);
+  }});
+  const busy=!!status||saving||vault.busy;
+  const unsaved=!!input || (vault.unlocked?vault.dirty:!!rows.length);
   useEffect(()=>{
     if(!active)return;
     const c=new AbortController();
@@ -125,15 +131,15 @@ export default function NerStudio({api,active,execute,saving,revision,nerGuard})
   },[active,api,revision,reload]);
   useEffect(()=>()=>job.current?.abort(),[]);
   useEffect(()=>{
-    if(!rows.length&&!input)return;
+    if(!unsaved)return;
     const warn=e=>{e.preventDefault();e.returnValue='';};
     window.addEventListener('beforeunload',warn);
-    if(nerGuard)nerGuard.current=()=>confirm('Выйти из центра моделей? Разметка и исходные тексты будут удалены из редактора. Проверенные примеры можно заранее сохранить в JSONL.');
+    if(nerGuard)nerGuard.current=()=>confirm('Выйти из центра моделей? Несохранённые изменения и текст в поле ввода будут потеряны.');
     return ()=>{
       if(nerGuard)nerGuard.current=null;
       window.removeEventListener('beforeunload',warn);
     };
-  },[rows.length,!!input,nerGuard]);
+  },[unsaved,nerGuard]);
 
   function update(data){
     setRows(data);setResult(null);setError('');setMessage('');
@@ -205,15 +211,16 @@ export default function NerStudio({api,active,execute,saving,revision,nerGuard})
   return <div hidden={!active}>
     <div className="ner-heading ner-line">
       <div><h2>aiagent NER · {release?.weights?version(release.revision):'Встроенная модель'}</h2>
-        <small>Разметка и обучение выполняются на устройстве. После выхода из центра моделей примеры удалятся.</small></div>
+        <small>Разметка и обучение выполняются на устройстве. {vault.unlocked?'Автосохранение включено.':'Для продолжения работы на другом устройстве откройте личный набор.'}</small></div>
       {!!rows.length && <button className="button secondary" disabled={busy} onClick={()=>{
-        if(confirm('Удалить все примеры из редактора?')){update([]);setInput('');setIndex(0);}
+        if(confirm(vault.unlocked?'Очистить все примеры в редакторе и в наборе на сервере?':'Удалить все примеры из редактора?')){update([]);setInput('');setIndex(0);}
       }}>Очистить</button>}
     </div>
     {error && <p className="ner-feedback" role="alert">{error}</p>}
     {message && <p className="ner-feedback" role="status">{message}</p>}
     {status && <div className="ner-feedback ner-line" role="status">{status}
       {job.current && <button className="button secondary" onClick={()=>job.current?.abort()}>Остановить</button>}</div>}
+    {vault.panel(!!status||saving)}
     {release && <div className="ner-layout">
       <div className="ner-stack">
         <section className="mc-card ner-card">

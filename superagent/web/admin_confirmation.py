@@ -15,6 +15,7 @@ PURPOSE = 'admin_mutation'
 APPROVED = 'admin_mutation_approved'
 HEADER = 'X-Aiagent-Admin-Ticket'
 LABELS = {
+    '/api/model-center/ner/vault/remove': 'Удаление личного набора разметки',
     '/api/model-center/ner': 'Включение модели обезличивания для всех пользователей',
     '/api/model-center/ner/restore': 'Восстановление модели обезличивания',
     '/api/users': 'Создание пользователя',

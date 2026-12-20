@@ -669,7 +669,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     from superagent.web.privacy import verify_masked
     register_center(app, service, auth, require_admin, tests_lock)
     from superagent.web.ner import register_ner
-    register_ner(app, service, auth, require_admin)
+    register_ner(app, service, auth, require_admin, require_admin_role)
 
     @app.exception_handler(model_policy.PolicyDenied)
     async def policy_denied(request, exc):
