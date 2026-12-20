@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>aiagent — приватная работа с документами и ИИ</title>
+<meta name="description" content="Обезличивание документов на русском языке, локальные модели и ИИ-агенты на вашем сервере. Разметка aiagent NER, Word, PDF, презентации и автоматизация.">
+<meta name="theme-color" content="#faf9ff">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="aiagent · Приватная работа с документами">
+<meta property="og:description" content="Посмотрите, какие данные получает модель, как восстановить ответ и настроить обработку внутри организации.">
+<meta property="og:image" content="https://rkislov.github.io/aiagent/img/annotations.png">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 2c2 2 6 3.5 9 4v5q0 7-9 11-9-4-9-11V6c3-.5 7-2 9-4Zm-4 10 3 3 5-6"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5v6h5M9 12h6m-6 4h5"/></symbol>
+<symbol id="server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.2M6 17.5h.2"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+</defs></svg>
+<header><div class="wrap bar">
+<a class="brand" href="#top"><img src="favicon.svg" width="36" height="36" alt="">aiagent</a>
+<button id="menu" aria-controls="nav" aria-expanded="false">Разделы ⌄</button><nav id="nav" aria-label="По сайту"><a href="#privacy">Приватность</a><a href="#screens">Интерфейс</a><a href="#features">Возможности</a><a href="https://ai.kislovs.ru/static/guide.html">Справка <svg><use href="#out"/></svg></a></nav>
+<a class="button dark" href="https://github.com/rkislov/aiagent">GitHub <svg><use href="#out"/></svg></a>
+</div></header>
+<main id="top">
+<div class="intro"><section class="wrap hero">
+<div class="pitch">
+<div class="tag"><span></span> Открытый код · Apache 2.0</div>
+<h1><em>Приватный ИИ</em> для работы с документами</h1>
+<p>Скройте имена и реквизиты до анализа, а в готовом ответе верните исходные значения. Или оставьте всю обработку на локальных моделях.</p>
+<div class="cta"><a class="button purple" href="#install">Установить aiagent <svg><use href="#arrow"/></svg></a><a class="button ghost" href="#screens">Посмотреть интерфейс</a></div>
+</div>
+<div class="demo">
+<div class="demoHeader"><svg><use href="#shield"/></svg> Пример обезличивания <span>aiagent NER</span></div>
+<div class="paper">
+<div class="file"><svg><use href="#file"/></svg><span id="filename">Договор поставки.docx</span><span id="step">01 / 03</span></div>
+<div id="example" aria-live="polite">
+<h3>Условия поставки</h3>
+<p>Поставщик <mark>ООО «Маяк»</mark> передаёт товар в течение 10 рабочих дней после оплаты.</p>
+<p>Представитель заказчика <mark class="blue">Вера Лесина</mark> принимает товар по адресу <mark class="mint">ул. Лесная, д. 5</mark>.</p>
+</div>
+</div>
+<div id="stages" class="tabs" role="group" aria-label="Этапы обработки"><button aria-pressed="true">Оригинал</button><button aria-pressed="false">Что видит ИИ</button><button aria-pressed="false">Ответ</button></div>
+<div id="hint">Выберите «Что видит ИИ», чтобы увидеть замены</div>
+</div>
+</section></div>
+<section class="wrap section" id="privacy">
+<div class="label">01 &nbsp; / &nbsp; Приватность</div>
+<h2>Кому доступен исходный текст?</h2>
+<p class="lead">В приватном чате есть два режима. До отправки выберите подходящий для своего документа или задайте обязательную политику для команды.</p>
+<div class="pair">
+<article><svg><use href="#lock"/></svg><h3>Обезличивание</h3><p>Доверенная модель получает оригинал. Браузер объединяет её разметку с подсказками aiagent NER и правилами для телефонов, почты и реквизитов.</p>
+<p>Модель анализа получает текст с метками. После анализа доверенная модель помогает вернуть значения, а браузер проверяет подстановку.</p>
+<strong>Автоматическая разметка может пропустить данные. Серверный провайдер разметки видит исходный текст.</strong></article>
+<article><svg><use href="#server"/></svg><h3>Только локально</h3><p>Браузер применяет правила и aiagent NER. Задание получает доверенная локальная модель, подключённая к вашему серверу aiagent.</p>
+<p>Если доступной локальной модели нет, запрос останавливается. Автоматический выбор и резервная модель подчиняются политике приватности.</p>
+<strong>Для внутреннего контура проверьте, где размещены сервер, модели и их подключения.</strong></article>
+</div>
+<div class="training">
+<div><div class="label">aiagent NER</div><h3>Научите модель узнавать ваши документы</h3><p>Выделите пропущенные фразы, исправьте категорию и подтвердите разметку. Только проверенные примеры попадут в обучение. Сравните ошибки на отдельной выборке, прежде чем включать версию для команды.</p><a class="link" href="https://ai.kislovs.ru/static/guide.html#private--как-разметить-документы-и-дообучить-aiagent-ner">Руководство по разметке <svg><use href="#arrow"/></svg></a></div>
+<div><div class="label">Хранение</div><h3>Два отдельных хранилища</h3><p><b>Разметка.</b> Включите автосохранение. Браузер шифрует набор до передачи на сервер. Продолжить можно с другого устройства по той же парольной фразе.</p><p><b>История приватного чата.</b> Включается отдельно. Зашифрованные диалоги и копии вложений остаются в браузере на этом устройстве.</p><small>Забытую фразу восстановить нельзя. Экспорт JSONL содержит открытый текст.</small></div>
+</div>
+</section>
+<div class="showcase"><section class="wrap section" id="screens">
+<div class="label">02 &nbsp; / &nbsp; Интерфейс</div><h2>Посмотрите, как устроен aiagent</h2>
+<div class="gallery">
+<div id="shots" role="group" aria-label="Скриншоты"></div>
+<figure><button id="enlarge" aria-label="Увеличить скриншот"><img id="shot" src="img/annotations.png" alt="Разметка и проверка качества модели"><svg><use href="#expand"/></svg></button><figcaption id="caption" aria-live="polite">Разметка и проверка качества модели</figcaption></figure>
+</div>
+<small>Скриншоты с демонстрационными данными. Состав функций зависит от версии и настроек сервера.</small>
+</section></div>
+<section class="wrap section" id="features">
+<div class="label">03 &nbsp; / &nbsp; Каталог функций</div>
+<h2>Что умеет платформа</h2>
+<p class="lead">Выберите раздел или найдите функцию по названию. Для каждого сценария есть пошаговая инструкция.</p>
+<div class="tools"><input type="search" id="search" placeholder="Например, Word или Exchange" aria-label="Поиск по возможностям"><span id="total" aria-live="polite"></span></div>
+<div class="filters" id="filters" role="group" aria-label="Категории"></div>
+<div id="catalog"></div>
+<noscript><a href="https://ai.kislovs.ru/static/guide.html">Открыть полный каталог в справке</a></noscript>
+</section>
+<section class="wrap" id="install">
+<div class="install"><div class="label">04 &nbsp; / &nbsp; Начать работу</div><h2>Запустите aiagent на своём сервере</h2>
+<p>Скачайте архив релиза, распакуйте и запустите установщик в каталоге проекта. Для macOS или Linux нужны Bash и Python 3.11+. Перед работой с документами настройте доверенные модели.</p>
+<div class="cta"><a class="button white" href="https://github.com/rkislov/aiagent/releases/latest">Скачать релиз <svg><use href="#out"/></svg></a><a class="button outline" href="https://ai.kislovs.ru/static/guide.html#install">Инструкция по установке</a></div>
+<small>Новые функции действующего сервера могут появиться в следующем релизе.</small></div>
+</section>
+</main>
+<footer class="wrap"><a class="brand" href="#top"><img src="favicon.svg" width="30" height="30" alt="">aiagent</a><span>Роман Кислов · Apache 2.0</span><a href="https://github.com/rkislov/aiagent/issues">Сообщить об ошибке ↗</a></footer>
+<dialog id="zoom"><button aria-label="Закрыть" autofocus>×</button><img alt=""></dialog>
+</body></html>
