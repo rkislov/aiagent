@@ -64,7 +64,11 @@ class Memory:
         return result[0] if result is not None else None
 
     def answer_for_export(self, session_id: str, agent: str, message_id: int) -> tuple[str, str | None] | None:
-        """Read the answer and its rendering hint together, scoped to this session and agent."""
+        answer = self.answer_details(session_id, agent, message_id)
+        return answer[:2] if answer is not None else None
+
+    def answer_details(self, session_id: str, agent: str, message_id: int) -> tuple[str, str | None, dict | None] | None:
+        """Read the text, layout and original model choice for a completed answer."""
         with self.connect() as db:
             row = db.execute('''
                 SELECT m.payload FROM messages m JOIN sessions s ON s.id=m.session_id
@@ -75,7 +79,9 @@ class Memory:
             content = message.get('content')
             if message.get('role') == 'assistant' and not message.get('tool_calls') and isinstance(content, str):
                 layout = message.get('_word_layout')
-                return content, layout if layout in ('resume', 'report', 'standard') else None
+                route = message.get('_routing')
+                return (content, layout if layout in ('resume', 'report', 'standard') else None,
+                        route if isinstance(route, dict) else None)
         return None
 
     def reuse_source(self, session_id: str, agent: str, message_id: int):

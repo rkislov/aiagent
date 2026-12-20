@@ -1891,23 +1891,24 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         if draft.project_id and (not draft.conversation or masked_document or source != 'chat'):
             raise ValueError('Проект доступен только в обычном веб-диалоге.')
         override = None
+        initial_receipt = route['receipt'] if route else None
         if route:
-            cancellation.model_route = route['receipt']
+            cancellation.model_route = initial_receipt
         if draft.reasoning is not None:
             if source != 'chat' or not draft.conversation or draft.legal_practice:
                 raise ValueError('Выбор уровня рассуждения доступен в веб-чате.')
             if not route:
                 from superagent.core.budgets import estimate_tokens
-                from superagent.core.model_routing import task_complexity
-                from superagent.core.providers.capabilities import provider_reasoning
                 from superagent.core.providers.factory import make_provider
                 if not endpoint:
                     raise ValueError('Выберите доступную модель чата.')
-                complexity = (task_complexity(original_message, estimate_tokens(original_message),
-                                              len(draft.files), len(draft.photo_ids or draft.images),
-                                              model_routing.task_intent(draft))
-                              if draft.reasoning == 'auto' else None)
-                setting = provider_reasoning(endpoint, ref.partition(':')[2], draft.reasoning, complexity=complexity)
+                setting, initial_receipt = model_routing.selected_model_reasoning(
+                    endpoint, ref, draft.reasoning, task=original_message,
+                    tokens=estimate_tokens(original_message) if draft.reasoning == 'auto' else 0,
+                    files=len(draft.files), photos=len(draft.photo_ids or draft.images),
+                    intent=model_routing.task_intent(draft),
+                    pinned=bool(selected_agent and not selected_agent.name.startswith('shared_')))
+                cancellation.reasoning_receipt = initial_receipt
                 override = make_provider(ref, service.config)
                 override.reasoning = setting
         check_project = draft.conversation and (draft.project_id or draft.session_id)
@@ -2094,8 +2095,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     for event in run:
                         if cancellation.is_set():
                             break
-                        if route and event['type'] in ('session', 'done', 'error'):
-                            event = {**event, 'routing': cancellation.model_route}
+                        if initial_receipt and event['type'] in ('session', 'done', 'error'):
+                            event = {**event, 'routing': getattr(cancellation, 'model_route', initial_receipt)}
                         if event['type'] == 'clarification' and job:
                             # A new clarification may already have arrived. Don't erase it.
                             job.update("request=CASE WHEN json_extract(request,'$.pending_note')=? "
@@ -2117,7 +2118,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                 emit({'type': 'error', 'error': str(exc), 'code': 'active_run'})
             except Exception as exc:
                 emit({"type": "error", "error": service.audit.redact(str(exc)),
-                      **({'routing': cancellation.model_route} if route else {})})
+                      **({'routing': getattr(cancellation, 'model_route', initial_receipt)} if initial_receipt else {})})
             finally:
                 # The poll handle can outlive the request. Release the live provider and session.
                 cancellation.model_plan = None
@@ -2158,7 +2159,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         worker_context = contextvars.copy_context()
         if draft.transport == 'poll':
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
-            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id, **({'routing':route['receipt']} if route else {}), **({'can_clarify': True} if clarify else {})}, headers={'Cache-Control': 'no-store'})
+            return JSONResponse({'run_id': run_id, 'session_id': draft.session_id, **({'routing':initial_receipt} if initial_receipt else {}), **({'can_clarify': True} if clarify else {})}, headers={'Cache-Control': 'no-store'})
         async def stream():
             threading.Thread(target=lambda: worker_context.run(worker), daemon=True).start()
             try:

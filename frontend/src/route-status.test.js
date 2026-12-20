@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {routeFromEvent,routeSwitches,routeTitle} from './route-status.js';
+import {routeEffort,routeFromEvent,routeSwitches,routeTitle} from './route-status.js';
 
 test('route receipts follow the active model without letting tool data or an older snapshot replace it',()=>{
   const first={model:'a:one',switches:[]};
@@ -19,4 +19,21 @@ test('route receipts follow the active model without letting tool data or an old
 test('model tooltip reflects privacy and the switch preference',()=>{
   assert.match(routeTitle({}),/с заменой/);
   assert.match(routeTitle({trusted_only:true,failover:false}),/только доверенные модели · без переключения/);
+});
+
+test('show the decided level, distinguish fixed and unsupported, and preserve old receipts',()=>{
+  assert.equal(routeEffort({model:'previous'}),null);
+  assert.deepEqual(routeEffort({effort_mode:'auto',effort:'none'}),{label:'Выключено',mode:'Авто'});
+  assert.deepEqual(routeEffort({effort_mode:'manual',effort:'enabled'}),{label:'Включено',mode:'Вручную'});
+  assert.deepEqual(routeEffort({effort_mode:'fixed',effort:'medium'}),{label:'Средний',mode:'Фиксированный'});
+  assert.equal(routeEffort({effort_mode:'unsupported',effort:null}).label,'Без настройки');
+  assert.equal(routeEffort({effort_mode:'default',effort:null}).label,'По умолчанию');
+  assert.equal(routeEffort({effort_mode:'constructor',effort:'high'}),null);
+});
+
+test('fallback displays the new level even on receipt replay',()=>{
+  const first={model:'a:one',effort_mode:'auto',effort:'none'};
+  const second={...first,model:'b:two',effort:'low',switches:[{from:first.model,to:'b:two',reason:'Таймаут'}]};
+  const active=routeFromEvent(first,{type:'model_switch',routing:second});
+  assert.equal(routeEffort(routeFromEvent(active,{type:'snapshot',routing:first})).label,'Низкий');
 });

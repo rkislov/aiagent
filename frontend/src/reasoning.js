@@ -3,6 +3,20 @@
 const levels = ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const binary = ['none', 'medium'];
 
+export const effortLabels = {
+  unavailable: ['Уровень не настраивается', '—'],
+  default: ['По умолчанию', 'Станд.'],
+  auto: ['Авто', 'Авто'],
+  none: ['Выключено', 'Выкл'],
+  enabled: ['Включено', 'Вкл'],
+  minimal: ['Минимальный', 'Мин.'],
+  low: ['Низкий', 'Низк.'],
+  medium: ['Средний', 'Сред.'],
+  high: ['Высокий', 'Выс.'],
+  xhigh: ['Очень высокий', 'Оч. выс.'],
+  max: ['Максимальный', 'Макс.'],
+};
+
 export function supportsRouteEffort(row, choice) {
   if (choice == null || choice === 'auto') return true;
   return typeof choice === 'boolean' ? !!row.reasoning : !!row.reasoning_options?.includes(choice);

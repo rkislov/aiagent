@@ -96,11 +96,12 @@ def terminal(service, run_id):
             agent = '__conversation__' if shared else row['agent']
             runner = service.runner
             memory = runner.conversation_memory() if shared else runner.memory(service.registry.build(agent))
-            answer = memory.answer_for_export(row['id'], agent, row['answer'])
+            answer = memory.answer_details(row['id'], agent, row['answer'])
             if answer is not None:
                 return dict(type='done', content=answer[0], session_id=row['id'], message_id=row['answer'],
                             word_report=row['word_report'], word_layout=answer[1],
-                            partial_detail='Часть задания не завершена' if row['outcome']=='partial' else '')
+                            partial_detail='Часть задания не завершена' if row['outcome']=='partial' else '',
+                            **({'routing': answer[2]} if answer[2] else {}))
         except (KeyError, ValueError):
             pass
     return {'type': 'error', 'error': 'Откройте диалог и проверьте сохранённые результаты задания.'}

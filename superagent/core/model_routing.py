@@ -50,16 +50,33 @@ _STANDARD = re.compile(
 )
 
 
-def task_complexity(text, tokens, files=0, photos=0, intent=''):
+def assess_task(text, tokens, files=0, photos=0, intent=''):
+    """Return the matching rule together with the tier, without quoting the task."""
     task = text.strip().casefold().replace('ё', 'е')
-    if (files + photos >= 2 or tokens >= 8000 or len(task) >= 6000 or
-            intent in ('contract_team', 'legal_practice', 'presentation', 'deep_research') or
-            _COMPLEX.search(task) or (_ANALYSIS.search(task) and _SUBJECT.search(task))):
-        return 'complex'
-    if (files or photos or tokens >= 2000 or len(task) > 180 or intent or
-            _ANALYSIS.search(task) or _STANDARD.search(task)):
-        return 'standard'
-    return 'simple'
+    if files + photos >= 2:
+        return 'complex', 'В запросе несколько вложений.'
+    if tokens >= 8000 or len(task) >= 6000:
+        return 'complex', 'Большой объём текста или контекста.'
+    if intent in ('contract_team', 'legal_practice', 'presentation', 'deep_research'):
+        return 'complex', 'Выбран сценарий с несколькими этапами работы.'
+    if _COMPLEX.search(task):
+        return 'complex', 'В запросе есть признаки пошагового разбора или сложной проверки.'
+    analysis = _ANALYSIS.search(task)
+    if analysis and _SUBJECT.search(task):
+        return 'complex', 'Запрос похож на анализ или проверку материалов.'
+    if files or photos:
+        return 'standard', 'К запросу приложен файл.'
+    if tokens >= 2000 or len(task) > 180:
+        return 'standard', 'Учтён объём запроса и контекста.'
+    if intent:
+        return 'standard', 'Запрошен специальный формат результата.'
+    if analysis or _STANDARD.search(task):
+        return 'standard', 'Запрос похож на подготовку материала, объяснение или анализ.'
+    return 'simple', 'Короткий запрос без признаков сложной задачи.'
+
+
+def task_complexity(text, tokens, files=0, photos=0, intent=''):
+    return assess_task(text, tokens, files, photos, intent)[0]
 
 
 def _quality(candidate):
@@ -115,7 +132,7 @@ def choose_model(candidates, *, text, input_tokens, priority='balanced', files=0
     """Select one eligible model. The receipt contains no query or endpoint data."""
     if priority not in ('balanced', 'quality', 'cost', 'speed'):
         raise ValueError('Неизвестный приоритет выбора модели.')
-    complexity = task_complexity(text, input_tokens, files, photos, intent)
+    complexity, task_reason = assess_task(text, input_tokens, files, photos, intent)
     target = {'simple': 0, 'standard': 1, 'complex': 2}[complexity]
     output = _OUTPUT[complexity]
     options = [_option(candidate, input_tokens, output) for candidate in candidates]
@@ -161,5 +178,5 @@ def choose_model(candidates, *, text, input_tokens, priority='balanced', files=0
             reason = 'Уровень модели соответствует сложности задачи.'
         else:
             reason = 'Выбрана модель с запасом по сложности задачи.'
-    return dict(**chosen, complexity=complexity, priority=priority, reason=reason,
+    return dict(**chosen, complexity=complexity, task_reason=task_reason, priority=priority, reason=reason,
                 input_tokens=input_tokens, output_tokens=output, candidate_count=len(options))

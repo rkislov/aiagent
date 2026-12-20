@@ -2,19 +2,7 @@ import React, {useId} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowRight, Brain, Check, ChevronDown, CircleOff, LockKeyhole, Settings2, Sparkles} from 'lucide-react';
 import {useComposerMenu} from './useComposerMenu';
-
-const labels = {
-  unavailable: ['Уровень не настраивается', '—'],
-  default: ['По умолчанию', 'Станд.'],
-  auto: ['Авто', 'Авто'],
-  none: ['Выключено', 'Выкл'],
-  minimal: ['Минимальный', 'Мин.'],
-  low: ['Низкий', 'Низк.'],
-  medium: ['Средний', 'Сред.'],
-  high: ['Высокий', 'Выс.'],
-  xhigh: ['Очень высокий', 'Оч. выс.'],
-  max: ['Максимальный', 'Макс.'],
-};
+import {effortLabels as labels} from './reasoning';
 
 function Indicator({option, levels}) {
   const Icon = {auto:Sparkles, default:Settings2, none:CircleOff}[option];
@@ -30,7 +18,7 @@ export default function ReasoningMenu({control, disabled, onChange, onSettings})
   const {visible, close, target, triggerProps, menuProps} = useComposerMenu(disabled, false, undefined, key);
   const levels = options.filter(item=>!['auto','default','none'].includes(item));
   const binary = levels.length===1 && levels[0]==='medium' && options.includes('none');
-  const label = item => binary && item==='medium' ? ['Включено','Вкл'] : labels[item];
+  const label = item => binary && item==='medium' ? labels.enabled : labels[item];
   const modelName = ref => ref.slice(ref.indexOf(':')+1);
   const id = useId();
   return <>

@@ -9,11 +9,11 @@ from pydantic import Field, StrictBool
 from superagent.core import model_health, model_policy
 from superagent.core.budgets import estimate_tokens
 from superagent.core.cancellation import RunCancelled
-from superagent.core.model_routing import choose_model, model_rates
+from superagent.core.model_routing import assess_task, choose_model, model_rates
 from superagent.core.model_timings import read_timings
 from superagent.core.providers import factory
 from superagent.core.providers.capabilities import (
-    effort_name, provider_reasoning, reasoning_options, supports_autoroute,
+    effort_name, provider_reasoning, reasoning_details, reasoning_options, supports_autoroute,
 )
 from superagent.core.providers.pool import effective_providers
 from superagent.gateway.config import ModelRoutingSettings
@@ -88,6 +88,19 @@ def task_intent(draft):
             else 'word' if draft.word_report or draft.editor_rewrite else draft.artifact_kind or '')
 
 
+def selected_model_reasoning(endpoint, ref, choice, *, task, tokens, files=0, photos=0, intent='', pinned=False):
+    """A fixed model with automatic effort needs a display receipt, never a routing plan."""
+    model = ref.partition(':')[2]
+    if choice != 'auto':
+        return provider_reasoning(endpoint, model, choice), None
+    complexity, task_reason = assess_task(task, tokens, files, photos, intent)
+    setting = provider_reasoning(endpoint, model, choice, complexity=complexity)
+    receipt = dict(model=ref, priority='manual', complexity=complexity, task_reason=task_reason,
+                   reason='Модель задана в настройках агента.' if pinned else 'Модель задана в чате.',
+                   **reasoning_details(endpoint, model, choice, setting, complexity))
+    return setting, receipt
+
+
 def select_route(service, draft, agent, admin, masked, task):
     policy = draft.routing
     trusted_only = masked or policy.trusted_only
@@ -154,8 +167,11 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
                                files=files, photos=photos, intent=intent)
         ref = receipt['model']
         endpoint, _, trusted, vision, reasoning = options[ref]
+        model = ref.partition(':')[2]
+        setting = provider_reasoning(endpoint, model, reasoning_choice, complexity=receipt['complexity'])
         receipt.update(trusted_only=trusted_only, trusted=trusted, failover=policy.failover,
-                       candidate_count=len(options), switches=[])
+                       candidate_count=len(options), switches=[],
+                       **reasoning_details(endpoint, model, reasoning_choice, setting, receipt['complexity']))
         ranked.append(dict(receipt=receipt, binding=_binding(ref, endpoint, trusted, vision, reasoning)))
         # Aliases of the same upstream model are not a second destination.
         identity = _identity(ref, options)

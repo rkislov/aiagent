@@ -1015,7 +1015,7 @@ function App({accountMenu}) {
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
         onRoute: receipt => {
           run.routing=receipt;
-          setActivity(previous=>nextActivity(previous,{type:'snapshot',routing:receipt}));
+          setActivity(previous=>({...nextActivity(previous,{type:'snapshot',routing:receipt})}));
         },
         stage: label => setActivity(({steps}) => ({steps:[...steps.filter(step => step[0] !== label[0]), label]})),
       });
@@ -1402,8 +1402,8 @@ function App({accountMenu}) {
           {!messages.length && clientDraft ? <ClientDraft draft={clientDraft} agent={display(agent?.name)}
             onEdit={context => setClientDraft(current => ({...current, context}))}/> :
             !messages.length ? <div className="welcome chat-welcome"><img className="chat-brand-icon" src="/static/favicon.svg?v=20261209-workspace" alt=""/><h2>{privateMode ? 'Приватный запрос' : project?.title || 'Чем помочь?'}</h2></div> : <div className="messages">{messages.map((m, i) =>
-            showActivity&&(m===currentTool||(m.role==='assistant'&&m.loading&&!m.text&&!filesByAnswer.has(i)))?null:
-            m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? (m.routing?'Приватно':'Приватно · ' + m.speaker) : display(m.speaker||agent?.name)}{m.routing&&<RouteReceipt route={m.routing}/>}{forkOrigin(m)}</div><div className="answer">{m.loading ? <span className="thinking"><span/><span/><span/></span> :
+            showActivity&&(m===currentTool||(m.role==='assistant'&&m.loading&&!m.text&&!m.routing&&!filesByAnswer.has(i)))?null:
+            m.role === 'user' ? <div className="message user-message" key={m.id || i}><div className="message-label">{canFork&&m.messageId&&!m.private&&<button type="button" className="fork-user" title="Создать ветку от сообщения" aria-label="Создать ветку от сообщения" onClick={()=>branchAction(()=>setForkMessage(m))}><GitBranch size={15}/></button>}Вы{m.private && ' · Приватно'}{forkOrigin(m)}</div><div className="user-bubble">{!!m.images?.length&&<div className="message-photos">{m.images.map((url,j)=><img key={j} src={url} alt={`Фото ${j+1}`}/>)}</div>}<UserMessage text={m.text}/></div><ContractTeam members={m.team} displayAgent={display} onStop={m.teamRun&&m.teamRun===activeRun.current?.id&&!stopping?name=>stopHelper(m.teamRun,name):null}/></div> : m.role === 'assistant' ? <div className="message assistant-message" key={m.id || i}><div className="message-label"><span className="tiny-bot"><Bot size={14}/></span>{m.private ? (m.routing?'Приватно':'Приватно · ' + m.speaker) : display(m.speaker||agent?.name)}{m.routing&&<RouteReceipt route={m.routing}/>}{forkOrigin(m)}</div><div className="answer">{m.loading ? (!showActivity && <span className="thinking"><span/><span/><span/></span>) :
   artifacts.compact.has(m.messageId)?<details className="art-original"><summary>Исходный ответ</summary><Markdown text={m.text}/></details>:
     <Markdown text={m.text} sourceUrls={m.private?new Set():undefined} files={filesByAnswer.get(i)} compactArtifacts={artifacts.byMessage.has(m.messageId)}/>}
 {artifacts.byMessage.has(m.messageId)&&<ArtifactButtons items={artifacts.byMessage.get(m.messageId)} onOpen={openArtifact}/>}
@@ -1420,7 +1420,10 @@ function App({accountMenu}) {
 {m.output?.mail_batch===true&&isMailReader(m.skill)?<MailBatchResult message={m}/>:
  m.skill==='office_redline'?<WordReviewResult message={m}/>:
  exchangeTools[m.skill]?.write && m.output?.saved === true ? <ExchangeResult output={m.output}/> : <details className={'tool-event ' + m.status}><summary><SkillIcon skill={m.skill} active={m.status==='running'}/><strong>{m.tool_title || skillLabel(m.skill)}</strong><span>{m.status === 'running' ? 'Выполняется' : m.status === 'ok' ? 'Готово' : m.status === 'denied' ? 'Отклонено' : m.status === 'cancelled' ? 'Остановлено' : m.output?.repair_requested ? 'На исправлении' : 'Ошибка'}</span><ChevronDown size={13}/></summary>{m.skill==='delegate_tasks'&&m.output?.reports?<div className="helper-reports">{Object.entries(m.output.reports).map(([name,result])=><div key={name}><strong>{display(name)}</strong><p>{result.report||result.error}</p>{result.partial&&<small>{result.partial}</small>}</div>)}</div>:<pre>{pretty(m.output || m.input)}</pre>}</details>}
-{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}</div>}
+{!movedToAnswer.has(i) && <ArtifactLinks onPreview={openPreview} output={m.output}/>}</div>)}
+          {showActivity && activeRun.current?.routing && messages.at(-1)?.role!=='assistant' &&
+            <RouteReceipt route={activeRun.current.routing}/>}
+          </div>}
         </ChatScroll>
         <SkillActivity tool={currentTool} steps={activity.steps} wordGuideTitle={activity.wordGuideTitle}
           started={runStarted} active={busy} outcome={activityOutcome} stopping={stopping}

@@ -473,8 +473,10 @@ class AgentRunner:
             if mcp and mcp.summary and message['role'] == 'assistant' and not message.get('tool_calls'):
                 saved = {**saved, '_mcp_selection': mcp.summary}
             if report: saved = {**saved, '_word_report': True}
-            if message['role'] == 'assistant' and not message.get('tool_calls') and getattr(cancelled, 'model_route', None):
-                saved = {**saved, '_routing': cancelled.model_route}
+            if message['role'] == 'assistant' and not message.get('tool_calls'):
+                decision = getattr(cancelled, 'model_route', None) or getattr(cancelled, 'reasoning_receipt', None)
+                if decision:
+                    saved = {**saved, '_routing': decision}
             if artifact_kind and message['role'] == 'assistant' and not message.get('tool_calls'):
                 saved = {**saved, '_artifact_kind': artifact_kind}
             if word_info and message['role'] == 'assistant' and not message.get('tool_calls'):

@@ -28,7 +28,11 @@
 .route-receipt{scroll-margin-block:12px 58px;min-width:0;max-width:100%;font-size:12px}
 .route-receipt summary{list-style:none;cursor:pointer;width:fit-content;max-width:100%;padding:3px 7px;gap:4px;border-radius:8px;
   background:color-mix(in srgb,var(--accent) 8%,transparent)}
-.route-receipt summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(40vw,360px)}
+.route-receipt summary {flex-wrap:wrap;row-gap:3px;min-height:26px;font-weight:500}
+.route-receipt .route-model{overflow-wrap:anywhere;min-width:0}
+.route-receipt .route-effort{display:inline-flex;align-items:center;gap:4px;padding-left:7px;margin-left:3px;border-left:1px solid var(--border);white-space:nowrap}
+.route-receipt .route-why{margin-left:5px;color:var(--muted)}
+.route-receipt summary:is(:hover,:focus-visible) .route-why,.route-receipt[open] .route-why{color:inherit}
 .route-receipt summary svg{flex:none}
 .chat-scroll:has(.route-receipt[open]) + .chat-jump button{right:4px}
 .route-switch-count{display:inline-flex;align-items:center;gap:3px;padding-left:6px;border-left:1px solid var(--border);font-weight:550;font-size:11px}
@@ -39,9 +43,11 @@
 .route-receipt summary::-webkit-details-marker{display:none}
 .route-receipt[open] summary svg:last-child{transform:rotate(180deg)}
 .route-receipt[open]{flex-basis:100%}
-.route-info{scroll-margin-block:12px 60px;max-width:560px;line-height:1.5;overflow-wrap:anywhere;margin-top:7px;gap:6px}
+.route-info{scroll-margin-block:12px 60px;max-width:560px;line-height:1.5;overflow-wrap:anywhere;margin-top:7px;gap:6px;font-weight:400}
+.route-info .route-decision{border-top:1px solid var(--border);padding-top:8px;display:grid;gap:4px}
+.route-info strong,.route-info b{font-weight:600}
 .route-info p,.route-info dl,.route-info dd{margin:0}
-.route-info dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:8px 0;border-block:1px solid var(--border)}
+.route-info dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(113px,100%),1fr));gap:8px;padding:8px 0;border-block:1px solid var(--border)}
 .route-info dt{font-size:11px;color:var(--muted)}
 .route-info dd{font-weight:600}
 .route-options,.route-info{container-type:inline-size}

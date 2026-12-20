@@ -109,6 +109,37 @@ def provider_reasoning(endpoint, model, choice, *, complexity=None):
     return choice
 
 
+def reasoning_details(endpoint, model, choice, setting, complexity):
+    """Describe the provider setting. Never infer an effort from a model's tier."""
+    options = reasoning_options(endpoint, model)
+    if setting is None:
+        if fixed := fixed_reasoning(endpoint, model):
+            return dict(effort=fixed, effort_mode='fixed',
+                        effort_reason='У этой модели уровень фиксирован.')
+        if not options:
+            return dict(effort=None, effort_mode='unsupported',
+                        effort_reason='Подключение не предоставляет выбор уровня рассуждения.')
+        if urlsplit(endpoint.base_url).hostname == 'api.deepseek.com':
+            return dict(effort='none', effort_mode='default',
+                        effort_reason='Уровень не задан. По умолчанию подключение отключает рассуждение.')
+        return dict(effort=None, effort_mode='default',
+                    effort_reason='Уровень определяет сама модель. Точное значение неизвестно.')
+    level = effort_name(setting, model)
+    if choice != 'auto':
+        if 'auto' not in options and setting is True:
+            level = 'enabled'
+        return dict(effort=level, effort_mode='manual', effort_reason='Режим задан вручную в чате.')
+    if complexity == 'simple':
+        reason = ('Для простого запроса рассуждение отключено, чтобы сократить время ответа.'
+                  if level == 'none' else 'Для простого запроса выбран самый низкий доступный уровень.')
+    elif complexity == 'standard':
+        reason = ('У модели нет среднего уровня. Для обычной задачи достаточно низкого.'
+                  if level == 'low' else 'Для обычной задачи выбран средний уровень.')
+    else:
+        reason = 'Для сложной задачи выбран высокий уровень, чтобы тщательнее проверить результат.'
+    return dict(effort=level, effort_mode='auto', effort_reason=reason)
+
+
 def resolve_reasoning(model, choice, messages):
     """Translate a provider-level setting without sending any extra request."""
     if choice == 'auto':

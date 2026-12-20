@@ -11,8 +11,7 @@ from superagent.core import model_policy
 from .privacy import verify_masked
 from superagent.core.budgets import BudgetExceeded, estimate_tokens
 from superagent.core.model_calls import ModelsUnavailable, model_events
-from superagent.core.model_routing import task_complexity
-from superagent.core.providers.capabilities import provider_reasoning, supports_chat
+from superagent.core.providers.capabilities import supports_chat
 from superagent.core.providers.connection import cancel_model_requests
 from superagent.core.providers.factory import make_provider
 from superagent.core.providers.pool import effective_providers
@@ -75,22 +74,21 @@ def register_temporary(app, service, auth, lock, active, users):
         config, audit = service.config, service.audit
         admin = not auth or bool(request.state.user.get('admin'))
         policy = draft.routing
+        receipt = None
         if policy is None:
             provider, model = draft.model.split(':',1)
             endpoint = effective_providers(config).get(provider)
             if not endpoint or model not in endpoint.models or not supports_chat(endpoint,model):
                 raise HTTPException(400,'Выберите доступную модель чата')
             try:
-                complexity = (task_complexity(draft.messages[-1], estimate_tokens(draft.messages))
-                              if draft.reasoning == 'auto' else None)
-                setting = provider_reasoning(endpoint, model, draft.reasoning, complexity=complexity)
+                setting, receipt = model_routing.selected_model_reasoning(
+                    endpoint, draft.model, draft.reasoning, task=draft.messages[-1],
+                    tokens=estimate_tokens(draft.messages) if draft.reasoning == 'auto' else 0)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
         elif draft.masked:
             policy = policy.model_copy(update={'trusted_only': True})
         cancelled = threading.Event()
-        receipt = None
-
         def generate():
             nonlocal receipt
             access = model_policy.request_policy(config)

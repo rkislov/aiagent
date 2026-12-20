@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
-import {ArrowRightLeft, ChevronDown, Gauge, Layers, Scale, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
-import {routeSwitches} from './route-status';
+import {ArrowRightLeft, Brain, ChevronDown, Gauge, Layers, Scale, ShieldCheck, Sparkles, Wallet} from 'lucide-react';
+import {routeEffort, routeSwitches} from './route-status';
 import {supportsRouteEffort} from './reasoning';
 
 const modes = {
@@ -73,7 +73,10 @@ function price(value) {
 }
 
 export function RouteReceipt({route}) {
-  if (!route || typeof route.model !== 'string' || !Object.hasOwn(modes, route.priority)) return null;
+  const manual = route?.priority==='manual';
+  if (!route || typeof route.model !== 'string' || (!manual && !Object.hasOwn(modes, route.priority))) return null;
+  const effort = routeEffort(route);
+  const effortHint = effort ? ' · Рассуждение · '+effort.label : '';
   const changes = routeSwitches(route);
   const switchHint = changes.length ? ' · Переключений модели · '+changes.length : '';
   const duration = route.latency_ms == null ? 'Нет данных' : route.latency_ms < 1000
@@ -86,24 +89,32 @@ export function RouteReceipt({route}) {
     const fits = message && viewport && message.offsetHeight + 20 < viewport.clientHeight;
     (fits ? message : receipt).scrollIntoView({block:'nearest'});
   }}>
-    <summary aria-label={'Почему выбрана модель ' + route.model + switchHint} title={'Почему эта модель · ' + route.model + switchHint}>
+    <summary aria-label={'Почему · Модель ответа · '+route.model+effortHint+switchHint} title={route.model+effortHint+switchHint}>
       {route.trusted ? <ShieldCheck size={13} aria-label="Доверенная модель"/> : <Sparkles size={13}/>}
-      <span>Авто · {route.model}</span>
+      <span className="route-model">{!manual&&'Авто · '}{route.model}</span>
+      {effort&&<span className="route-effort"><Brain size={14} aria-hidden="true"/>{manual&&'Авто · '}{effort.label}</span>}
       {changes.length>0&&<b className="route-switch-count"><ArrowRightLeft size={12}/>{changes.length}</b>}
+      <span className="route-why">Почему?</span>
       <ChevronDown size={13}/>
     </summary>
     <div className="route-info">
-      <strong>{modes[route.priority][0]} · {route.model}</strong>
+      <strong>Модель ответа · {route.model}{!manual&&' · '+modes[route.priority][0]}</strong>
+      <p>{route.reason}</p>
       {changes.length>0&&<ol className="route-switches" aria-label="Переключения модели">
         {changes.map(({from,to,reason},index)=><li key={index}>
           <ArrowRightLeft size={14} aria-hidden="true"/>
           <span>{from} → {to}</span><small>{reason}</small>
         </li>)}
       </ol>}
-      {!changes.length&&<p>{route.reason}</p>}
+      {route.task_reason&&<p><b>{difficulty[route.complexity]} задача.</b> {route.task_reason}</p>}
+      {effort&&<div className="route-decision">
+        <strong>Рассуждение · {effort.label}{effort.mode&&' · '+effort.mode}</strong>
+        <p>{route.effort_reason}</p>
+      </div>}
+      {!manual&&<>
       <dl>
-        <div><dt>Задача</dt><dd>{difficulty[route.complexity]}</dd></div>
-        <div><dt>Уровень модели</dt><dd>{tier[route.quality]}</dd></div>
+        {!route.task_reason&&<div><dt>Задача</dt><dd>{difficulty[route.complexity]}</dd></div>}
+        <div><dt>Класс модели</dt><dd>{tier[route.quality]}</dd></div>
         <div><dt>Оценка вызова</dt><dd>{price(route.cost_usd)}</dd></div>
         <div><dt>{route.samples ? 'Медиана' : 'Время ответа'}</dt><dd>{duration}</dd></div>
       </dl>
@@ -112,6 +123,7 @@ export function RouteReceipt({route}) {
           !changes.length && Number.isInteger(route.fallback_count) && ' Запасных моделей · '+route.fallback_count+'.'}
         {route.cost_usd != null && (changes.length ? ' Оценка последнего вызова на ' : ' Оценка за один вызов на ') + route.input_tokens + ' входных и ' + route.output_tokens + ' выходных токенов.'}
         {route.samples ? ' Замеров за 30 дней · ' + route.samples + '.' : route.latency_source === 'manual' && ' Время задано в настройках.'}</small>
+      </>}
     </div>
   </details>;
 }
