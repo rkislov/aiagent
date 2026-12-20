@@ -1,3 +1,4 @@
+import {detectPrivateEntities} from './privacy-ner.mjs';
 import {verifyLocal} from './api.mjs';
 
 export const KINDS = ['PERSON', 'ORG', 'ADDRESS', 'EMAIL', 'PHONE', 'REG', 'BANK', 'INTERNAL', 'PRIVATE'];
@@ -21,6 +22,10 @@ const RULES = [
   ['PHONE', /(?<!\d)(?:(?:\+7|8)[ -]?\(?\d{3}\)?|\+\d{1,3}[ -]\d{2,4})[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)/gu],
   ['REG', /(?<!\p{L})(?:ИНН|КПП|ОГРНИП|ОГРН|ОКПО)[:\s№]*(\d{8,15})(?!\d)/giu],
   ['BANK', /(?<!\p{L})(?:БИК|IBAN|SWIFT|(?:расч[её]тный|корреспондентский) сч[её]т|[рк]\s*\/\s*с)[:\s№]*([A-Z\d]{8,34})(?![A-Z\d])/giu],
+  ['REG', /(?<!\p{L})паспорт(?:а|ом)?(?:\s+серия)?[ №:\t]*(\d{2}[ -]?\d{2}[ \t]*(?:№|номер)?[ \t]*\d{6})(?!\d)/giu],
+  ['REG', /(?<!\p{L})СНИЛС[ №:\t]*(\d{3}-?\d{3}-?\d{3}[ -]?\d{2})(?!\d)/giu],
+  ['ADDRESS', /(?<!\p{L})(?:ул\.|улица|переулок|проспект)[ \t]+[\p{L}\d-]+(?:[ \t]+[\p{L}\d-]+){0,3},?[ \t]+(?:д\.|дом)[ \t]*\d+[\p{L}\d/-]*(?:,?[ \t]*(?:кв\.|офис|корп\.)[ \t]*\d+[\p{L}\d/-]*)?/giu],
+  ['INTERNAL', /(?<!\p{L})(?:договор[а-яё]*|приказ[а-яё]*|соглашени[еяюи]|регламент[а-яё]*|акт[а-яё]*)[ \t]+№[ \t]*([\p{L}\d][\p{L}\d._/-]{0,90}[\p{L}\d])(?![\p{L}\d])/giu],
   ['BANK', /(?<!\d)\d{20}(?!\d)/gu],
   ['ADDRESS', /(?<!\d)\d{6},[ \t]*(?:г\.|город)[^;\n]{1,100},[ \t]*(?:\n[ \t]*)?[^;\n]{1,130}?[ \t]+(?:д\.|дом)[ \t]*\d+[\p{L}\d/-]*/giu],
   ['ADDRESS', /^[^\n;]{1,130}?,[ \t]*(?:д\.|дом)[ \t]*\d+[\p{L}\d/-]*,[^\n;]{1,100},[ \t]*\d{6}(?!\d)/gimu],
@@ -102,10 +107,21 @@ export function maskSlice(text, entries, tokenFor, limit = text.length) {
 }
 
 export function collectRuleValues(field, values) {
+  // Local classifier supplements deterministic rules and the selected redactor.
+  // Never weaken a match made by either of them.
+  for (const item of detectPrivateEntities(field)) {
+    const key = item.value.toLowerCase();
+    if (!values.has(key)) values.set(key, item);
+  }
   for (const [kind, rule] of RULES) {
     for (const match of field.matchAll(rule)) {
       const value = match[1] || match[0];
-      values.set(value.toLowerCase(), {kind, value});
+      // Short sequential contract numbers also occur as days and periods.
+      if (kind === 'INTERNAL' && /^\d{1,5}$/.test(value)) {
+        values.set(match[0].toLowerCase(), {kind,value:match[0]});
+      } else {
+        values.set(value.toLowerCase(), {kind, value});
+      }
     }
   }
 }

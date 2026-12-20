@@ -18,6 +18,7 @@ from superagent.core.providers.base import failover_reason
 from superagent.core.providers.capabilities import provider_reasoning
 from superagent.core.providers.pool import effective_providers
 from superagent.gateway.models import StrictModel
+from superagent.user_groups import GroupDraft
 from . import routing
 from .projects import ID, database, shared_projects, unpack
 
@@ -37,6 +38,12 @@ class Grant(Target):
 class UserModels(StrictModel):
     models: list[Ref] | None = Field(min_length=1, max_length=1024)
     revision: str = Field(pattern=r'^[0-9a-f]{64}$')
+
+
+class GroupEdit(GroupDraft):
+    # Older clients omit models and can still edit membership without changing grants.
+    revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    models: list[Ref] | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class Probe(StrictModel):
@@ -69,13 +76,32 @@ def _user_models(db, uid, config, options, fingerprints):
     if not user:
         raise HTTPException(404, 'Пользователь не найден.')
     rules = policy.applicable_rules(db, uid)
-    mode, raw = next(((mode, raw) for scope, mode, raw in rules if scope == 'user'), ('normal', None))
+    return _preview('user', uid, rules, bool(user[0]), config, options, fingerprints)
+
+
+def _group_models(db, gid, config, options, fingerprints):
+    group = None
+    if gid:
+        row = db.execute('SELECT name FROM user_groups WHERE id=?', (gid,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Группа не найдена.')
+        members = [r[0] for r in db.execute('SELECT user_id FROM user_group_members WHERE group_id=? ORDER BY user_id', (gid,))]
+        group = dict(id=gid, name=row[0], members=members)
+    rules = db.execute("""SELECT scope,mode,bindings FROM model_policies
+                          WHERE scope='all' OR (scope='group' AND target=?)""", (gid,)).fetchall()
+    # Check the administrator's catalogue. Each member's own constraints are
+    # additionally evaluated at request time, including their other groups.
+    return dict(_preview('group', group, rules, True, config, options, fingerprints), group=group)
+
+
+def _preview(level, target, rules, admin, config, options, fingerprints):
+    mode, raw = next(((mode, raw) for scope, mode, raw in rules if scope == level), ('normal', None))
     saved = json.loads(raw) if raw is not None else None
-    current = policy.intersect(rules, bool(user[0]))
+    current = policy.intersect(rules, admin)
     # Preview a selection containing the whole catalogue. The target's own
     # connections can shadow a shared name and must not inherit its authority.
-    inherited = [rule for rule in rules if rule[0] != 'user']
-    selectable = policy.intersect([*inherited, ('user', mode, json.dumps(fingerprints))], bool(user[0]))
+    inherited = [rule for rule in rules if rule[0] != level]
+    selectable = policy.intersect([*inherited, (level, mode, json.dumps(fingerprints))], admin)
     providers = effective_providers(config)
 
     def permitted(access):
@@ -90,9 +116,21 @@ def _user_models(db, uid, config, options, fingerprints):
                 unavailable=[ref for ref, value in (saved or {}).items() if fingerprints.get(ref) != value],
                 effective=dict(mode=current.mode, models=effective), eligible=permitted(selectable))
     # Detect a new endpoint under the same name as well as a concurrent policy edit.
-    version = json.dumps([uid, raw, data, fingerprints], sort_keys=True)
+    version = json.dumps([level, target, raw, data, fingerprints], sort_keys=True)
     data['revision'] = hashlib.sha256(version.encode()).hexdigest()
     return data
+
+
+def _write_access(db, scope, target, mode, models, fingerprints):
+    bindings = _bindings(models, fingerprints)
+    if bindings is None and mode == 'normal':
+        db.execute('DELETE FROM model_policies WHERE scope=? AND target=?', (scope, target))
+        return 'policy_delete'
+    # Keep any mandatory privacy mode when clearing a list or selecting new models.
+    db.execute("""INSERT INTO model_policies VALUES(?,?,?,?)
+                  ON CONFLICT(scope,target) DO UPDATE SET bindings=excluded.bindings""",
+               (scope, target, mode, bindings))
+    return 'policy_change'
 
 
 def _endpoint(service, ref):
@@ -192,16 +230,8 @@ def register_center(app, service, auth, require_admin, tests_lock):
                 return JSONResponse(data, headers={'Cache-Control': 'no-store'})
             if data['revision'] != draft.revision:
                 raise HTTPException(409, 'Настройки доступа или модели изменились. Обновите список.')
-            bindings = _bindings(draft.models, fingerprints)
-            remove = bindings is None and data['mode'] == 'normal'
-            if remove:
-                db.execute("DELETE FROM model_policies WHERE scope='user' AND target=?", (user_id,))
-            else:
-                # This editor can never relax an existing local or masked requirement.
-                db.execute("""INSERT INTO model_policies VALUES('user',?, 'normal',?)
-                              ON CONFLICT(scope,target) DO UPDATE SET bindings=excluded.bindings""",
-                           (user_id, bindings))
-        service.audit.record(agent='model_center', kind='policy_delete' if remove else 'policy_change',
+            kind = _write_access(db, 'user', user_id, data['mode'], draft.models, fingerprints)
+        service.audit.record(agent='model_center', kind=kind,
                              output=dict(scope='user', target=user_id, mode=data['mode'], models=draft.models))
         return {'ok': True}
 
@@ -212,6 +242,45 @@ def register_center(app, service, auth, require_admin, tests_lock):
     @app.put('/api/users/{user_id}/models')
     def set_user_models(request: Request, user_id: ID, draft: UserModels):
         return user_models(request, user_id, draft)
+
+    def group_edit(request, gid=None, draft=None):
+        require_admin(request)
+        actor = request.state.user['id']
+        changing = draft is not None and 'models' in draft.model_fields_set
+        if draft and not draft.revision:
+            if changing:
+                raise HTTPException(409, 'Обновите список моделей перед сохранением.')
+            return {'id': auth.groups.save(actor, draft, gid)}
+        config = service.config
+        options = _options(service)
+        fingerprints = {ref: policy.fingerprint(ref, row[1]) for ref, row in options.items()}
+        with closing(auth.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE' if draft else 'BEGIN')
+            auth.groups.require_admin(db, actor)
+            data = _group_models(db, gid, config, options, fingerprints)
+            if draft is None:
+                return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+            if draft.revision != data['revision']:
+                raise HTTPException(409, 'Группа или каталог моделей изменились. Откройте группу заново.')
+            target = auth.groups.save_in(db, actor, draft, gid)
+            if changing:
+                kind = _write_access(db, 'group', target, data['mode'], draft.models, fingerprints)
+        if changing:
+            service.audit.record(agent='model_center', kind=kind,
+                                 output=dict(scope='group', target=target, mode=data['mode'], models=draft.models))
+        return {'id': target}
+
+    @app.get('/api/user-groups/model-options')
+    def group_options(request: Request, group_id: ID | None = None):
+        return group_edit(request, group_id)
+
+    @app.post('/api/user-groups')
+    def create_group(request: Request, draft: GroupEdit):
+        return group_edit(request, draft=draft)
+
+    @app.put('/api/user-groups/{group_id}')
+    def update_group(request: Request, group_id: ID, draft: GroupEdit):
+        return group_edit(request, group_id, draft)
 
     @app.post('/api/model-center/reset')
     def reset(request: Request, draft: Probe):

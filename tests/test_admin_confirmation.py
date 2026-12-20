@@ -110,3 +110,17 @@ def test_other_admin_mutations_prompt_before_writing(admin):
     challenge(c.request('DELETE', '/api/user-groups/' + 'a'*32, headers={'content-type':'application/json'}))
     challenge(c.request('DELETE', '/api/shared-agents/' + 'b'*32, headers={'content-type':'application/json'}))
     assert c.get('/api/model-center').json()['policies'] == []
+
+
+def test_single_approval_for_group_and_models(admin):
+    c, uid, signer, _, member_session, _ = admin
+    path = '/api/user-groups'
+    data = c.get(path + '/model-options').json()
+    payload = dict(name='Legal', members=[uid], models=['office:alpha'], revision=data['revision'])
+    ticket = approve(c, signer, challenge(c.post(path, json=payload)))
+    assert not c.get(path).json()
+    assert c.post(path, json=payload, headers=ticket).is_success
+    assert c.post(path, json=payload, headers=ticket).status_code == 403
+    assert next(u for u in c.get('/api/users').json() if u['id'] == uid)['active_sessions'] == 1
+    use_session(c, member_session)
+    assert c.get('/api/workspace').json()['models'] == ['office:alpha']

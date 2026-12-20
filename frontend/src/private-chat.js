@@ -181,7 +181,7 @@ export async function privateChat({api, run, task, files, pinned, previousDeck, 
     if (isDocument) blocks.set(text,data.entities);
     return data.entities;
   } : undefined;
-  const redactor = settings.model || settings.localModel || 'браузер';
+  const redactor = localOnly ? 'aiagent NER' : 'aiagent NER + ' + (settings.model || settings.localModel || 'браузер');
   const prepared = await prepareParts({
     request,settings,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),

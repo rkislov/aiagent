@@ -38,7 +38,6 @@ from superagent.gateway.models import Agent, StrictModel
 from superagent.web import routing as model_routing
 from superagent.gateway.versions import VersionConflict, check_version
 from superagent.shared_agents import AudienceDraft, PublicationDraft
-from superagent.user_groups import GroupDraft
 from superagent.gateway.config import EmbeddingConfig
 from superagent.gateway.registry import parse_skill
 from superagent.integrations.image_files import IMAGE_MIME, image_preview
@@ -598,17 +597,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     @app.get('/api/user-groups')
     def list_user_groups(request: Request):
         require_admin(request)
-        return auth.groups.list(request.state.user['id'])
-
-    @app.post('/api/user-groups')
-    def create_user_group(request: Request, draft: GroupDraft):
-        require_admin(request)
-        return {'id': auth.groups.save(request.state.user['id'], draft)}
-
-    @app.put('/api/user-groups/{group_id}')
-    def update_user_group(group_id: str, request: Request, draft: GroupDraft):
-        require_admin(request)
-        return {'id': auth.groups.save(request.state.user['id'], draft, group_id)}
+        return auth.groups.list(request.state.user['id'], with_access=True)
 
     @app.delete('/api/user-groups/{group_id}')
     def delete_user_group(group_id: str, request: Request):

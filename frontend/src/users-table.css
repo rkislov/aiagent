@@ -1,0 +1,30 @@
+.account-directory .users-scroll{padding:0;max-width:100%;overflow:auto;max-height:calc(100dvh - 295px);min-height:min(190px,42dvh);border:1px solid var(--border);border-radius:16px;background:var(--surface);scrollbar-width:thin}
+.users-table{min-width:880px;width:100%;text-align:left;border-spacing:0;border-collapse:separate;font-size:13px;font-variant-numeric:tabular-nums}
+.users-table :is(th,td){padding:11px 12px;vertical-align:middle;border-bottom:1px solid var(--border)}
+.users-table thead th{position:sticky;top:0;z-index:1;background:var(--surface-raised);color:var(--muted);font-size:12px;font-weight:550;padding-block:6px}
+.users-table thead button,.users-factor,.users-manage{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-height:32px}
+.users-table thead th[aria-sort],.users-table thead button:hover,.users-manage,.users-self{color:var(--accent)}
+.users-table tbody th,.users-table td:nth-child(3){max-width:215px;overflow-wrap:anywhere}
+.users-table tbody th{font-weight:600;min-width:135px}
+.users-table tbody th small{display:block;color:var(--muted)}
+.users-table tbody tr:is(:hover,:focus-within){background:color-mix(in srgb,var(--accent) 5%,transparent)}
+.users-table tbody tr:last-child>*{border-bottom:0}
+.users-table tr>:nth-child(6){text-align:center}
+.users-table tr>:last-child{text-align:right}
+.users-factor,.users-table td:nth-child(3){color:var(--muted)}
+.users-self,.users-manage{background:color-mix(in srgb,var(--accent) 9%,transparent);border-radius:9px;padding:4px 9px;font-size:12px;font-weight:550}
+.users-self{margin-left:7px;display:inline-block}
+.users-manage:hover{background:color-mix(in srgb,var(--accent) 17%,transparent)}
+.account-editor .audience-options .access-checkbox-list label{overflow-wrap:anywhere;min-width:0;margin:0}
+.account-editor .audience-options .access-checkbox-list input{flex:none}
+@media(max-width:1050px){
+  .users-table :is(th,td){padding-inline:9px}
+  .users-table tr>:first-child{position:sticky;left:0;background:var(--surface);box-shadow:1px 0 var(--border);width:clamp(115px,32vw,185px);max-width:clamp(115px,32vw,185px);min-width:0}
+  .users-table thead tr>:first-child{z-index:2;background:var(--surface-raised)}
+  .account-directory .users-scroll{max-height:max(260px,calc(100dvh - 310px))}
+}
+
+.users-login{padding:0;max-width:100%;text-align:left;overflow-wrap:anywhere;color:inherit;font-weight:600}
+.users-login:hover{color:var(--accent);text-decoration:underline}
+.access-group-list strong{overflow-wrap:anywhere}
+.account-editor[aria-labelledby=group-title] .button-row{position:sticky;bottom:-16px;background:var(--surface);padding:10px 0}

@@ -48,6 +48,7 @@ export default function PrivacyConnection({entry, name, models, setSettings}) {
     <label className="checkbox-label"><input type="checkbox" checked={enabled} disabled={!enabled && !address && !models.length}
       onChange={event => select(event.target.checked ? preferred : null)}/>
       <LockKeyhole size={15}/>Для приватных процессов</label>
+    {enabled && <small>В браузере также работает aiagent NER. Он ищет имена, названия компаний, проектов и другие чувствительные данные.</small>}
     {enabled && address && <label>Где запущена Ollama
       <select value={browser ? 'browser' : 'server'} onChange={event => select(preferred, event.target.value === 'server')}>
         <option value="browser">На компьютере пользователя</option>

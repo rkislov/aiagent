@@ -373,7 +373,11 @@ class Auth:
     def list_users(self,actor):
         with self.connect() as db:
             if not db.execute('SELECT 1 FROM users WHERE id=? AND admin=1 AND disabled=0',(actor,)).fetchone():raise PermissionError('Только администратор')
-            return [dict(zip(('id','username','admin','enrolled','disabled'),row)) for row in db.execute('SELECT id,username,admin,enrolled,disabled FROM users ORDER BY username')]
+            rows = db.execute("""SELECT u.id,u.username,u.admin,u.enrolled,u.disabled,COUNT(s.token)
+                FROM users u LEFT JOIN sessions s ON s.user=u.id AND s.challenge=0 AND s.expires>?
+                GROUP BY u.id ORDER BY u.username""", (time.time(),))
+            fields = ('id', 'username', 'admin', 'enrolled', 'disabled', 'active_sessions')
+            return [dict(zip(fields, row)) for row in rows]
 
     @staticmethod
     def password_reset_target(db, actor, target):

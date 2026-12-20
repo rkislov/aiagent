@@ -1,10 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {ArrowUpRight, Fingerprint, Plus, Search, ShieldCheck, ShieldMinus, UserRound, X} from 'lucide-react';
+import {ArrowUpRight, ArrowUpDown, ChevronUp, ChevronDown, Fingerprint, Plus, Search, ShieldCheck, ShieldMinus, X} from 'lucide-react';
 import {browserSupportsWebAuthn, startAuthentication} from '@simplewebauthn/browser';
 import Progress from './Progress';
+import {directoryRows} from './users-table';
 import UserGroups from './UserGroups';
 import UserModels from './UserModels';
 import {AdminBudget} from './TokenBudget';
+
+const columns = [['username','Логин'],['admin','Роль'],['groups','Группы'],['disabled','Статус'],
+  ['enrolled','2FA'],['active_sessions','Сеансы']];
 
 const labels = {
   block: 'Заблокировать', unblock: 'Разблокировать', promote: 'Назначить администратором',
@@ -132,9 +136,8 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
     }
   }
 
-  const visible = (users || []).filter(user => user.username.includes(search.trim().toLowerCase()) &&
-    (filter === 'all' || filter === 'admins' && user.admin || filter === 'blocked' && user.disabled ||
-      groups?.some(group => group.id === filter && group.members.includes(user.id))));
+  const [sort, setSort] = useState({key:'username', descending:false});
+  const visible = directoryRows(users || [], groups, search, filter, sort);
   const chosen = users?.find(user => user.username === selection);
   const self = chosen?.id === currentUser?.id;
   const actions = chosen ? self ? ['revoke_sessions'] : [
@@ -150,7 +153,7 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
       <button className={'button ' + (tab === 'accounts' ? 'primary' : 'secondary')} aria-pressed={tab === 'accounts'} onClick={() => setTab('accounts')}>Учётные записи</button>
       <button className={'button ' + (tab === 'groups' ? 'primary' : 'secondary')} aria-pressed={tab === 'groups'} onClick={() => setTab('groups')}>Группы доступа</button>
     </nav>
-    {tab === 'groups' && <UserGroups api={api} users={users} groups={groups} reload={loadGroups} notify={notify}/>}
+    {tab === 'groups' && <UserGroups api={api} users={users} groups={groups} reload={loadGroups} notify={notify} onChanged={() => refresh?.().catch(reportError)}/>}
     <div hidden={tab !== 'accounts'}>
     <div className="account-directory-filters grid gap-2">
       <div className="account-search-field relative min-w-0">
@@ -166,33 +169,34 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
     </div>
     {!users && <Progress label="Загружаются учётные записи"/>}
     {users && !visible.length && <p className="account-directory-empty">Пользователи не найдены.</p>}
-    <ul className="account-cards grid gap-3.5">
-      {visible.map(user => <li className="account-card floating-tile grid gap-3.5 p-4" key={user.id}>
-        <div className="account-card-heading flex min-w-0 items-center gap-3">
-          <span className={'account-card-avatar ' + (user.admin ? 'administrator' : '')} aria-hidden="true">
-            {user.admin ? <ShieldCheck size={20}/> : <UserRound size={20}/>}
-          </span>
-          <div className="min-w-0">
-            <h2>{user.username}{user.id === currentUser?.id && <span>Вы</span>}</h2>
-            <p>{user.admin ? 'Администратор' : 'Пользователь'}{user.username.startsWith('ldap:') && ' · корпоративный'}</p>
-            {groups?.some(group => group.members.includes(user.id)) && <p className="account-group-names">
-              {groups.filter(group => group.members.includes(user.id)).map(group => group.name).join(' · ')}
-            </p>}
-          </div>
-        </div>
-        <div className="account-card-status flex flex-wrap items-center gap-2">
-          <span className={'account-state ' + (user.disabled ? 'blocked' : 'active')}>{user.disabled ? 'Заблокирован' : 'Активен'}</span>
-          <span className="account-2fa" title={user.enrolled ? '2FA включена' : '2FA ожидает настройки'}>
-            {user.enrolled ? <ShieldCheck size={14}/> : <ShieldMinus size={14}/>}
-            {user.enrolled ? '2FA включена' : '2FA не настроена'}
-          </span>
-        </div>
-        <button className="account-card-open flex items-center justify-between gap-2" type="button" disabled={busy}
-          aria-label={'Управлять пользователем ' + user.username} aria-haspopup="dialog" onClick={() => select(user.username)}>
-          Управлять <ArrowUpRight size={16} aria-hidden="true"/>
-        </button>
-      </li>)}
-    </ul>
+    {visible.length > 0 && <div className="users-scroll floating-tile" role="region" aria-label="Учётные записи" tabIndex={0}>
+      <table className="users-table" aria-label="Пользователи">
+        <thead><tr>{columns.map(([key, title]) => {
+          const selected = sort.key === key;
+          const Icon = !selected ? ArrowUpDown : sort.descending ? ChevronDown : ChevronUp;
+          return <th scope="col" key={key} aria-sort={selected ? sort.descending ? 'descending' : 'ascending' : undefined}>
+            <button type="button" onClick={() => setSort({key, descending:selected && !sort.descending})}>
+              {title}<Icon size={14} aria-hidden="true"/>
+            </button>
+          </th>;
+        })}<th scope="col">Действия</th></tr></thead>
+        <tbody>{visible.map(user => <tr key={user.id}>
+          <th scope="row"><button className="users-login" type="button" disabled={busy} aria-haspopup="dialog"
+            onClick={() => select(user.username)}>{user.username}</button>{user.id === currentUser?.id && <span className="users-self">Вы</span>}
+            {user.username.startsWith('ldap:') && <small>Корпоративный вход</small>}</th>
+          <td>{user.admin ? 'Администратор' : 'Пользователь'}</td>
+          <td>{groups ? user.groups || '—' : '…'}</td>
+          <td><span className={'account-state ' + (user.disabled ? 'blocked' : 'active')}>{user.disabled ? 'Заблокирован' : 'Активен'}</span></td>
+          <td><span className="users-factor">{user.enrolled ? <ShieldCheck size={15}/> : <ShieldMinus size={15}/>}
+            {user.enrolled ? 'Включена' : 'Ожидает'}</span></td>
+          <td>{user.active_sessions ?? '—'}</td>
+          <td><button className="users-manage" type="button" disabled={busy}
+            aria-label={'Управлять пользователем ' + user.username} aria-haspopup="dialog" onClick={() => select(user.username)}>
+            Управлять <ArrowUpRight size={15} aria-hidden="true"/>
+          </button></td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
     </div>
     <dialog className="account-editor floating-tile" ref={details} aria-labelledby="account-editor-title"
       onCancel={event => {event.preventDefault(); if (!busy) select(null);}}>

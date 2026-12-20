@@ -333,3 +333,43 @@ def test_account_grants_apply_to_existing_clients_and_addins(accounts):
     assert not calls
     rule(c, uid, models=[CLOUD])
     assert c.get('/api/v1/outlook/models', headers=outlook).json()['models'] == [CLOUD]
+
+
+def test_group_editor_combines_membership_models_and_other_grants(accounts):
+    c, auth, owner, member, admin, user, _ = accounts
+    base = '/api/user-groups'
+    uid = member['id']
+    catalog = c.get(base + '/model-options').json()
+    group = dict(name='Team', members=[uid], models=[LOCAL], revision=catalog['revision'])
+    assert c.post(base, json={**group, 'models':['missing:one']}).status_code == 400
+    assert not c.get(base).json()
+    gid = c.post(base, json=group).json()['id']
+    path = base + '/' + gid
+    options = base + '/model-options?group_id=' + gid
+    def read():
+        return c.get(options).json()
+    assert c.get(base).json()[0]['model_count'] == 1
+    data = read()
+    assert data['models'] == [LOCAL] and CLOUD in data['eligible']
+    assert data['group']['members'] == [uid]
+    c.cookies.set('session', user)
+    assert c.get(options).status_code == 403
+    assert c.put(path, json=group).status_code == 403
+    assert c.get('/api/workspace').json()['models'] == [LOCAL]
+    c.cookies.set('session', admin)
+    assert c.put(path, json={'name':'new', 'members':[]}).is_success
+    assert read()['models'] == [LOCAL]
+    assert c.put(path, json={**group, 'revision':data['revision']}).status_code == 409
+    assert read()['group']['members'] == []
+    assert LOCAL in c.get(f'/api/users/{uid}/models').json()['eligible']
+    rule(c, gid, mode='masked', models=[LOCAL], scope='group')
+    assert c.put(path, json={**group, 'models':None,'revision':read()['revision']}).is_success
+    assert read()['mode'] == 'masked' and read()['models'] is None
+    other = auth.groups.save(owner['id'], GroupDraft(name='Other',members=[uid]))
+    rule(c, other, models=[CLOUD], scope='group')
+    rule(c, uid, models=[LOCAL, CLOUD])
+    assert c.put(path, json={**group, 'revision':read()['revision']}).is_success
+    assert c.get(f'/api/users/{uid}/models').json()['effective']['models'] == []
+    assert c.delete(path, headers={'content-type':'application/json'}).is_success
+    assert c.get(options).status_code == 404
+    assert c.get(f'/api/users/{uid}/models').json()['effective']['models'] == [CLOUD]

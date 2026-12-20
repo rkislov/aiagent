@@ -243,3 +243,27 @@ test('trusted redactor overlap covers the end of one part right through the star
   assert.doesNotMatch(analysis.join('\n'),/Контр|Маркер/);
   assert.match(result.text,/КонтрольМаркер/);
 });
+
+test('on-device NER masks repeated names across chunks even if the configured redactor omits them',async()=>{
+  const {opts,analysis,redacted,stages}=fixture('Сведения об исполнителе. '.repeat(2050)+
+    ' Директор Антон Дроздов. Проект «Рубиновый Мост».');
+  opts.task='Уточни, кто такой Антон Дроздов и что такое Рубиновый Мост.';
+  const result=await privateChat(opts);
+  assert.ok(stages.some(label=>label.includes('aiagent NER')));
+  assert.ok(redacted.some(raw=>raw.includes('Антон Дроздов')));
+  assert.ok(analysis.length);
+  assert.doesNotMatch(analysis.join(' '),/Антон|Дроздов|Рубиновый|Мост/);
+  assert.match(result.text,/Антон Дроздов/);
+  assert.match(result.text,/Рубиновый Мост/);
+});
+
+test('local only mode uses the embedded detector without a redaction request',async()=>{
+  const {opts,redacted}=fixture('Компания Ветер. Проект «Ледяное Море».');
+  const result=await privateChat({...opts,localOnly:true,analyze:async m=>{
+    assert.doesNotMatch(m,/Ветер|Ледяное|Море/);
+    return m;
+  }});
+  assert.deepEqual(redacted,[]);
+  assert.match(result.text,/Компания Ветер/);
+  assert.match(result.text,/Ледяное Море/);
+});

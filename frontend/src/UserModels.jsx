@@ -1,8 +1,13 @@
 import React, {useEffect, useState} from 'react';
 import {Check, Search} from 'lucide-react';
 
-function ModelSelection({data, save, busy, saved}) {
-  const [limited, setLimited] = useState(data.models !== null);
+export function useModelChoice(data) {
+  const [limited, changeMode] = useState(data.models !== null);
+  const [touched, setTouched] = useState(false);
+  function setLimited(value) {
+    setTouched(true);
+    changeMode(value);
+  }
   const [selection, setSelection] = useState(() => new Set(
     (data.models || []).filter(id => !data.unavailable.includes(id))));
   const [query, setQuery] = useState('');
@@ -14,19 +19,21 @@ function ModelSelection({data, save, busy, saved}) {
     data.models.some(id => !selection.has(id)) : data.models !== null;
   const warning = limited && !selection.size ? 'Выберите хотя бы одну модель.'
     : limited && selection.size > 1024 ? 'Можно выбрать до 1 024 моделей.' : '';
-  const disabled = busy || !changed || !!warning;
-
   function toggle(id) {
+    setTouched(true);
     const updated = new Set(selection);
     if (updated.has(id)) updated.delete(id);
     else updated.add(id);
     setSelection(updated);
   }
 
-  return <form onSubmit={event => {
-    event.preventDefault();
-    if (!disabled) save(limited ? [...selection] : null);
-  }}>
+  return {limited, setLimited, selection, toggle, query, setQuery, shown, count, warning, eligible, changed, touched,
+    models:limited ? [...selection] : null};
+}
+
+export function ModelFields({data, choice, busy, group=false}) {
+  const {limited, setLimited, selection, toggle, query, setQuery, shown, count, warning, eligible} = choice;
+  return <div className="model-fields">
     <div className="user-model-mode" role="group" aria-label="Доступ к моделям">
       <button type="button" disabled={busy} aria-pressed={!limited} onClick={() => setLimited(false)}>Все модели</button>
       <button type="button" disabled={busy} aria-pressed={limited} onClick={() => setLimited(true)}>Только выбранные</button>
@@ -51,11 +58,12 @@ function ModelSelection({data, save, busy, saved}) {
         </label>)}
         {!shown.length && <small>{data.options.length ? 'Модели не найдены.' : 'Нет подключённых моделей.'}</small>}
       </div>
-    </> : <small>Без личных ограничений, включая модели, которые подключат позже.</small>}
+    </> : <small>{group ? 'Группа не ограничивает выбор моделей, в том числе новых.' : 'Без личных ограничений, включая модели, которые подключат позже.'}</small>}
     <small>
       {data.effective.mode === 'local' && 'Доступны только локальные модели. '}
       {data.effective.mode === 'masked' && 'Обезличивание обязательно. '}
-      Учтены общие правила и ограничения групп. В проектах могут действовать дополнительные ограничения.
+      {group ? 'Каждому участнику доступны модели, которые разрешены одновременно для него, всех его групп и проекта.'
+        : 'Учтены общие правила и ограничения групп. В проектах могут действовать дополнительные ограничения.'}
     </small>
     <div className="user-model-footer">
       <small aria-live="polite" className={!count || warning ? 'user-model-warning' : undefined}>
@@ -64,8 +72,20 @@ function ModelSelection({data, save, busy, saved}) {
           {count ? <>Доступно {count} из {data.options.length}</> : 'Нет доступных моделей'}
         </>}
       </small>
-      <button type="submit" className="button primary" disabled={disabled}>Сохранить доступ</button>
     </div>
+  </div>;
+}
+
+function ModelSelection({data, save, busy, saved}) {
+  const choice = useModelChoice(data);
+  const {changed, warning, models} = choice;
+  const disabled = busy || !changed || !!warning;
+  return <form onSubmit={event => {
+    event.preventDefault();
+    if (!disabled) save(models);
+  }}>
+    <ModelFields data={data} choice={choice} busy={busy}/>
+    <button type="submit" className="button primary" disabled={disabled}>Сохранить доступ</button>
     {saved && !changed && <small className="user-model-saved" role="status"><Check size={15}/>Доступ сохранён</small>}
   </form>;
 }
