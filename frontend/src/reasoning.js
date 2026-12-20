@@ -25,3 +25,25 @@ export function reasoningControl({workspace, model, routing, candidates, selecti
   const request = value === 'default' ? null : legacy ? value === 'medium' : value;
   return {key, options, value, request};
 }
+
+// Keep the control visible when a connection only supports its own default.
+// Suggestions never change provider or bypass the caller's filtered model list.
+export function reasoningMenu({workspace, model, routing, candidates, selection, models=[], changeModel, pinned=false}) {
+  const control = reasoningControl({workspace, model, routing, candidates, selection});
+  if (control || !model || !workspace.reasoning_options) return control;
+  const fixed = !routing && workspace.reasoning_fixed?.[model];
+  const alternatives = [];
+  if (!routing && !pinned && changeModel) {
+    const provider = model.split(':')[0];
+    const eligible = models.filter(ref => ref.split(':')[0]===provider && ref!==model
+      && workspace.reasoning_options[ref]?.includes('auto')
+      && !candidates?.some(row=>row.model===ref && row.paused));
+    // Prefer a small model and one with the full range of levels.
+    for (const ref of [provider+':gpt-5.4-mini',provider+':gpt-5.6-sol',...eligible]) {
+      if (eligible.includes(ref) && !alternatives.includes(ref)) alternatives.push(ref);
+      if (alternatives.length===2) break;
+    }
+  }
+  return {key:routing?'auto':model, options:[], value:fixed || 'unavailable', request:null,
+    pinned, alternatives, changeModel};
+}

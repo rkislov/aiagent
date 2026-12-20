@@ -114,11 +114,15 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
                    reasoning_choice=None, intent=''):
     config = service.config
     trusted_only = policy.trusted_only
-    required = effort_name(reasoning_choice)
-    options = {ref: (endpoint, rule, trusted, vision, reasoning)
-               for ref, endpoint, rule, trusted, vision, reasoning in _options(config, admin)
-               if (not trusted_only or trusted) and (not needs_vision or vision)
-               and (required in (None, 'auto') or required in reasoning_options(endpoint, ref.partition(':')[2]))}
+    require_effort = reasoning_choice not in (None, 'auto')
+    options = {}
+    for ref, endpoint, rule, trusted, vision, reasoning in _options(config, admin):
+        if (trusted_only and not trusted) or (needs_vision and not vision):
+            continue
+        model = ref.partition(':')[2]
+        if require_effort and effort_name(reasoning_choice, model) not in reasoning_options(endpoint, model):
+            continue
+        options[ref] = (endpoint, rule, trusted, vision, reasoning)
     timings = read_timings(service.root, config, options)
     for ref, (endpoint, *_) in list(options.items()):
         if _stock_model(ref, endpoint) and ref not in timings:
@@ -134,7 +138,7 @@ def route_for_task(service, policy, *, admin, task, tokens, files=0, photos=0, n
         needs = ['доверенную' if trusted_only else 'доступную', 'модель']
         if needs_vision:
             needs.append('с поддержкой изображений')
-        if required not in (None, 'auto'):
+        if require_effort:
             needs.append('с выбранным уровнем рассуждения')
         raise ValueError('Автовыбор не нашёл ' + ' '.join(needs) + '. Проверьте раздел «Подключения → Модели».')
     candidates = []

@@ -9,7 +9,7 @@ import {answerDocument} from './artifact-library';
 import ChatScroll from './ChatScroll';
 import Continuations,{useContinuations} from './Continuations';
 import TemporaryChat from './TemporaryChat';
-import {reasoningControl} from './reasoning';
+import {reasoningControl, reasoningMenu} from './reasoning';
 import {useTokenBudget} from './TokenBudget';
 import ClientDraft, {UserMessage} from './ClientDraft';
 import {draftId, draftMessage} from './client-draft';
@@ -335,7 +335,10 @@ function App({accountMenu}) {
   const routing=autoAvailable&&autoEnabled ? {...autoPolicy,trusted_only:privateMode||autoPolicy.trusted_only} : null;
   const candidates=chatCandidates.filter(item=>!item.paused);
   const effortFor=(model,route)=>reasoningControl({workspace,model,routing:route,candidates,selection:thinking});
-  const effort=(chatMode||privateMode) ? effortFor(privateMode?plainModel:agent?.model,routing) : null;
+  const effort=(chatMode||privateMode) ? reasoningMenu({
+    workspace,model:privateMode?plainModel:agent?.model,routing,candidates:chatCandidates,selection:thinking,
+    models:chatModels,changeModel:setChatModel,pinned:!privateMode && !!connected && !connected.startsWith('shared_'),
+  }) : null;
   const [queues,dispatchQueue]=React.useReducer(updateQueues,{});
   const [clarifying,setClarifying]=useState(false);
   const queueKey=session && JSON.stringify([chatMode?'conversation':agentName,session]);
@@ -1309,7 +1312,7 @@ function App({accountMenu}) {
         onDelete={id => {if (!id || id === privateThread.current?.id) clearPrivate();}}
         onClose={() => setHistoryOpen(false)}/>}
     {temporary&&<TemporaryChat api={api} initialRouting={routing} initialModel={plainModel} initialPrivate={privateMode}
-      workspace={workspace} candidates={candidates}
+      workspace={workspace} candidates={chatCandidates}
       models={chatModels} localOnly={localOnly} requiredPrivacy={requiredPrivacy} projectId={project?.id}
       onClose={()=>setTemporary(false)}/>}
     <main ref={chatDropArea} className={page === 'chat' ? 'chat-workspace' : ''}>

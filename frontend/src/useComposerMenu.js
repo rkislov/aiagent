@@ -2,7 +2,7 @@ import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {useComposerPopup} from './useComposerPopup';
 
 // Share positioning, focus and keyboard navigation across composer menus.
-export function useComposerMenu(disabled, submenu = false, back) {
+export function useComposerMenu(disabled, submenu = false, back, focusKey) {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null), menu = useRef(null), startLast = useRef(false);
   const id = useId();
@@ -18,7 +18,7 @@ export function useComposerMenu(disabled, submenu = false, back) {
     const selected = menu.current.querySelector('[role="menuitemradio"][aria-checked="true"]');
     (startLast.current ? options.at(-1) : selected || options[0])?.focus();
     startLast.current = false;
-  }, [visible, submenu]);
+  }, [visible, submenu, focusKey]);
   useEffect(() => {
     if (disabled) setOpen(false);
     if (!visible) return;

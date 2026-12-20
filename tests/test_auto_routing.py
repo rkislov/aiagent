@@ -315,6 +315,8 @@ def test_reasoning_options_and_auto_effort_across_chat_modes(platform, calls):
             'auto', 'none', 'low', 'medium', 'high', 'xhigh']
         assert levels['openai:gpt-5.5-pro'] == ['auto', 'medium', 'high', 'xhigh']
         assert 'openai:chat-latest' not in levels and CHEAP not in levels
+        assert workspace['reasoning_fixed'] == {'openai:chat-latest': 'medium'}
+        assert 'openai:chat-latest' not in workspace['reasoning_models']
         assert all(m['reasoning_options'] == levels.get(m['model'], []) for m in workspace['auto_models'])
 
         for model, task, choice, effort in [
@@ -352,6 +354,39 @@ def test_reasoning_options_and_auto_effort_across_chat_modes(platform, calls):
                 break
             time.sleep(.02)
         assert len(calls) == count + 3 and calls[-1]['reasoning'] == 'high' and not calls[-1]['tools']
+
+
+def test_deepseek_effort_in_workspace_and_chat(platform, calls):
+    models = ['deepseek-flash', 'deepseek-v4-pro']
+    platform.config.providers = {
+        'ds': ProviderConfig(base_url='https://api.deepseek.com/v1', models=models,
+                             api_key_env=None, api_key='example'),
+        'proxy': ProviderConfig(base_url='https://proxy.invalid', models=models,
+                                api_key_env=None, api_key='example'),
+    }
+    with web(platform) as client:
+        ws = client.get('/api/workspace').json()
+        levels = ['auto', 'none', 'low', 'high', 'max']
+        assert ws['reasoning_options'] == {f'ds:{model}': levels for model in models}
+        assert set(ws['reasoning_models']) == {f'ds:{model}' for model in models}
+        for task, choice, effort in [('Привет', 'auto', 'none'), ('Подготовь письмо', 'auto', 'low'),
+                                     ('Проверь договор', 'auto', 'high'), ('Привет', 'max', 'max')]:
+            run = launch(client, model='ds:deepseek-flash', reasoning=choice, message=task)
+            assert result(client, run)['events'][-1]['type'] == 'done'
+            assert calls[-1]['reasoning'] == effort and calls[-1]['tools']
+        for choice in ['low', 'max', True, False]:
+            run = launch(client, message='Привет', routing={'priority': 'cost'}, reasoning=choice)
+            assert result(client, run)['events'][-1]['type'] == 'done'
+            assert calls[-1]['model'].startswith('ds:') and calls[-1]['reasoning'] == choice
+        count = len(calls)
+        for choice in ['medium', 'xhigh', 'minimal']:
+            rejected = client.post('/api/chat', json=dict(conversation=True, model='ds:deepseek-v4-pro',
+                                                           reasoning=choice, message='Привет'))
+            assert rejected.status_code == 400
+        assert len(calls) == count
+        temp = client.post('/api/temporary-chat', json=dict(model='ds:deepseek-v4-pro',
+                           messages=['Напиши письмо'], reasoning='auto'))
+        assert temp.is_success and calls[-1]['reasoning'] == 'low'
 
 
 def test_reasoning_is_filtered_before_ranking_without_relaxing_privacy(platform, calls):

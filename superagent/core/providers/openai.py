@@ -19,6 +19,7 @@ from . import responses
 from .base import (TRANSIENT_STATUSES, ProviderError, check_response, retry_same_model, stream_error,
                    stream_model_response, stream_with_usage)
 from .connection import check_stream_cancelled, model_connection
+from .deepseek import DeepSeekTurn
 
 
 # These web-search models have a dedicated Chat Completions integration.
@@ -99,6 +100,7 @@ class OpenAIProvider:
         self.usage_sink, self.model_ref = usage_sink, model_ref or model
         self.verify_tls = verify_tls
         self._response_turns = {}
+        self._deepseek_turns = {}
 
     def chat(self, messages: list[dict], tools: list[dict]) -> dict:
         with closing(self.stream(messages, tools)) as events:
@@ -108,17 +110,26 @@ class OpenAIProvider:
     def stream(self, messages: list[dict], tools: list[dict]):
         if self.check_policy:
             self.check_policy()
+        deepseek = None
+        # Anthropic and Ollama share the metering code but use different wire formats.
+        if type(self) is OpenAIProvider and urlsplit(self.base_url).hostname == 'api.deepseek.com':
+            deepseek = DeepSeekTurn(self.model, self.reasoning, messages, tools,
+                                    self._deepseek_turns.setdefault(self.model, {}))
+            messages = deepseek.messages
         with model_call(self.budget_operations, (messages, tools), output_limit=self.output_limit,
                         rates=self.rates) as ticket:
-            yield from self._metered(messages, tools, ticket)
+            limit = ticket.max_output if ticket else self.output_limit
+            source = (self._stream(messages, tools, limit, deepseek=deepseek) if deepseek
+                      else self._stream(messages, tools, limit))
+            yield from self._metered(source, ticket, deepseek)
 
-    def _metered(self, messages, tools, ticket):
+    def _metered(self, source, ticket, deepseek):
         recorded = False
         counts = None
         output_bytes = 0
         started = time.monotonic()
         try:
-            with closing(self._stream(messages, tools, ticket.max_output if ticket else None)) as events:
+            with closing(source) as events:
                 for event in events:
                     if event["type"] == "usage":
                         counts = event["counts"]
@@ -129,6 +140,8 @@ class OpenAIProvider:
                     if event["type"] == "message":
                         if ticket and counts is None:
                             ticket.output = estimate_tokens(event["message"])
+                            if deepseek:
+                                ticket.output += (deepseek.reasoning_bytes + 2) // 3
                         recorded = True
                         model_health.record(self.health, (time.monotonic() - started) * 1000, counts, self.rates)
                         capture_usage(self.usage_sink, self.model_ref, counts)
@@ -145,22 +158,23 @@ class OpenAIProvider:
             raise
         finally:
             if not recorded:
+                if ticket and deepseek and counts is None:
+                    ticket.output += (deepseek.reasoning_bytes + 2) // 3
                 capture_usage(self.usage_sink, self.model_ref, counts)
 
-    def _stream(self, messages: list[dict], tools: list[dict], max_output=None):
+    def _stream(self, messages: list[dict], tools: list[dict], max_output=None, *, deepseek=None):
         hostname = urlsplit(self.base_url).hostname
         if hostname == 'api.openai.com' and not _SEARCH_MODEL.fullmatch(self.model):
-            yield from self._responses(messages, tools, max_output if max_output is not None else self.output_limit)
+            yield from self._responses(messages, tools, max_output)
             return
         body = {"model": self.model, "messages": messages, "stream": True}
         if max_output:
             key = 'max_completion_tokens' if hostname == 'api.openai.com' else 'max_tokens'
             body[key] = max_output
-        if self.reasoning is not None:
+        if deepseek:
+            body.update(deepseek.options)
+        elif self.reasoning is not None:
             body["reasoning_effort"] = "medium" if self.reasoning else "none"
-        if hostname == 'api.deepseek.com':
-            # Tool turns use the non-thinking mode; no hidden reasoning needs replaying.
-            body['thinking'] = {'type': 'disabled'}
         if tools:
             body["tools"] = tools
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
@@ -178,26 +192,34 @@ class OpenAIProvider:
                         for choice in data.get("choices", [])[:1]:
                             truncated |= choice.get("finish_reason") == "length"
                             delta = choice.get("delta", {})
+                            if deepseek and delta.get('reasoning_content'):
+                                deepseek.consume(delta['reasoning_content'])
                             if delta.get("content"):
                                 content += delta["content"]
                                 yield {"type": "delta", "text": delta["content"]}
-                            for part in delta.get("tool_calls", []):
+                            for part in delta.get("tool_calls") or []:
                                 call = calls.setdefault(part["index"], {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                                call["id"] += part.get("id", "")
+                                call["id"] += part.get("id") or ""
                                 for field in ("name", "arguments"):
-                                    call["function"][field] += part.get("function", {}).get(field, "")
+                                    call["function"][field] += (part.get("function") or {}).get(field) or ""
         except httpx.HTTPError as exc:
             raise ProviderError("Could not reach model API or streaming request timed out") from exc
         yield {"type": "usage", "counts": counts}
+        if deepseek and truncated:
+            # A reasoning-only reply can exhaust the output budget before any
+            # public text arrives. Never dispatch a partial function call.
+            calls.clear()
         for call in calls.values():
             call["id"] = call["id"] or f"call_{uuid4().hex}"
         message = {"role": "assistant", "content": content or None}
         if calls:
             message["tool_calls"] = [calls[key] for key in sorted(calls)]
-        if not content and not calls:
+        if deepseek:
+            deepseek.finish(message)
+        if not content and not calls and not (deepseek and truncated):
             raise ProviderError("Model returned an empty response")
         event = {"type": "message", "message": message}
-        if max_output and truncated:
+        if (max_output or deepseek) and truncated:
             event["truncated"] = True
         yield event
 

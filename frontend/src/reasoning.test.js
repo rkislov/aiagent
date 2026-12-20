@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reasoningControl, supportsRouteEffort} from './reasoning.js';
+import {reasoningControl, reasoningMenu, supportsRouteEffort} from './reasoning.js';
 
 const workspace = {reasoning_options:{
   'openai:gpt-5.5':['auto','none','low','medium','high','xhigh'],
@@ -52,5 +52,36 @@ test('binary controls preserve the model default and use booleans with older ser
     assert.equal(reasoningControl(auto).request,flag);
     assert.ok(supportsRouteEffort(auto.candidates[0],flag));
     assert.equal(supportsRouteEffort({reasoning:false},flag),flag==null);
+  }
+});
+
+test('fixed level stays visible without sending effort or silently switching a model', () => {
+  const model='openai:chat-latest', mini='openai:gpt-5.4-mini', other='other:alt';
+  const options=['auto','none','medium','high'];
+  const props={workspace:{reasoning_fixed:{[model]:'medium'},reasoning_options:{
+    ...workspace.reasoning_options, [mini]:options, [other]:options}},
+    model, selection:{model,value:'high'}, models:[model,other,'openai:gpt-5.5',mini],
+    candidates:[{model:'openai:gpt-5.5',paused:true}], changeModel:()=>assert.fail('automatic switch')};
+  const menu=reasoningMenu(props);
+  assert.equal(menu.value,'medium');
+  assert.equal(menu.request,null);
+  assert.deepEqual(menu.options,[]);
+  assert.deepEqual(menu.alternatives,[mini]);
+  assert.equal(reasoningMenu({...props,model:mini}).request,'auto');
+  assert.deepEqual(reasoningMenu({...props,pinned:true}).alternatives,[]);
+  assert.deepEqual(reasoningMenu({...props,changeModel:null}).alternatives,[]);
+  assert.deepEqual(reasoningMenu({...props,models:[model,other]}).alternatives,[]);
+  assert.equal(reasoningMenu({...props,model:'other:legacy'}).value,'unavailable');
+  assert.equal(reasoningMenu({...props,routing:{trusted_only:true}}).value,'unavailable');
+});
+
+test('DeepSeek only displays selectable levels and defaults to automatic effort', () => {
+  for (const model of ['deepseek:deepseek-flash','deepseek:deepseek-v4-pro']) {
+    const options=['auto','none','low','high','max'];
+    const props={workspace:{reasoning_options:{[model]:options}},model};
+    assert.deepEqual(reasoningMenu(props).options,options);
+    for (const value of [...options,'medium','xhigh']) {
+      assert.equal(reasoningMenu({...props,selection:{model,value}}).request,options.includes(value)?value:'auto');
+    }
   }
 });

@@ -3,7 +3,7 @@ import {ArrowUp, Clock3, LockKeyhole, Paperclip, Square, X} from 'lucide-react';
 import {documentText, privateChat, validatePrivateFiles} from './private-chat';
 import PresentationProfile from './PresentationProfile';
 import ReasoningMenu from './ReasoningMenu';
-import {reasoningControl} from './reasoning';
+import {reasoningMenu} from './reasoning';
 import {isPresentationTask, presentationTask} from './presentation-profiles';
 import {PrivateDeck} from './PrivateAnswer';
 import {turnValues} from './private-chunks';
@@ -34,7 +34,8 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
   }:null;
   const model=routing?initialModel:selection;
   const [thinking,setThinking]=useState(null);
-  const effort=workspace.reasoning_options && reasoningControl({workspace,model,routing,candidates,selection:thinking});
+  const effort=workspace.reasoning_options && reasoningMenu({workspace,model,routing,candidates,selection:thinking,
+    models,changeModel:history.length?null:setSelection});
   const [connection,setConnection]=useState(null);
   const busy=!!stage;
   const budget=useTokenBudget(api,null,busy);
@@ -202,7 +203,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
           <button type="button" className="temp-mask" aria-pressed={privacy} disabled={requiredPrivacy||localOnly||busy||!!history.length}
             title="Выберите до первого сообщения" onClick={()=>{setConnection(null);setError('');setPrivacy(v=>!v);}}>
             <LockKeyhole size={15}/>{localOnly?'Локально':privacy?'Обезличивание включено':history.length?'Без обезличивания':'Обезличить'}</button>
-          {effort&&<ReasoningMenu key={effort.key} control={effort} disabled={busy} onChange={setThinking}/>}
+          {effort&&<ReasoningMenu control={effort} disabled={busy} onChange={setThinking}/>}
           <select aria-label="Модель временного чата" value={selection} disabled={busy||!!history.length}
             onChange={e=>{setSelection(e.target.value);setError('');}}>
             <optgroup label="Автоматический выбор">

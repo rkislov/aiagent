@@ -590,7 +590,7 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    <button type="button" className={'composer-tool privacy-toggle'+(privateMode?' active':'')} aria-label="Приватный режим"
      title={requiredPrivacy?'Режим закреплён политикой':privateMode?'Выключить приватный режим':'Обезличить запрос и восстановить данные в ответе'} aria-pressed={privateMode}
      disabled={locked||requiredPrivacy} onClick={togglePrivacy}><LockKeyhole size={17}/><span>{localOnly?'Локально':'Приватно'}</span></button>
-   {effort&&<ReasoningMenu key={effort.key} control={effort} disabled={locked||dictating} onChange={setThinking}/>}
+   {effort&&<ReasoningMenu control={effort} disabled={locked||dictating} onChange={setThinking} onSettings={onChooseModel}/>}
    {!privateMode&&<button type="button" className={'composer-tool '+(voice==='listening'?'recording':'')} title="Голосовой ввод: браузер может использовать сервис распознавания речи" aria-label={dictating?'Остановить диктовку':'Голосовой ввод'} aria-pressed={dictating} disabled={busy||assistant.pending||loading||voice==='stopping'} onClick={microphone}>{dictating?<Square size={15} fill="currentColor"/>:<Mic size={19}/>}</button>}
   </div><button type="button" className={'composer-model'+(routing?' is-auto':'')} title={routing ? routeTitle(routing) : agent?.model || 'Выбрать модель'} aria-label="Выбрать модель или агента"
     aria-haspopup="dialog" disabled={busy||assistant.pending} onClick={onChooseModel}>{routing?<RouteLabel policy={routing} switchedTo={switchedTo}/>:<span>{agent?.model || 'Модель'}</span>}<ChevronDown size={14}/></button>

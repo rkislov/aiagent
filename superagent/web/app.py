@@ -1292,7 +1292,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         with registry_lock:
             service.registry.scan()
             from superagent.core.chat_connections import available, exchange_access
-            from superagent.core.providers.capabilities import reasoning_options, supports_chat
+            from superagent.core.providers.capabilities import fixed_reasoning, reasoning_options, supports_chat
             from superagent.core.providers.pool import effective_providers
             providers=effective_providers(service.config)
             shared = service.registry.shared_store
@@ -1300,6 +1300,11 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             models = {f"{name}:{m}": reasoning_options(p, m)
                       for name, p in providers.items() for m in p.models if supports_chat(p, m)
                       and (privacy['models'] is None or f'{name}:{m}' in privacy['models'])}
+            fixed = {}
+            for ref in models:
+                provider, _, model = ref.partition(':')
+                if level := fixed_reasoning(providers[provider], model):
+                    fixed[ref] = level
             return {"model_policy":privacy, "current_user":getattr(request.state,'user',None),"chat_connections": available(service.config), "shared_agents":shared.list() if shared else [],"agents": [a.model_dump() for a in service.registry.agents.values()],
                     "auto_models": model_routing.catalog(service.config, not auth or bool(request.state.user.get('admin')), service.root),
                     "legal_agents": [a.name for a in service.registry.agents.values() if uses_legal_practice(a)],
@@ -1317,6 +1322,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
                     "builtin_skills": list(__import__("superagent.integrations.catalog", fromlist=["BUILTINS"]).BUILTINS),
                     "reasoning_models": [ref for ref, options in models.items() if 'none' in options],
                     "reasoning_options": {ref: options for ref, options in models.items() if options},
+                    "reasoning_fixed": fixed,
                     "models": list(models),
                     "providers": [{"name": name, "type": p.type, "configured": bool(p.key()) or p.type in ("demo", "ollama"),'shared':name in service.config._model_pool and p is service.config._model_pool[name]} for name, p in providers.items()]}
 

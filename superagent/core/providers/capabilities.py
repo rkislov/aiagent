@@ -27,6 +27,8 @@ def supports_autoroute(provider, model):
 _BASIC = ('low', 'medium', 'high')
 _EXTENDED = (*_BASIC, 'xhigh')
 _FULL = (*_EXTENDED, 'max')
+_DEEPSEEK_MODELS = ('deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp')
+_DEEPSEEK_EFFORTS = ('none', 'low', 'high', 'max')
 _OPENAI_EFFORTS = {
     **dict.fromkeys(('o1', 'o3', 'o3-mini', 'o4-mini'), _BASIC),
     **dict.fromkeys(('gpt-5', 'gpt-5-mini', 'gpt-5-nano'), ('minimal', *_BASIC)),
@@ -44,16 +46,27 @@ def _efforts(model):
     return _OPENAI_EFFORTS.get(re.sub(r'-\d{4}-\d{2}-\d{2}$', '', model), ())
 
 
+def fixed_reasoning(provider, model):
+    # The live chat-latest alias accepts only medium. Display the limitation
+    # separately from configurable levels and keep sending the API default.
+    if (provider.type == 'openai' and urlsplit(provider.base_url).hostname == 'api.openai.com'
+            and model == 'chat-latest'):
+        return 'medium'
+    return None
+
+
 def reasoning_options(provider, model):
     if provider.type == 'openai' and urlsplit(provider.base_url).hostname == 'api.openai.com':
         levels = _efforts(model)
         return ('auto', *levels) if levels else ()
+    if provider.type == 'openai' and urlsplit(provider.base_url).hostname == 'api.deepseek.com':
+        return ('auto', *_DEEPSEEK_EFFORTS) if model in _DEEPSEEK_MODELS else ()
     # OpenAI-compatible servers do not necessarily implement Responses.
     if provider.type == 'ollama':
         supported = model.split(':')[0].lower() in {'qwen3', 'qwen3.5'} and not any(
             flag in model.lower() for flag in ('instruct', 'thinking', '2507'))
     else:
-        supported = (provider.type == 'openai' and urlsplit(provider.base_url).hostname != 'api.deepseek.com'
+        supported = (provider.type == 'openai'
                      and re.fullmatch(r'gpt-5\.(?:1|2|4(?:-mini)?|5)(?:-\d{4}-\d{2}-\d{2})?', model))
     return ('none', 'medium') if supported else ()
 
@@ -63,14 +76,18 @@ def supports_reasoning_toggle(provider, model):
     return 'none' in reasoning_options(provider, model)
 
 
-def effort_name(choice):
+def effort_name(choice, model=None):
     if isinstance(choice, bool):
-        return 'medium' if choice else 'none'
+        if not choice:
+            return 'none'
+        return 'high' if model in _DEEPSEEK_MODELS else 'medium'
     return choice
 
 
 def automatic_effort(model, complexity):
     # Expensive xhigh/max levels always require an explicit choice.
+    if model in _DEEPSEEK_MODELS:
+        return {'simple': 'none', 'standard': 'low', 'complex': 'high'}[complexity]
     levels = _efforts(model)
     if not levels:
         return None
@@ -85,7 +102,7 @@ def provider_reasoning(endpoint, model, choice, *, complexity=None):
     if choice == 'auto':
         # The automatic model picker may also select a model without controls.
         return automatic_effort(model, complexity) if 'auto' in options else None
-    if effort_name(choice) not in options:
+    if effort_name(choice, model) not in options:
         raise ValueError('Модель не поддерживает этот уровень рассуждения. Выберите другой уровень или «Авто».')
     if 'auto' not in options:
         return effort_name(choice) == 'medium'
@@ -101,7 +118,8 @@ def resolve_reasoning(model, choice, messages):
         text = task if isinstance(task, str) else ' '.join(
             part.get('text', '') for part in task or () if isinstance(part, dict))
         return automatic_effort(model, task_complexity(text, estimate_tokens(task)))
-    value = effort_name(choice)
-    if value is not None and value not in _efforts(model):
+    value = effort_name(choice, model)
+    levels = _DEEPSEEK_EFFORTS if model in _DEEPSEEK_MODELS else _efforts(model)
+    if value is not None and value not in levels:
         raise ValueError('Модель не поддерживает этот уровень рассуждения.')
     return value
