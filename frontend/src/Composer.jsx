@@ -21,7 +21,7 @@ import {AUDIO_ACCEPT, appendTranscript, isAudioFile, recordingRecognizer, releas
 import {AudioResult} from './AudioResult';
 import {nextResult, needsReview, draftWithRecording} from './audio-quality';
 import {audioSize, audioDuration} from './audio-progress';
-import {FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
+import {FilePenLine, FileText, Files, FolderOpen, ListPlus, MessageSquarePlus, AtSign, FileAudio, Download, Palette, TextSelect, GitBranch} from 'lucide-react';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole,LoaderCircle} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB,
@@ -492,7 +492,11 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} disabled={locked}
      onChange={event=>{setWordReport(event.target.checked);if(event.target.checked)setProfile('auto');}}/>Ответ в Word</label>}
    {!draft.trim()&&(privateMode||(!artifactKind&&!team&&files.length===1&&hasSlides))&&
-    <div role="group" aria-label="Действия с презентацией" className="slide-actions">
+    <div role="group" aria-label="Действия с документами" className="slide-actions">
+     {privateMode&&files.length===1&&/\.docx$/i.test(files[0].name)&&
+       <button type="button" disabled={locked||dictating} title="Подготовить копию с отслеживанием изменений"
+        onClick={()=>{setProfile('auto');setInput('Проверь документ и внеси правки в режиме рецензирования Word. Сохрани смысл, исправь ошибки и кратко объясни изменения.');requestAnimationFrame(()=>messageField.current?.focus());}}>
+         <FilePenLine size={15} aria-hidden="true"/>Правки в Word</button>}
      {(privateMode ? [{label:hasSlides?'Переоформить PPTX':'Создать PPTX',Icon:Palette,
        task:hasSlides?'Переоформи презентацию в PPTX. Сохрани количество и порядок слайдов, выводы и ключевые показатели.':
          'Собери презентацию PowerPoint по вложениям. Выдели главные выводы и подтверждающие их цифры.'}] :

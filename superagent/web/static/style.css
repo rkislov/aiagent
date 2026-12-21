@@ -1442,3 +1442,5 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
   .app-shell,.sidebar{height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
   input,textarea,select{font-size:16px}
 }
+.private-deck.private-review .button>svg:first-child{color:#3879df}
+.private-deck.private-review>small{max-width:48ch;color:var(--muted);line-height:1.5}

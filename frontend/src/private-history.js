@@ -16,7 +16,7 @@ async function encodeDeck({file, count}) {
 
 // A normal thread may contain private turns. Persist only finished pairs,
 // keeping the original files in separate encrypted blocks, outside messages.
-export async function packPrivate(messages) {
+export async function packPrivate(messages, files) {
   const rows = [];
   for (let i = 1; i < messages.length; i++) {
     const question = messages[i-1], answer = messages[i];
@@ -26,13 +26,18 @@ export async function packPrivate(messages) {
         answer.loading || answer.error) continue;
     const output = {role:'assistant', text:answer.text};
     if (typeof answer.speaker === 'string') output.speaker = answer.speaker;
+    // Keep reviewed copies in the encrypted file store, not in the message JSON.
+    if (answer.review?.file instanceof Blob) {
+      output.review={index:files.length,count:answer.review.count};
+      files.push(answer.review.file);
+    }
     if (answer.deck?.file instanceof Blob) output.deck = await encodeDeck(answer.deck);
     rows.push({role:'user', text:question.privateQuestion, ...(question.localOnly ? {localOnly:true} : {})}, output);
   }
   return rows;
 }
 
-export function unpackPrivate(rows) {
+export function unpackPrivate(rows, files=[]) {
   const invalid = () => { throw Error('Не удалось прочитать сохранённый диалог.'); };
   if (!Array.isArray(rows) || !rows.length || rows.length % 2) invalid();
   return rows.map((row, i) => {
@@ -42,6 +47,11 @@ export function unpackPrivate(rows) {
     if (role === 'user') return {...message, privateQuestion:row.text, localOnly:row.localOnly === true};
     message.unusedValues = [];
     if (typeof row.speaker === 'string') message.speaker = row.speaker;
+    if (row.review) {
+      const {index,count}=row.review;
+      if(!Number.isSafeInteger(index)||!Number.isSafeInteger(count)||count<1||!(files[index] instanceof Blob))invalid();
+      message.review={file:files[index],count};
+    }
     if (row.deck) {
       const {count, data} = row.deck;
       if (!Number.isSafeInteger(count) || count < 1 || typeof data !== 'string') invalid();

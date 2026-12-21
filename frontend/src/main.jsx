@@ -927,11 +927,12 @@ function App({renderAccountMenu}) {
     const current = privateThread.current;
     const snapshot = lastPrivateTurn.current;
     try {
-      const turns = await packPrivate(rows);
+      const files = snapshot?.files.slice() || [];
+      const turns = await packPrivate(rows, files);
       if (!turns.length || !snapshot || snapshot !== lastPrivateTurn.current || current !== privateThread.current) return;
       // Use the last completed request, even if the user has since changed the draft.
       const {id, version} = await store.save({
-        ...(current || {id:crypto.randomUUID(), version:0}), messages:turns, files:snapshot.files,
+        ...(current || {id:crypto.randomUUID(), version:0}), messages:turns, files,
       });
       if (current === privateThread.current && snapshot === lastPrivateTurn.current) {
         privateThread.current = {id, version};
@@ -969,16 +970,18 @@ function App({renderAccountMenu}) {
     }
     if (!allowCloseEditor() || ((input.trim() || privateFiles.length || quoteRef.current?.hasDraft()) &&
         !confirm('Открыть приватный диалог? Текущий черновик и вложения будут сброшены.'))) return;
-    const restored = unpackPrivate(row.messages);
-    const wasLocal = restored.at(-2)?.localOnly === true;
+    const wasLocal = row.messages.at(-2)?.localOnly === true;
     if (wasLocal && requiredPrivacy && requiredMode !== 'local' &&
         !confirm('Этот диалог использовал режим «Только локально». Текущая политика требует обезличивания. При следующем вопросе исходный текст получит модель обезличивания. Открыть диалог?')) return;
     const revision = ++dialogLoad.current;
     const controller = new AbortController();
     openingHistory.current = controller;
-    let files, selection;
+    let files, selection, restored;
     try {
-      files = await vault.loadFiles(row.id, row.version);
+      const stored = await vault.loadFiles(row.id, row.version);
+      restored = unpackPrivate(row.messages,stored);
+      const outputs = new Set(row.messages.map(item=>item.review?.index));
+      files = stored.filter((_,index)=>!outputs.has(index));
       selection = await restorePrivateAttachments(files, controller.signal);
     } finally {
       if (openingHistory.current === controller) openingHistory.current = null;
@@ -1425,7 +1428,7 @@ function App({renderAccountMenu}) {
   </ul></> : <span>По запросу подходящих инструментов не найдено</span>}
 </details>}
 {m.memoryRules?.length > 0 && <AppliedRules message={m} memory={ruleControls} onEdit={editId=>setReuseDraft({kind:'manage',editId})}/>}
-{m.private && <PrivateAnswer deck={m.deck} onPreview={()=>openPreview({message:m})} result={m.text} restoration={m.restoration} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
+{m.private && <PrivateAnswer review={m.review} deck={m.deck} onPreview={()=>openPreview({message:m})} result={m.text} restoration={m.restoration} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} wordLayout={m.wordLayout} wordGuideTitle={m.wordGuideTitle} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? (m.exchange_scope ? 'Выбранные действия разрешены до конца задания' : 'Действие разрешено') : m.decision === 'denied' ? (m.exchange_scope ? 'Доступ к Exchange отклонён для этого задания' : 'Действие отклонено') : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}>
 {m.output?.mail_batch===true&&isMailReader(m.skill)?<MailBatchResult message={m}/>:
  m.skill==='office_redline'?<WordReviewResult message={m}/>:

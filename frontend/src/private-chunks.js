@@ -135,7 +135,7 @@ function addMasked(parts, text) {
 
 // Inspect all source data before the first analysis call. In particular a
 // detection near the end also protects earlier occurrences and the question.
-export async function prepareParts({request,settings,task,fields,links,protectedValues,localOnly,detect,signal,progress,ner,output=''}) {
+export async function prepareParts({request,settings,task,fields,links,protectedValues,localOnly,detect,signal,progress,ner,output='',review=false}) {
   if (!fields.length) {
     const draft=await prepare(request, settings, {task,protectedValues,ner,allowTextOnly:true,trustedFirst:!localOnly},
       signal,progress,localOnly?async()=>[]:detect);
@@ -188,6 +188,7 @@ export async function prepareParts({request,settings,task,fields,links,protected
       await yieldUI();lastYield=Date.now();
     }
   }
+  if(review)return {draft,question,masked:parts.join('')};
   const header=output+'Задача\n'+question+'\n\nДокумент\n';
   // Preserve the single-call path (and cost) for documents that already fit.
   if (parts.reduce((sum,part)=>sum+part.length,header.length)<=REQUEST)

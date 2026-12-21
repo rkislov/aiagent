@@ -80,10 +80,10 @@ export function deckAnswer(answer) {
   return {text, layouts};
 }
 
-function render(slides, signal) {
+export function renderOffice(slides, signal) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=4', {type:'module'});
+    const worker = new Worker('/static/private-v1/powerpoint.mjs?v=5', {type:'module'});
     const stop = () => finish(signal.reason);
     function finish(error, bytes) {
       clearTimeout(timer);
@@ -106,7 +106,7 @@ function render(slides, signal) {
 
 export async function copyPowerPoint({source,count}, updates, signal) {
   try {
-    const bytes=await render({source,updates},signal);
+    const bytes=await renderOffice({source,updates},signal);
     signal.throwIfAborted();
     return {count,file:new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'})};
   } catch {
@@ -141,7 +141,7 @@ export async function makePowerPoint(plan, answer, draft, signal, layouts = []) 
     page.notes = next ? cue + '\nПерейдите к теме «' + next + '».' : cue;
   });
   try {
-    const bytes = await render(slides, signal);
+    const bytes = await renderOffice(slides, signal);
     signal.throwIfAborted();
     return {count: slides.length, file: new Blob([bytes], {
       type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',

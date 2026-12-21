@@ -6,10 +6,11 @@ import {prepareParts, analyzeParts} from './private-chunks.js';
 import {restorePrivate} from './private-restore.js';
 import {presentationBrief} from './presentation-profiles.js';
 import {deckPlan, deckInstruction, deckAnswer, makePowerPoint, copyPowerPoint} from './private-powerpoint.js';
+import {openReview,proposeReview,buildReview,wantsReview} from './private-word.js';
 import {selectSlide} from './private-slide.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
-import {officeText} from './private-office.js';
+import {officeText,children} from './private-office.js';
 import {readPollingEvents} from './stream.js';
 import {routeFromEvent} from './route-status.js';
 import {fileFormat, isPrivateFormat, PRIVATE_FILE_LABEL, PRIVATE_FILE_LIMIT_MIB} from './officeUpload.js';
@@ -22,7 +23,7 @@ function parseWordXml(bytes) {
   const text = strFromU8(bytes);
   if (/<!DOCTYPE/i.test(text)) throw Error('Не поддерживается внешнее описание XML.');
   const xml = new DOMParser().parseFromString(text, 'application/xml');
-  if (xml.querySelector('parsererror')) throw Error('Не удалось разобрать структуру DOCX.');
+  if (xml.getElementsByTagNameNS('*','parsererror').length) throw Error('Не удалось разобрать структуру DOCX.');
   return xml;
 }
 
@@ -86,7 +87,7 @@ function wordText(bytes) {
         if (node.localName === 'br' || node.localName === 'cr') return '\n';
         if (node.localName === 'p') return '';
         if (node.localName === 'hyperlink') {
-          const label = Array.from(node.children, readInline).join('');
+          const label = children(node).map(readInline).join('');
           const target = targets.get(node.getAttributeNS(OFFICE_REL_NS, 'id'));
           if (!target) return label;
           links.add(target);
@@ -94,11 +95,11 @@ function wordText(bytes) {
           return label;
         }
       }
-      return Array.from(node.children, readInline).join('');
+      return children(node).map(readInline).join('');
     }
     return Array.from(xml.getElementsByTagNameNS(WORD_NS, 'p'), paragraph => {
       paragraphLinks.clear();
-      const text = Array.from(paragraph.children, readInline).join('');
+      const text = children(paragraph).map(readInline).join('');
       return text + [...paragraphLinks].filter(target => !text.includes(target))
         .map(target => ' (' + target + ')').join('');
     }).join('\n');
@@ -143,6 +144,9 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
+  const reviewing=!edit && !deckPlan(task,[]) && files.some(file=>fileFormat(file)==='docx') && wantsReview(task);
+  if(reviewing&&files.length!==1)throw Error('Для рецензирования оставьте прикреплённым один исходный DOCX.');
+  const review=reviewing?await openReview(files[0],signal):null;
   const texts = edit ? [edit.text] : context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
   const extracted = [];
   const links = new Set();
@@ -155,14 +159,15 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
     extracted.push(part);
     if (texts.length) texts.push('\n\n');
     if (files.length>1) texts.push('Документ '+(index+1)+'\n');
-    if (part.blocks) texts.push(...part.blocks);
+    if (review) texts.push(review.body);
+    else if (part.blocks) texts.push(...part.blocks);
     else texts.push(part.text.trim());
     for (const link of part.links) links.add(link);
   }
   signal.throwIfAborted();
   // Reuse only validated document annotations from this exact trusted connection.
   // Always detect the new question and generate a fresh set of replacement tokens.
-  const plan = edit ? null : deckPlan(task, extracted);
+  const plan = edit || review ? null : deckPlan(task, extracted);
   // Keep the entire private question allowance for the user's own text.
   if (plan) task = presentationBrief(task);
   const reuse = !edit && pinned && files.length && server && !context.length;
@@ -188,7 +193,7 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
   const name = 'aiagent NER' + (release?.weights ? ' v'+release.revision : '');
   const redactor = localOnly ? name : name + ' + ' + (settings.model || settings.localModel || 'браузер');
   const prepared = await prepareParts({
-    request,settings,ner,task,fields:texts,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
+    request,settings,ner,task,fields:texts,review:!!review,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
   });
   const {draft}=prepared;
@@ -223,7 +228,8 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
     run.id = null;
     return answer;
   }
-  const rawAnswer=await analyzeParts(prepared,runModel,signal,
+  const proposal=review ? await proposeReview(review,prepared,runModel,signal,stage) : null;
+  const rawAnswer=proposal ? proposal.proof : await analyzeParts(prepared,runModel,signal,
     label=>stage('2/3 · '+(plan?'Презентация · ':'')+label+' · '+(routing?'Авто':model)));
   signal.throwIfAborted();
   const {text:answer, layouts} = plan ? deckAnswer(rawAnswer) : {text:rawAnswer};
@@ -231,7 +237,18 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
   signal.throwIfAborted();
-  if (edit) {
+  if (review) {
+    stage('3/3 · Проверяю правки и собираю Word на устройстве');
+    const {count,file,skipped}=await buildReview(review,proposal,draft,signal);
+    const locations=[...new Set(skipped.filter(Boolean))];
+    const warning=skipped.length ? 'Пропущено правок: '+skipped.length+
+      (locations.length?' (абзацы '+locations.join(', ')+')':'')+
+      '. Проверьте неоднозначные цитаты, пересечения и защищённые фрагменты.' : '';
+    const status=count?'В копии Word отмечено правок: '+count+'. Оригинал сохранён без изменений.':
+      'Копия Word не создана. '+(skipped.length?'Не удалось безопасно применить замены.':'Модель не предложила замен.');
+    result.text=[status,warning,draft.restore(proposal.summary)].filter(Boolean).join('\n\n');
+    if(file)result.review={file,count};
+  } else if (edit) {
     stage('3/3 · Обновляю слайд ' + edit.index + ' на устройстве');
     result.deck = await copyPowerPoint(edit, edit.apply(answer,draft), signal);
     result.text = 'Обновил слайд ' + edit.index + '. Остальные слайды сохранены.\n\n' + result.text;

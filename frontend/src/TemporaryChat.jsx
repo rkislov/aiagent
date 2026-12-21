@@ -5,7 +5,7 @@ import PresentationProfile from './PresentationProfile';
 import ReasoningMenu from './ReasoningMenu';
 import {reasoningMenu} from './reasoning';
 import {isPresentationTask, presentationTask} from './presentation-profiles';
-import {PrivateDeck} from './PrivateAnswer';
+import {PrivateDeck,PrivateReview} from './PrivateAnswer';
 import {turnValues} from './private-chunks';
 import {fileDigest, fileFormat, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_LIMIT_MIB} from './officeUpload';
 import {FailoverOption, priorities, RouteReceipt} from './AutoRouting';
@@ -135,7 +135,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
         if(!privacy&&total>100000)throw Error('Для документов больше 100 000 знаков откройте временный чат с обезличиванием.');
       }
       const prompt=privacy?[task,...docs]:text+docs.join('');
-      let answer, restoration, protectedValues, deck;
+      let answer, restoration, protectedValues, deck, review;
       if(privacy){
         const result=await privateChat({usePublishedNer:true,api,run,task,files:files.map(item=>item.local),parts,model,routing,localOnly,projectId,connection,onConnectionChange:setConnection,
           previousDeck:files.length ? undefined : history.at(-1)?.deck,
@@ -145,6 +145,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
           stage:setStage,analyze:message=>ask([message])});
         answer=result.text;
         deck=result.deck;
+        review=result.review;
         restoration=result.restoration;
         protectedValues=turnValues(protectedValues,[...prompt,'\n',answer]);
       }else{
@@ -153,7 +154,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
       }
       signal.throwIfAborted();
       if(Date.now()>=expires)return end();
-      setHistory(old=>[...old,{text:task,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,deck,routing:receipt}]);
+      setHistory(old=>[...old,{text:task,documents:files.map(f=>f.name),prompt,answer,restoration,protectedValues,deck,review,routing:receipt}]);
       setText('');setFiles([]);setProfile('auto');
     }catch(e){if(!signal.aborted)setError(e.message);}
     finally{if(active.current===run){active.current=null;setStage('');}}
@@ -179,6 +180,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
         {turn.routing&&<RouteReceipt route={turn.routing}/>}
         <Markdown text={turn.answer} sourceUrls={privacy?new Set():undefined}/>
+        <PrivateReview review={turn.review}/>
         <PrivateDeck deck={turn.deck}/>
         {turn.restoration&&<small className="muted">{turn.restoration}</small>}
       </div>)}

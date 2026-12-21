@@ -451,7 +451,7 @@ function clean(value) {
 
 // Run in the local worker. Keep the uncompressed bytes of every unrelated
 // part exactly as they were, including masters, media, notes and animations.
-export async function patchDeck({source,updates}) {
+export async function patchDeck({source,updates,word=false}) {
   const paths=new Set();
   let total=0;
   const parts=unzipSync(new Uint8Array(await source.arrayBuffer()), {filter:part=>{
@@ -466,7 +466,10 @@ export async function patchDeck({source,updates}) {
     return true;
   }});
   for (const [path,content] of Object.entries(updates)) {
-    if (!/^(?:\[Content_Types\]\.xml|ppt\/(?:slides|notesSlides)\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?)$/.test(path)
+    if(word){
+      if(!['word/document.xml','word/settings.xml','word/_rels/document.xml.rels','[Content_Types].xml'].includes(path)||
+          (!parts[path] && paths.has(path.toLowerCase())))throw Error();
+    } else if (!/^(?:\[Content_Types\]\.xml|ppt\/(?:slides|notesSlides)\/(?:_rels\/)?[^/]+\.xml(?:\.rels)?)$/.test(path)
         || (!parts[path] && paths.has(path.toLowerCase()))) throw Error();
     parts[path]=content;
   }
