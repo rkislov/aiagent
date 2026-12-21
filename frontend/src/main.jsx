@@ -68,6 +68,7 @@ import PrivateAnswer from './PrivateAnswer';
 import {RouteReceipt} from './AutoRouting';
 import {routeFromEvent} from './route-status';
 import {privateChat} from './private-chat';
+import {reviewFromAnswer} from './private-word';
 import {privateCompatible, privateSelection, publishDocuments, restorePrivateAttachments} from './chat-documents';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -999,7 +1000,9 @@ function App({renderAccountMenu}) {
     setMessages(restored);
     setHistoryOpen(false);
   }
-  async function sendPrivate(task) {
+  const pendingReview = privateMode && !busy && privacyModel && !budget.blocked &&
+    reviewFromAnswer(messages,privateFiles,lastPrivateTurn.current?.selection,localOnly);
+  async function sendPrivate(task, {reviewMode, reviewContext} = {}) {
     if (!privacyModel || busy || activeRun.current || budget.blocked) return false;
     const run = {private: true, controller: new AbortController()};
     activeRun.current = run;
@@ -1015,6 +1018,7 @@ function App({renderAccountMenu}) {
     try {
       const result = await privateChat({usePublishedNer:true,
         api, run, task, reasoning:effort?.request, routing, localOnly, projectId:project?.id, pinned, model: plainModel,
+        reviewMode, context:reviewContext,
         previousDeck: lastPrivateTurn.current?.selection === privateFiles && messages.at(-1)?.private &&
           messages.at(-2)?.localOnly === localOnly ? messages.at(-1).deck : undefined,
         connection: privacyConnection, onConnectionChange: setPrivacyConnection,
@@ -1027,7 +1031,7 @@ function App({renderAccountMenu}) {
       run.controller.signal.throwIfAborted();
       const answer = {id:crypto.randomUUID(), role:'assistant', private:true, speaker:result.routing?.model || plainModel, ...result};
       setMessages(current => [...current, answer]);
-      setInput('');
+      if (!reviewContext) setInput('');
       lastPrivateTurn.current = {files:pinned.originals(), selection:privateFiles, saved:false};
       if (vault && !temporary) {
         if (privateFiles.length) setActivity(({steps}) => ({steps:[...steps, 'Сохраняю файлы в зашифрованной истории']}));
@@ -1428,7 +1432,9 @@ function App({renderAccountMenu}) {
   </ul></> : <span>По запросу подходящих инструментов не найдено</span>}
 </details>}
 {m.memoryRules?.length > 0 && <AppliedRules message={m} memory={ruleControls} onEdit={editId=>setReuseDraft({kind:'manage',editId})}/>}
-{m.private && <PrivateAnswer api={api} review={m.review} deck={m.deck} onPreview={()=>openPreview({message:m})} result={m.text} restoration={m.restoration} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
+{m.private && <PrivateAnswer api={api}
+  createReview={pendingReview && i===messages.length-1 ? () => sendPrivate(pendingReview.task,{reviewMode:true,reviewContext:pendingReview.context}) : undefined}
+  review={m.review} deck={m.deck} onPreview={()=>openPreview({message:m})} result={m.text} restoration={m.restoration} unusedValues={m.unusedValues} notify={notify} reportError={reportError}/>}
 {m.messageId && session && m.text && <AnswerActions onFork={canFork?()=>branchAction(()=>setForkMessage(m)):null} onPreview={()=>openPreview({message:m,files:filesByAnswer.get(i),url:'/api'+answerPath(m.messageId)})} wordUrl={'/api'+answerPath(m.messageId)+'/word'} pdfUrl={'/api'+answerPath(m.messageId)+'/pdf'} wordReport={m.wordReport} wordLayout={m.wordLayout} wordGuideTitle={m.wordGuideTitle} text={m.text} rating={m.rating} onRate={rating => rateAnswer(m.messageId, rating)} onReuse={kind => reuseAnswer(m, kind)} notify={notify} reportError={reportError}/>}</div></div> : m.role === 'confirmation' ? <div className="approval confirmation-history" key={m.id}><div className="approval-title"><ShieldCheck size={18}/>{m.tool_title || skillLabel(m.skill)}</div><span className="decision">{m.decision === 'approved' ? (m.exchange_scope ? 'Выбранные действия разрешены до конца задания' : 'Действие разрешено') : m.decision === 'denied' ? (m.exchange_scope ? 'Доступ к Exchange отклонён для этого задания' : 'Действие отклонено') : m.decision === 'repair' ? 'Возвращено агенту на исправление' : m.decision === 'expired' ? 'Подтверждение завершено' : 'Ожидает решения в панели подтверждений'}</span></div> : <div key={m.id || i}>
 {m.output?.mail_batch===true&&isMailReader(m.skill)?<MailBatchResult message={m}/>:
  m.skill==='office_redline'?<WordReviewResult message={m}/>:

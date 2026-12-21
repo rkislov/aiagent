@@ -4,7 +4,7 @@ import {DOMParser,XMLSerializer} from '@xmldom/xmldom';
 import {zipSync,unzipSync,strToU8,strFromU8} from 'fflate';
 import {patchDeck} from './private-pptx.js';
 import {privateChat} from './private-chat.js';
-import {wantsReview} from './private-word.js';
+import {wantsReview,reviewFromAnswer} from './private-word.js';
 import {packPrivate,unpackPrivate} from './private-history.js';
 
 globalThis.DOMParser=DOMParser;
@@ -174,4 +174,64 @@ test('missing, skipped, invalid and cancelled review results are distinct even i
   assert.deepEqual(terminal.map(e=>e.stage),['no_edits','all_skipped','analysis_error','cancelled']);
   assert.equal(terminal[1].skipped,1);
   assert.doesNotMatch(JSON.stringify(events),/secret|abc abc|\.docx/);
+});
+
+test('explicit review produces tracked edits for a custom prompt and accepts an exact numeric paragraph string',async()=>{
+  const source=file(p('Оплата до пятницы.'));
+  const result=await request(source,async text=>{
+    assert.match(text,/Абзацы DOCX/);
+    return JSON.stringify({summary:'Срок оплаты',edits:[{p:'1',before:'пятницы',after:'среды'}]});
+  },{task:'Оплата до среды',reviewMode:true});
+  assert.equal(result.review.count,1);
+  assert.equal(visible(strFromU8((await unzip(result.review.file))[path]),true),'Оплата до среды.');
+  const ordinary=await request(source,async()=> 'Анализ',{task:'Внеси правки',reviewMode:false});
+  assert.equal(ordinary.review,undefined);
+  assert.equal(ordinary.text,'Анализ');
+});
+
+test('recover Word only from the last private answer for the same file and privacy choice, re-masking both turns',async()=>{
+  const files=[file(p('Оплата до пятницы.'))];
+  const messages=[
+    {private:true,role:'user',localOnly:true,privateQuestion:'Проверь договор для legal@example.org'},
+    {private:true,role:'assistant',text:'Заменить пятницу на среду. Согласовать с qa@example.org.'},
+  ];
+  assert.equal(reviewFromAnswer(messages,files,files,false),null);
+  assert.equal(reviewFromAnswer(messages,files,[...files],true),null);
+  assert.equal(reviewFromAnswer([...messages,{...messages[1],role:'user'}],files,files,true),null);
+  assert.equal(reviewFromAnswer([messages[0],{...messages[1],review:{}}],files,files,true),null);
+  const recovery=reviewFromAnswer(messages,files,files,true);
+  const result=await request(files[0],async text=>{
+    assert.doesNotMatch(text,/example\.org|secret-contract/);
+    assert.match(text,/Заменить пятницу на среду/);
+    return JSON.stringify({summary:'Исправлен срок',edits:[{p:1,before:'пятницы',after:'среды'}]});
+  },{...recovery,reviewMode:true});
+  assert.equal(result.review.count,1);
+  assert.equal(visible(strFromU8((await unzip(result.review.file))[path]),true),'Оплата до среды.');
+});
+
+test('recognizes requests for a corrected copy while keeping analysis-only prompts unchanged',()=>{
+  for (const task of ['Отдай исправленный файл','Пришли документ с изменениями','Сделай в режиме «Правки»','Перенеси рекомендации в договор']) assert(wantsReview(task),task);
+  for (const task of ['Не меняй файл, дай только рекомендации','Сравни редакции','Составь перечень рисков']) assert(!wantsReview(task),task);
+});
+
+test('multi-paragraph redaction keeps blank paragraphs and exact numbering in long Word files',async()=>{
+  const values=['ТЕСТОВЫЙ_ОТПРАВИТЕЛЬ','','ТЕСТОВЫЙ_ПОЛУЧАТЕЛЬ'];
+  const source=file(p('Оплата до пятницы.')+p('один '.repeat(5900))+p('два '.repeat(5000))+values.map(p).join('')+p('Доставка до пятницы.'));
+  const settings={connection:'trusted',model:'test'};
+  const result=await request(source,async text=>{
+    assert(!text.includes(values[0])&&!text.includes(values[2]));
+    const lines=[...text.matchAll(/^(1|7)\t.*пятницы/gm)];
+    return JSON.stringify({summary:'Проверено',edits:lines.map(m=>({p:+m[1],before:'пятницы',after:'среды'}))});
+  },{localOnly:false,connection:settings,api:async(path,opts)=>{
+    if(path==='/privacy/model')return settings;
+    if(path==='/privacy/word-events')return;
+    assert.equal(path,'/privacy/redact');
+    const {text}=JSON.parse(opts.body);
+    const value=values.join('\n');
+    return {entities:text.includes(value)?[{value,kind:'PRIVATE'}]:[]};
+  }});
+  assert.equal(result.review.count,2);
+  const xml=strFromU8((await unzip(result.review.file))[path]);
+  assert.equal(visible(xml,true),['Оплата до среды.','один '.repeat(5900),'два '.repeat(5000),...values,'Доставка до среды.'].join('|'));
+  assert.equal(visible(xml,false),visible(strFromU8((await unzip(source))[path]),false));
 });

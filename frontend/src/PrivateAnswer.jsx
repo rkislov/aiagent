@@ -48,7 +48,7 @@ export function PrivateReview({review, api}) {
   </div>;
 }
 
-export default function PrivateAnswer({api, review, onPreview, result, restoration, unusedValues, notify, reportError, deck}) {
+export default function PrivateAnswer({api, createReview, review, onPreview, result, restoration, unusedValues, notify, reportError, deck}) {
   const [includeUnused, setIncludeUnused] = useState(false);
   async function downloadWord() {
     const {report}=wordReporter(api, 'summary');
@@ -74,6 +74,12 @@ export default function PrivateAnswer({api, review, onPreview, result, restorati
 
   return <div className="private-answer">
     <PrivateReview api={api} review={review}/>
+    {createReview && <div className="private-deck private-review">
+      <button type="button" className="button secondary" onClick={createReview}>
+        <FilePenLine size={21}/><span>Создать Word с правками<small>По этому ответу и закреплённому DOCX</small></span>
+      </button>
+      <small>Копии с правками пока нет. При создании документа ответ и исходник снова пройдут обезличивание.</small>
+    </div>}
     <PrivateDeck deck={deck}/>
     {restoration && <small className="muted text-xs w-full" role="status">{restoration}</small>}
     {onPreview&&<button type="button" className="chat-toolbar-button" aria-label="Открыть ответ рядом" title="Открыть ответ рядом" onClick={onPreview}><PanelRightOpen size={16}/></button>}
@@ -82,7 +88,7 @@ export default function PrivateAnswer({api, review, onPreview, result, restorati
         try {await navigator.clipboard.writeText(result); notify('Ответ скопирован');}
         catch {reportError(Error('Не удалось скопировать ответ.'));}
       }}><Copy size={16}/></button>
-    <button type="button" className="chat-toolbar-button" onClick={downloadWord}><FileDown size={16}/>{review?'Скачать сводку':'Скачать Word'}</button>
+    <button type="button" className="chat-toolbar-button" onClick={downloadWord}><FileDown size={16}/>{review||createReview?'Скачать сводку':'Скачать Word'}</button>
     {!!unusedValues.length && <label className="checkbox-label"><input type="checkbox" checked={includeUnused}
       onChange={event => setIncludeUnused(event.target.checked)}/>Включить в Word пропущенные значения ({unusedValues.length})</label>}
   </div>;

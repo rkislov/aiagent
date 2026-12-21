@@ -128,7 +128,7 @@ export async function privateChat(options) {
   }
 }
 
-async function processPrivateChat(audit, {api, usePublishedNer=false, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+async function processPrivateChat(audit, {api, usePublishedNer=false, run, task, files, pinned, reviewMode, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   if (pinned) {
     files = await pinned.open(signal);
@@ -138,13 +138,13 @@ async function processPrivateChat(audit, {api, usePublishedNer=false, run, task,
   // An unchanged pinned selection accompanies every private follow-up.
   // Continue from the finished copy unless the user requests the original.
   const sameSelection = pinned && previousDeck?.file && !/(?:исходн|оригинал)/i.test(task);
-  const edit = await selectSlide(task, sameSelection ? [] : files, previousDeck, signal);
+  const edit = reviewMode ? null : await selectSlide(task, sameSelection ? [] : files, previousDeck, signal);
   if (edit?.styleOnly) {
     stage('3/3 · Переношу оформление текста на устройстве');
     const deck = await copyPowerPoint(edit, edit.updates, signal);
     return {text:'Перенёс оформление ' + (edit.headOnly?'заголовка':'текста') + ' на слайд ' + edit.index + '. Остальные слайды сохранены.',deck,unusedValues:[]};
   }
-  const reviewing=!edit && !deckPlan(task,[]) && files.some(file=>fileFormat(file)==='docx') && wantsReview(task);
+  const reviewing=reviewMode ?? (!edit && !deckPlan(task,[]) && files.some(file=>fileFormat(file)==='docx') && wantsReview(task));
   if (reviewing) {
     audit.word = wordReporter(api, 'review');
     audit.word.report('started');
@@ -161,7 +161,7 @@ async function processPrivateChat(audit, {api, usePublishedNer=false, run, task,
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
-  if(reviewing&&files.length!==1)throw Error('Для рецензирования оставьте прикреплённым один исходный DOCX.');
+  if(reviewing&&(files.length!==1||fileFormat(files[0])!=='docx'))throw Error('Для рецензирования оставьте прикреплённым один исходный DOCX.');
   const review=reviewing?await openReview(files[0],signal):null;
   const texts = edit ? [edit.text] : context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
   const extracted = [];
@@ -220,6 +220,7 @@ async function processPrivateChat(audit, {api, usePublishedNer=false, run, task,
   }
   let receipt;
   async function runModel(message) {
+    audit.failure = 'analysis_error';
     if (analyze) return analyze(message);
     let answer = '';
     // Wait for the ID even on Stop so that an already accepted job can be cancelled.
@@ -244,7 +245,6 @@ async function processPrivateChat(audit, {api, usePublishedNer=false, run, task,
     run.id = null;
     return answer;
   }
-  audit.failure = 'analysis_error';
   const proposal=review ? await proposeReview(review,prepared,runModel,signal,stage) : null;
   const rawAnswer=proposal ? proposal.proof : await analyzeParts(prepared,runModel,signal,
     label=>stage('2/3 · '+(plan?'Презентация · ':'')+label+' · '+(routing?'Авто':model)));

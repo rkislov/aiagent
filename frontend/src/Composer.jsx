@@ -26,6 +26,7 @@ import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react
 import {ImagePlus,Paperclip,Mic,Globe,X,ArrowUp,Square,ChevronDown,UsersRound,Upload,LockKeyhole,LoaderCircle} from 'lucide-react';
 import {IMAGE_FILE_ACCEPT, OFFICE_FILE_ACCEPT, OFFICE_FILE_LIMIT_MIB, PRIVATE_FILE_ACCEPT, PRIVATE_FILE_HINT, PRIVATE_FILE_LIMIT_MIB,
   imagePreviewUrl, isImageFile, libraryIndex, stageFile} from './officeUpload';
+import {defaultReviewTask,wantsReview} from './private-word';
 import {defaultWordReport, mergeAttachments, privateCompatible, splitAttachments} from './chat-documents';
 import {validatePrivateFiles} from './private-chat';
 import {appendDictation, createDictation} from './dictation';
@@ -142,6 +143,9 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
  const FormatIcon=artifactIcons[artifactKind];
  useEffect(()=>{if(!allowArtifacts||privateMode)setFormat(null);},[allowArtifacts,privateMode]);
  const [wordChoice,setWordReport]=useState(null);
+ const [reviewChoice,setReviewChoice]=useState(null);
+ const canReview=privateMode&&files.length===1&&/\.docx$/i.test(files[0].name);
+ useLayoutEffect(()=>setReviewChoice(null),[files,privateMode,localOnly]);
  const hasSlides=files.some(file=>privateMode ? /\.(?:pptx?|ppsx?|potx?|odp|otp|fodp)$/i.test(file.name) : /\.pptx$/i.test(file.name));
  const [profile,setProfile]=useState('auto');
  const [teamEnabled,setTeam]=useState(false),[contractId,setContractId]=useState('');
@@ -193,6 +197,7 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
  const offerProfile=!busy&&!enqueue&&!temporary&&!team&&!slideGuide&&!artifactKind&&slashQuery(input)===null&&
    (attachments>0||requestedDeck);
  const makeDeck=offerProfile&&profile!=='auto';
+ const reviewMode=canReview ? !makeDeck && (reviewChoice ?? (!requestedDeck && wantsReview(input))) : undefined;
  const wordReport=!privateMode&&!makeDeck&&(wordChoice??(!slideGuide&&!requestedDeck&&defaultWordReport(files)));
  // A profile belongs to this draft only, even when private files stay pinned.
  const lastDraft=useRef({});
@@ -434,18 +439,18 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    reportError(Error('В сообщении больше 100 000 символов. Скачайте расшифровку в TXT и прикрепите как документ или отправьте текст по частям.'));
    return;
   }
-  const task=prompt||(team?'Проверь договор и сверь приложения.':
+  const task=prompt||(reviewMode?defaultReviewTask:team?'Проверь договор и сверь приложения.':
     privateMode&&files.length&&files.every(isImageFile)?'Прочитай текст на прикреплённых фотографиях.':
     files.length?'Изучи прикреплённые документы.':'Опиши прикреплённые фотографии.');
   setProfile('auto');
-  if(await send(task,{images,currentWeb:web,files,artifactKind,wordReport:!artifactKind&&files.length>0&&wordReport,
+  if(await send(task,{images,currentWeb:web,files,artifactKind,reviewMode,wordReport:!artifactKind&&files.length>0&&wordReport,
     team:teamPlan,selectedGuides:privateMode?[]:selectedGuides})===false){
     // The ordinary sender restores its task on cancellation before acceptance.
     // Keep only the user's original draft, and never replace newly typed text.
     if(makeDeck&&!privateMode)setInput(current=>current===task?input:current);
     return;
   }
-  setFormat(null);setSelectedGuides([]);
+  setFormat(null);setReviewChoice(null);setSelectedGuides([]);
   clearRecordings();
   if(!privateMode)setOrdinaryFiles([]);
   setTranscripts([]);setImages([]);setWordReport(null);setContractId('');setTeam(false);
@@ -491,17 +496,23 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    </span>)}
    {!privateMode&&!artifactKind&&<label className="word-output"><input type="checkbox" checked={wordReport} disabled={locked}
      onChange={event=>{setWordReport(event.target.checked);if(event.target.checked)setProfile('auto');}}/>Ответ в Word</label>}
-   {!draft.trim()&&(privateMode||(!artifactKind&&!team&&files.length===1&&hasSlides))&&
+   {(canReview||(!draft.trim()&&(privateMode||(!artifactKind&&!team&&files.length===1&&hasSlides))))&&
     <div role="group" aria-label="Действия с документами" className="slide-actions">
-     {privateMode&&files.length===1&&/\.docx$/i.test(files[0].name)&&
-       <button type="button" disabled={locked||dictating} title="Подготовить копию с отслеживанием изменений"
-        onClick={()=>{setProfile('auto');setInput('Проверь документ и внеси правки в режиме рецензирования Word. Сохрани смысл, исправь ошибки и кратко объясни изменения.');requestAnimationFrame(()=>messageField.current?.focus());}}>
-         <FilePenLine size={15} aria-hidden="true"/>Правки в Word</button>}
-     {(privateMode ? [{label:hasSlides?'Переоформить PPTX':'Создать PPTX',Icon:Palette,
+     {canReview&&
+       <button type="button" disabled={locked||dictating} aria-pressed={reviewMode}
+        title={reviewMode?'Отключить рецензирование для этого запроса':'Подготовить копию с отслеживанием изменений'}
+        onClick={()=>{
+          setProfile('auto');
+          setReviewChoice(!reviewMode);
+          requestAnimationFrame(()=>messageField.current?.focus());
+        }}>
+         <FilePenLine size={15} aria-hidden="true"/>Правки в Word{reviewMode?' · Вкл':''}</button>}
+     {!draft.trim()&&(privateMode ? [{label:hasSlides?'Переоформить PPTX':'Создать PPTX',Icon:Palette,
        task:hasSlides?'Переоформи презентацию в PPTX. Сохрани количество и порядок слайдов, выводы и ключевые показатели.':
          'Собери презентацию PowerPoint по вложениям. Выдели главные выводы и подтверждающие их цифры.'}] :
        slideActions).map(({label,Icon,task,editsOnly})=><button type="button" key={label} disabled={locked||dictating}
        title={task} onClick={()=>{
+        setReviewChoice(null);
         if(editsOnly)setProfile('auto');
         if(!privateMode)setWordReport(null);
         setInput(task);
@@ -573,12 +584,12 @@ export default function Composer({api,exchange,routing,switchedTo,allowArtifacts
    {team&&!enqueue&&<button type="button" disabled={locked} aria-label="Выключить командную проверку" onClick={()=>setTeam(false)}>
     <UsersRound size={14}/>Команда<X size={13}/></button>}
   </div>}
-  {offerProfile&&<PresentationProfile value={profile} choose={setProfile} disabled={locked}/>}
+  {offerProfile&&<PresentationProfile value={profile} choose={value=>{setReviewChoice(null);setProfile(value);}} disabled={locked}/>}
   {assistant.content}
   <textarea ref={messageField} aria-label="Сообщение агенту" aria-describedby={dictating?'dictation-status':undefined}
    value={draft} autoComplete={privateMode?'off':undefined} spellCheck={privateMode?false:undefined}
    readOnly={assistant.pending||clarifying||dictating||(privateMode&&busy)} {...assistant.editorProps}
-   placeholder={enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по вложениям…":"Приватный запрос · прикрепите документ или фото…"):
+   placeholder={reviewMode?"Что исправить в DOCX? Без задания проверю текст и исправлю ошибки.":enqueue?"Напишите следующий запрос…":privateMode?(files.length?"Задайте вопрос по вложениям…":"Приватный запрос · прикрепите документ или фото…"):
     activeAgent?"Напишите сообщение или выберите навык через $…":"Сообщение · @ агент · $ навык"} rows={1}
    onKeyDown={e=>{
     if(e.nativeEvent.isComposing||assistant.keyDown(e))return;

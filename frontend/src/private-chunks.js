@@ -165,8 +165,13 @@ export async function prepareParts({request,settings,task,fields,links,protected
   draft.protectedValues=()=>[...new Set([...draft.known.keys(), ...Array.from(values.values(),entry=>entry.value)])];
   for (const {value} of values.values()) if (value.length>16_384) throw longValue();
   const lookup=dictionary(values);
+  // Match and merge sensitive spans across lines first. For Word only, keep
+  // the paragraph separators while masking every nonempty part of each span.
+  const tokenFor=review
+    ? (value,kind)=>value.split('\n').map(part=>part && draft.tokenFor(part,kind)).join('\n')
+    : draft.tokenFor;
   const mask=(text,limit)=>{
-    const part=maskSlice(text,lookup(text),draft.tokenFor,limit);
+    const part=maskSlice(text,lookup(text),tokenFor,limit);
     ensureHidden(part.value,lookup);
     return part;
   };

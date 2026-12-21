@@ -1443,3 +1443,5 @@ body{color:var(--text);background:var(--bg)}button,a,input,textarea,select{touch
 }
 .private-deck.private-review .button>svg:first-child{color:#3879df}
 .private-deck.private-review>small{max-width:48ch;color:var(--muted);line-height:1.5}
+
+.chat-workspace .document-previews .slide-actions button[aria-pressed=true]{background:var(--accent);color:var(--surface);font-weight:600}
