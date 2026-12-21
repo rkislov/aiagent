@@ -59,10 +59,13 @@ class AgentRunner:
         self._active = set()
 
     def memory(self, agent):
+        return Memory(self.memory_path(agent))
+
+    def memory_path(self, agent):
         path = (self.registry.root / agent.memory.path).resolve()
         if not path.is_relative_to(self.registry.root / "data") or path.suffix != ".db" or path.name in {"audit.db", "operations.db"}:
             raise ValueError("Memory must use a separate .db file inside data/")
-        return Memory(path)
+        return path
 
     def _observe(self, run, agent, session_id, text, *, conversation, source, cancelled, versions=None, project_id=""):
         if self.operations is None:

@@ -12,6 +12,7 @@ class Memory:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, title TEXT NOT NULL, created TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, payload TEXT NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, id)")
             db.execute("CREATE TABLE IF NOT EXISTS session_archive (session_id TEXT PRIMARY KEY, archived_at TEXT NOT NULL)")
 
     def connect(self):
@@ -194,10 +195,24 @@ class Memory:
                     (SELECT id FROM sessions WHERE id=? AND agent=?)''', (session_id, agent))
 
     def sessions(self, agent: str, *, archived: bool = False):
+        return self.sessions_for([agent], archived=archived)
+
+    def sessions_for(self, agents, *, archived=False):
+        # Many agents share one SQLite file. Limit each query to the visible
+        # agents only, including when a shared agent has just been revoked.
+        items = []
         with self.connect() as db:
-            rows = db.execute('''SELECT s.id,s.agent,s.title,s.created,a.archived_at
-                FROM sessions s LEFT JOIN session_archive a ON a.session_id=s.id
-                WHERE s.agent=? AND (a.archived_at IS NOT NULL)=?
-                ORDER BY COALESCE(a.archived_at,s.created) DESC LIMIT ?''', (agent, archived, -1 if archived else 100))
-            return [dict(id=id_, agent=owner, title=title, created=created,
-                         **({'archived_at': archived_at} if archived else {})) for id_, owner, title, created, archived_at in rows]
+            for start in range(0, len(agents), 400):
+                group = agents[start:start+400]
+                placeholders = ','.join('?' for _ in group)
+                rows = db.execute(f"""SELECT s.id,s.agent,s.title,s.created,a.archived_at
+                    FROM sessions s LEFT JOIN session_archive a ON a.session_id=s.id
+                    WHERE s.agent IN ({placeholders}) AND (a.archived_at IS NOT NULL)=?
+                    ORDER BY COALESCE(a.archived_at,s.created) DESC LIMIT ?""",
+                    (*group, archived, -1 if archived else 100))
+                items.extend(dict(id=id_, agent=owner, title=title, created=created,
+                                  **({'archived_at': date} if archived else {}))
+                             for id_, owner, title, created, date in rows)
+        if len(agents) > 400:
+            items.sort(key=lambda row: row.get('archived_at', row['created']), reverse=True)
+        return items if archived else items[:100]

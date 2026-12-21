@@ -1461,9 +1461,14 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     def conversations(archived: bool = False):
         memory = service.runner.conversation_memory()
         items = [{**row, 'scope': 'conversation'} for row in memory.sessions('__conversation__', archived=archived)]
-        service.registry.scan()
-        for agent in service.registry.agents.values():
-            items.extend({**row, 'scope': 'agent'} for row in service.runner.memory(agent).sessions(agent.name, archived=archived))
+        from superagent.core.memory import Memory
+        databases = {}
+        for agent in service.registry.history_agents():
+            path = service.runner.memory_path(agent)
+            databases.setdefault(path, []).append(agent.name)
+        for path, names in databases.items():
+            if path.is_file():
+                items.extend({**row, 'scope': 'agent'} for row in Memory(path).sessions_for(names, archived=archived))
         items.sort(key=lambda row: row.get('archived_at', row['created']), reverse=True)
         return items if archived else items[:100]
 

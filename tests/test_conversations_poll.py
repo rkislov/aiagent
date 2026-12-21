@@ -393,3 +393,47 @@ def test_clarify_at_confirmation_keeps_tool_group_and_decision(platform, monkeyp
     sequence = [e['type'] for e in events]
     assert sequence.index('skill_result') < sequence.index('clarification') < sequence.index('done')
     assert len(calls) == 1 and calls[0][0] == 'imap_read'
+
+
+def test_recent_history_groups_databases_and_rechecks_agent_access(platform, monkeypatch):
+    from superagent.core.memory import Memory
+
+    agent = platform.registry.agents['office_assistant']
+    shared = platform.runner.memory(agent)
+    shared.ensure('office', agent.name, 'Office')
+    shared.ensure('work', 'work_manager', 'Work')
+    shared.ensure('unknown', 'unavailable_agent', 'Hidden')
+    shared.ensure('past', 'work_manager', 'Archived')
+    shared.set_archived('past', 'work_manager', True)
+    platform.runner.conversation_memory().ensure('plain', '__conversation__', 'Plain')
+    missing = platform.runner.memory_path(platform.registry.agents['lawyer_rf'])
+    app = create_app(platform, authentication=False)
+    endpoint = next(route.endpoint for route in app.routes if getattr(route, 'path', '') == '/api/conversations')
+    calls = []
+    original = Memory.sessions_for
+
+    def track(memory, names, **kwargs):
+        if memory.path == shared.path:
+            calls.append(set(names))
+        return original(memory, names, **kwargs)
+
+    monkeypatch.setattr(Memory, 'sessions_for', track)
+    monkeypatch.setattr(platform.registry, 'scan', lambda: pytest.fail('must not rescan skills'))
+    assert {row['id'] for row in endpoint()} == {'office', 'work', 'plain'}
+    assert len(calls) == 1 and {'work_manager', agent.name} <= calls[0]
+    assert [row['id'] for row in endpoint(archived=True)] == ['past']
+    assert not missing.exists()
+    (platform.registry.root / 'agents' / 'work_manager.yaml').unlink()
+    assert {row['id'] for row in endpoint()} == {'office', 'plain'}
+    assert endpoint(archived=True) == []
+
+
+def test_history_limits_recent_across_batches_but_keeps_all_archives(platform):
+    memory = platform.runner.conversation_memory()
+    names = [f'agent_{i}' for i in range(405)]
+    with memory.connect() as db:
+        db.executemany('INSERT INTO sessions VALUES (?,?,?,?)',
+                       [(str(i), name, 'Test', f'{i:03d}') for i, name in enumerate(names)])
+        db.executemany('INSERT INTO session_archive VALUES (?,?)', [(str(i), f'{i:03d}') for i in range(125)])
+    assert [row['id'] for row in memory.sessions_for(names)] == [str(i) for i in range(404, 304, -1)]
+    assert [row['id'] for row in memory.sessions_for(names, archived=True)] == [str(i) for i in range(124, -1, -1)]

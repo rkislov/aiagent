@@ -1,10 +1,11 @@
+import {RecentStatus} from './HistoryProgress';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, Link2, Loader2, MessageSquare, Search, X} from 'lucide-react';
 
 const sourceFields = item => ({session_id: item.session_id || item.id, agent: item.agent || null});
 const identity = item => (item.agent || '') + '/' + (item.session_id || item.id);
 
-export default function DialogHistory({api, sessions, model, onOpen, onAttach, onClose, onKnowledge}) {
+export default function DialogHistory({api, sessions, recent, model, onOpen, onAttach, onClose, onKnowledge}) {
   const [config, setConfig] = useState(null);
   const [mode, setMode] = useState('text');
   const [query, setQuery] = useState('');
@@ -121,7 +122,8 @@ export default function DialogHistory({api, sessions, model, onOpen, onAttach, o
           onClick={() => search(result.query, result.mode)}>Продолжить поиск</button>
       </div>}
       {result?.truncated && <p className="muted text-sm">Показана часть результатов. Уточните запрос или продолжите поиск.</p>}
-      {!rows.length && !pending && <p className="muted">{result ? 'Диалоги не найдены.' : 'Здесь появятся ваши диалоги.'}</p>}
+      {!result && !pending && <RecentStatus recent={recent}/>}
+      {!rows.length && !pending && (result || recent.status === 'ready') && <p className="muted">{result ? 'Диалоги не найдены.' : 'Здесь появятся ваши диалоги.'}</p>}
       {!!rows.length && <p className="muted text-sm mt-3">Для сводки выбранная модель чата получает текстовые фрагменты одного диалога.</p>}
       <ul className="list-none m-0 p-0 grid gap-2">
         {rows.map(item => <li className="floating-tile rounded-xl border p-3" key={identity(item)}>

@@ -1,3 +1,4 @@
+import {HistoryProgress} from './HistoryProgress';
 import React, {useEffect, useRef, useState} from 'react';
 import {Fingerprint, History, Loader2, LockKeyhole, LockKeyholeOpen, MessageSquare, Paperclip, Search, Trash2, X} from 'lucide-react';
 import {deleteVault, historyAccess, unlockVault, configureHistoryKey, unlockHistoryKey} from './private-history-store.js';
@@ -57,7 +58,7 @@ function Access({create, hasCurrent, busy, submit, reset, linked, canUseKey, unl
       {canUseKey && !linked && <p>Понадобится ключ из раздела «Профиль → Ключи доступа» с поддержкой PRF.</p>}
       <p>{create && 'Восстановить фразу нельзя. '}{reminder}</p>
       <button type="submit" className={withKey?'private-history-secondary':'private-history-primary'} disabled={busy}>
-        <LockKeyholeOpen size={16}/>{busy ? 'Открываем…' : create ? 'Включить историю' : 'Открыть историю'}
+        <LockKeyholeOpen size={16}/>{create ? 'Включить историю' : 'Открыть историю'}
       </button>
     </form>
     {!create && <button type="button" className="private-history-forgot" disabled={busy} onClick={reset}>Не помню фразу</button>}
@@ -107,6 +108,7 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
   const [notice, setNotice] = useState('');
   const canUseKey = owner!=='local' && window.isSecureContext && !!window.PublicKeyCredential;
   const authenticate = (salt,id) => historyKey(api,owner,salt,id);
+  const [progress, setProgress] = useState(null);
   const [rows, setRows] = useState(null);
   const [query, setQuery] = useState('');
   const [request, setRequest] = useState(null);
@@ -122,23 +124,25 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const {signal} = controller;
+    setProgress(null);
     setRows(null);
     setExists(null);
-    Promise.all([historyAccess(owner),vault?.list()]).then(([access,result]) => {
-      if (!active) return;
-      if (vault) setRows([...result].sort((a,b) => b.updated - a.updated));
+    Promise.all([historyAccess(owner),vault?.list({signal, onProgress:(done, total) => setProgress({done, total})})]).then(([access,result]) => {
+      if (signal.aborted) return;
+      if (vault) setRows(result);
       setExists(access.exists);
       setLinked(access.linked);
     }).catch(failure => {
-      if (active) setError(failure.message || 'Не удалось прочитать историю в этом браузере.');
+      if (!signal.aborted) setError(failure.message || 'Не удалось прочитать историю в этом браузере.');
     });
-    return () => {active = false;};
+    return () => controller.abort();
   }, [owner, vault, revision]);
 
-  async function run(task, openingId) {
+  async function run(task, openingId, label) {
     if (busy) return;
-    setPending({openingId});
+    setPending({openingId, label});
     setNotice('');
     setError('');
     try { await task(); }
@@ -179,7 +183,7 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
       }
       if (!dialog.current) return unlocked.lock();
       await onUnlock(unlocked, !exists && !enable);
-    });
+    }, null, enable ? 'Подключаю Passkey…' : exists ? 'Разблокирую историю…' : 'Создаю хранилище…');
   }
 
   function unlockKey() {
@@ -187,7 +191,7 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
       const unlocked = await unlockHistoryKey(owner,authenticate);
       if (!dialog.current) return unlocked.lock();
       await onUnlock(unlocked,false);
-    });
+    }, null, 'Жду подтверждения Passkey…');
   }
 
   function manageKey(event) {
@@ -198,7 +202,7 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
       await configureHistoryKey(owner,phrase,linked ? null : authenticate);
       setLinked(!linked);
       setNotice(linked ? 'Passkey отключён для этой истории.' : 'Passkey подключён для этого браузера.');
-    });
+    }, null, linked ? 'Отключаю Passkey…' : 'Подключаю Passkey…');
   }
 
   function confirm(next) {
@@ -234,7 +238,11 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
     if (error) return <button className="private-history-secondary" type="button" onClick={() => {
       setError(''); refresh(value => value + 1);
     }}>Повторить</button>;
-    return <p role="status">Проверяем хранилище…</p>;
+    return <HistoryProgress skeleton={!!vault}>
+      {!vault ? 'Проверяю хранилище…' : progress
+        ? `Расшифровываю диалоги · ${progress.done} из ${progress.total}`
+        : 'Расшифровываю диалоги…'}
+    </HistoryProgress>;
   }
 
   return <dialog className="private-history" aria-labelledby="private-history-heading" ref={dialog}
@@ -245,6 +253,7 @@ function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, 
     </header>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {pending?.label && (!vault || rows) && <HistoryProgress>{pending.label}</HistoryProgress>}
     {content()}
     {vault && !request && <footer>
       <p>{hasCurrent ? 'Блокировка выключит сохранение и очистит активный чат. Записи в истории останутся.'

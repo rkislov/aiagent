@@ -1,9 +1,10 @@
+import {RecentStatus} from './HistoryProgress';
 import React from 'react';
 import {Archive, ChevronRight, CircleHelp, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, ShieldCheck} from 'lucide-react';
 
 export default function WorkspaceSidebar({
   mode, mobile, groups, onToggleGroup, navigation, page, busy, onNavigate, onResize, onClose,
-  agents, activeAgent, onSelectAgent, onAddAgent, sessions, session, onOpenSession, onNewChat, onSearch, onArchive,
+  agents, activeAgent, onSelectAgent, onAddAgent, sessions, recent, session, onOpenSession, onNewChat, onSearch, onArchive,
 }) {
   if (mode === 'closed') return null;
   const expanded = mode === 'expanded';
@@ -41,9 +42,10 @@ export default function WorkspaceSidebar({
             <button aria-expanded={groups.dialogs} aria-controls="sidebar-dialog-list" onClick={() => onToggleGroup('dialogs')}><ChevronRight size={14}/>Недавние диалоги</button>
           </div>
           {groups.dialogs && <div id="sidebar-dialog-list" className="workspace-recents">
+            <RecentStatus recent={recent}/>
             {sessions.map(item => <button key={item.id} title={item.title} disabled={busy} aria-current={item.id === session ? 'true' : undefined}
               onClick={() => onOpenSession(item)}><MessageSquare size={14}/><span>{item.title}</span></button>)}
-            {!sessions.length && <p>Здесь появятся ваши диалоги</p>}
+            {recent.status === 'ready' && !sessions.length && <p>Здесь появятся ваши диалоги</p>}
           </div>}
           <div className="sidebar-list-heading">
             <button aria-expanded={groups.agents} aria-controls="sidebar-agent-list" onClick={() => onToggleGroup('agents')}><ChevronRight size={14}/>Мои агенты</button>

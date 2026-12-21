@@ -456,3 +456,20 @@ test('unsupported or cancelled Passkey does not replace the password or send ext
   assert.deepEqual(await historyAccess(owner),{exists:true,linked:false});
   assert.deepEqual(await (await unlockVault(owner,password)).list(),[]);
 });
+
+test('private history reports bounded progress and stops when the dialog closes', async t => {
+  memoryDatabase(t);
+  const vault = await unlockVault('local', password, true);
+  for (let i = 0; i < 10; i++) await vault.save({...draft, id:crypto.randomUUID()});
+  const controller = new AbortController();
+  const updates = [];
+  await assert.rejects(vault.list({signal:controller.signal, onProgress(done, total) {
+    updates.push([done, total]);
+    controller.abort();
+  }}), {name:'AbortError'});
+  assert.deepEqual(updates, [[4,10]]);
+  const rows = await vault.list({onProgress:(done, total) => updates.push([done, total])});
+  assert.equal(rows.length, 10);
+  assert.deepEqual(updates.slice(1), [[4,10],[8,10],[10,10]]);
+  assert.ok(rows.every((row, i) => !i || row.updated <= rows[i - 1].updated));
+});

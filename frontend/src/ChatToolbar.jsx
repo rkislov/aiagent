@@ -1,3 +1,4 @@
+import {RecentStatus} from './HistoryProgress';
 import React, {useEffect, useRef, useState} from 'react';
 import {LockKeyhole, Clock3, Archive, ArchiveRestore, FolderPlus, History, Menu, MessageSquare, Plus, Search, SlidersHorizontal} from 'lucide-react';
 import ChatSettings from './ChatSettings';
@@ -14,7 +15,7 @@ export default function ChatToolbar({
   auto, artifacts, onPrivateHistory, historyEnabled, onTemporary, reasoningModels, privateMode, project, onProject, onNewProjectChat, models, model, setModel, agents, connected, onAgent, busy, legacy, exchangeAccess, sources = [], selectedSources,
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
-  sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
+  sessions, recent, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
   onOpenArchive, onToggleArchive, archived,
 }) {
   const [panel, setPanel] = useState(null);
@@ -84,9 +85,10 @@ export default function ChatToolbar({
       {onPrivateHistory && <button type="button" className="button secondary" disabled={busy}
         onClick={() => {setPanel(null); onPrivateHistory();}}><LockKeyhole size={16}/>Приватная история</button>}
       <div className="chat-history-list">
+        <RecentStatus recent={recent}/>
         {sessions.map(item => <button key={item.id} title={item.title} aria-current={item.id === session ? 'true' : undefined}
           disabled={busy} onClick={() => {setPanel(null); onOpenSession(item);}}><MessageSquare size={16}/><span>{item.title}</span></button>)}
-        {!sessions.length && <p>Здесь появятся ваши диалоги</p>}
+        {recent.status === 'ready' && !sessions.length && <p>Здесь появятся ваши диалоги</p>}
       </div>
     </section>}
     {settingsSection && <ChatSettings privateMode={privateMode} initialSection={settingsSection} onClose={onCloseSettings}

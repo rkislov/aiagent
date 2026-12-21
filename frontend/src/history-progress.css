@@ -1,0 +1,50 @@
+.history-progress {
+  padding: .6rem .5rem;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.history-progress-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.history-progress-icon { color: var(--accent); flex-shrink: 0; }
+.history-progress-line button {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .2rem .25rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+.history-progress-line button:hover { text-decoration: underline; }
+.history-placeholders { display: grid; gap: 1.15rem; margin: 1rem 0 .4rem; }
+.history-placeholders i {
+  height: .6rem;
+  width: 82%;
+  border-radius: 1rem;
+  background: linear-gradient(100deg, var(--border) 30%, var(--surface) 50%, var(--border) 70%) 100% 0 / 220% 100%;
+}
+.history-placeholders i:nth-child(2) { width: 65%; }
+.history-placeholders i:last-child { width: 74%; }
+.history-opening {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 5rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 1.5rem;
+  box-shadow: 0 5px 20px rgb(0 0 0 / .12);
+  width: max-content;
+  max-width: 95vw;
+}
+.history-opening .history-progress { padding: .35rem .85rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .history-progress-icon { animation: history-turn .85s linear infinite; }
+  .history-placeholders i { animation: history-glow 1.5s ease-in-out infinite; }
+}
+@keyframes history-turn { to { transform: rotate(360deg); } }
+@keyframes history-glow { to { background-position: -100% 0; } }

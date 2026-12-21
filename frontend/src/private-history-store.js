@@ -338,16 +338,30 @@ function session(header, key) {
     });
   }
 
-  async function list() {
+  async function list({signal, onProgress} = {}) {
+    signal?.throwIfAborted();
     const expected = header;
     const rows = await transaction(owner, 'readonly', (current, {dialogs, read}) => {
       checkSession(expected, current, key);
       read(dialogs.getAll(prefix(owner)), records => records);
     });
     const result = [];
-    for (const row of rows) {
-      result.push(summary(row, await decodeDialog(activeKey(expected), expected, row)));
+    // Limit simultaneous plaintext buffers and yield between slow batches for painting.
+    let lastYield = performance.now();
+    for (let start = 0; start < rows.length; start += 4) {
+      signal?.throwIfAborted();
+      const batch = await Promise.all(rows.slice(start, start + 4).map(async row =>
+        summary(row, await decodeDialog(activeKey(expected), expected, row))));
+      signal?.throwIfAborted();
+      checkSession(expected, header, key);
+      result.push(...batch);
+      onProgress?.(result.length, rows.length);
+      if (result.length < rows.length && performance.now() - lastYield >= 16) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
     }
+    signal?.throwIfAborted();
     checkSession(expected, header, key);
     return result.sort((a, b) => b.updated - a.updated);
   }

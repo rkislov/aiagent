@@ -96,7 +96,7 @@ class Registry:
 
     @synchronized
     def scan(self):
-        skills, agents, errors = {k: v.model_copy(deep=True) for k, v in BUILTINS.items()}, {}, {}
+        skills, errors = {k: v.model_copy(deep=True) for k, v in BUILTINS.items()}, {}
         guides = {}
         for path in sorted((self.root / "skills").glob("*/SKILL.md")):
             name = path.parent.name
@@ -115,6 +115,16 @@ class Registry:
             except Exception as exc:
                 errors[f"skill:{name}"] = str(exc)
         self.guides = guides
+        agents = self._read_agents(errors)
+        self.skills, self.agents, self.errors = skills, agents, errors
+
+    @synchronized
+    def history_agents(self):
+        # Recheck shared grants on every request without rebuilding unrelated skills.
+        return self._read_agents({}).values()
+
+    def _read_agents(self, errors):
+        agents = {}
         folder = self.root / "agents"
         for path in sorted([*folder.glob("*.yaml"), *folder.glob("*.md")]):
             try:
@@ -128,7 +138,7 @@ class Registry:
             for entry in self.shared_store.list():
                 agent=Agent.model_validate(entry['agent'])
                 agents[agent.name]=agent
-        self.skills, self.agents, self.errors = skills, agents, errors
+        return agents
 
     def team_guides(self):
         if not self.team:

@@ -1,3 +1,4 @@
+import {HistoryProgress, useRecentHistory} from './HistoryProgress';
 import ModelCenter from './ModelCenter';
 import {Cpu as ModelIcon} from 'lucide-react';
 import MessageQueue from './MessageQueue';
@@ -120,6 +121,7 @@ function App({renderAccountMenu}) {
   const [developer,setDeveloper] = useState(null);
   const [trialFiles, setTrialFiles] = useState([]);
   const [privateFiles, setPrivateFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
   const [workspace, setWorkspace] = useState({agents: [], skills: [], guides: [], models: [], errors: {}});
   const [page, setPage] = useState(() => ['google', 'exchange'].includes(new URLSearchParams(location.search).get('cloud')) ? 'connections' : 'chat'), [agentName, setAgentName] = useState('office_assistant');
   const [chatMode,setChatMode]=useState(true),[connected,setConnected]=useState(''),[chatModel,setChatModel]=useState(''),[chatConnections,setChatConnections]=useState(null);
@@ -138,6 +140,8 @@ function App({renderAccountMenu}) {
   const [knowledgeCollections,setKnowledgeCollections]=useState([]),[selectedKnowledge,setSelectedKnowledge]=useState([]),[knowledgeBusy,setKnowledgeBusy]=useState(false);
   const [folders, setFolders] = useState([]), [folderIds, setFolderIds] = useState([]), [foldersBusy, setFoldersBusy] = useState(false);
   const loadKnowledge=()=>api('/knowledge/collections').then(rows=>{setKnowledgeCollections(rows);setSelectedKnowledge(current=>current.filter(id=>rows.some(row=>row.id===id)));return rows});
+  const recent = useRecentHistory(api, busy, workspace);
+  const {sessions, setSessions} = recent;
   useEffect(()=>{if(page==='chat')loadKnowledge().catch(reportError)},[page]);
   async function loadFolders() {
     const rows = await api('/smart-folders');
@@ -146,7 +150,7 @@ function App({renderAccountMenu}) {
     return rows;
   }
   useEffect(() => {if (['chat', 'folders','projects'].includes(page)) loadFolders().catch(reportError);}, [page]);
-  const [messages, setMessages] = useState([]), [session, setSession] = useState(null), [sessions, setSessions] = useState([]);
+  const [messages, setMessages] = useState([]), [session, setSession] = useState(null);
   const [branches,setBranches]=useState(null), [forkMessage,setForkMessage]=useState(null);
   const [resultPanel,setResultPanel]=useState(null);
   const quoteRef=useRef(null), previewTrigger=useRef(null);
@@ -166,7 +170,7 @@ function App({renderAccountMenu}) {
   const {filesByAnswer, movedToAnswer} = useMemo(() => answerArtifacts(messages), [messages]);
   const [activity, setActivity] = useState({steps:[]}), [activityOutcome, setActivityOutcome] = useState('');
   const resetActivity = (steps=[]) => setActivity({steps});
-  const [input, setInput] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [input, setInput] = useState(''), [error, setError] = useState('');
   const [temporary,setTemporary]=useState(false);
   const [autoEnabled,setAutoEnabled] = useState(false);
   const [autoPolicy,setAutoPolicy] = useState({priority:'balanced',trusted_only:false,failover:true});
@@ -236,6 +240,7 @@ function App({renderAccountMenu}) {
     setError('');
     setResultPanel(null);
     pauseQueues();
+    cancelOpening();
     setPrivateMode(enabled);
     if (!enabled) {
       setLocalChoice(false);
@@ -302,6 +307,14 @@ function App({renderAccountMenu}) {
   };
   const resizeMenu = () => setMenuMode(current => current === 'expanded' ? 'rail' : 'expanded');
   const dialogLoad=useRef(0);
+  const sessionRequest = useRef(null);
+  const [openingSession, setOpeningSession] = useState(false);
+  useEffect(() => () => sessionRequest.current?.abort(), []);
+  function cancelOpening() {
+    sessionRequest.current?.abort();
+    sessionRequest.current = null;
+    setOpeningSession(false);
+  }
   const activeRun = useRef(null), form = useRef(null);
   const [stopping, setStopping] = useState(false);
   const usableModels=workspace.models.filter(m=>workspace.providers?.some(p=>p.name===m.split(':')[0]&&p.configured));
@@ -467,7 +480,6 @@ function App({renderAccountMenu}) {
     window.addEventListener('hashchange', receive);
     return () => window.removeEventListener('hashchange', receive);
   }, []);
-  useEffect(() => {api('/conversations').then(setSessions).catch(reportError);}, [workspace.agents.length,busy]);
   function navigate(value, preset = null) {
     if (activeRun.current?.private && value !== 'chat') return;
     if (busy && value !== 'operations' && value !== 'chat') return;
@@ -475,7 +487,7 @@ function App({renderAccountMenu}) {
     if(value!=='chat'&&!allowCloseEditor())return;
     setAutomationPreset(preset);
     setPage(value);
-    if (value !== 'chat') {pauseQueues();setSettingsSection(null); finishCourtRequest();}
+    if (value !== 'chat') {cancelOpening();pauseQueues();setSettingsSection(null); finishCourtRequest();}
     setMobileMenu('closed');
     if (!busy) setError('');
   }
@@ -492,6 +504,7 @@ function App({renderAccountMenu}) {
     setFocusDraft(false);
   }
   function clearChat() {
+    cancelOpening();
     resetClientDraft();
     pauseQueues();
     setResultPanel(null);
@@ -601,14 +614,19 @@ function App({renderAccountMenu}) {
     pauseQueues();
     finishCourtRequest();
     const revision=++dialogLoad.current;
+    sessionRequest.current?.abort();
+    const controller = new AbortController();
+    sessionRequest.current = controller;
+    setOpeningSession(true);
+    const options = {signal:controller.signal, priority:'high', cache:'no-store'};
     try {
       const shared=item.scope==='conversation';
       const path=shared?'/conversations/'+item.id:'/sessions/'+item.agent+'/'+item.id;
       const [history,settings,available]=await Promise.all([
-        api(path),api(path+(shared?'/settings':'/memory')),
-        api('/chat/continuations',{cache:'no-store'}).catch(()=>continuations)
+        api(path,options),api(path+(shared?'/settings':'/memory'),options),
+        api('/chat/continuations',options).catch(()=>continuations)
       ]);
-      if(revision!==dialogLoad.current||activeRun.current)return;
+      if(controller.signal.aborted || revision!==dialogLoad.current || activeRun.current)return;
       const existing=available.find(row=>row.scope===item.scope&&row.id===item.id&&(shared||row.agent===item.agent));
       const last=history.findLast(m=>m.role==='user');
       resetClientDraft();
@@ -624,13 +642,19 @@ function App({renderAccountMenu}) {
       setBranches(settings.branches||null);setForkMessage(null);
       setMessages(historyMessages(history,shared,item));setSession(item.id);
       setOpenedArchived(!!item.archived_at);setSettingsSection(null);navigate('chat');
+      sessionRequest.current = null;
+      setOpeningSession(false);
       if(existing?.done){
         if(existing.outcome==='interrupted')setError('Запуск прерван. Проверьте уже выполненные действия в истории.');
         else if(existing.outcome==='error')setError('Задание завершилось с ошибкой. Подробности в разделе «Запуски».');
         else if(existing.outcome==='cancelled')setActivityOutcome('stopped');
         await markSeen(existing.run_id);
       }else if(existing)await followExisting(existing,path,shared);
-    }catch(e){if(revision===dialogLoad.current)reportError(e);}
+    } catch (e) {
+      if (!controller.signal.aborted && revision === dialogLoad.current) reportError(e);
+    } finally {
+      if (sessionRequest.current === controller) cancelOpening();
+    }
   }
   async function changeWeb(enabled) {
     setWebEnabled(enabled);
@@ -1004,6 +1028,7 @@ function App({renderAccountMenu}) {
     reviewFromAnswer(messages,privateFiles,lastPrivateTurn.current?.selection,localOnly);
   async function sendPrivate(task, {reviewMode, reviewContext} = {}) {
     if (!privacyModel || busy || activeRun.current || budget.blocked) return false;
+    cancelOpening();
     const run = {private: true, controller: new AbortController()};
     activeRun.current = run;
     const id = crypto.randomUUID();
@@ -1057,6 +1082,7 @@ function App({renderAccountMenu}) {
       reportError(Error('Бюджет исчерпан. Под полем ввода можно проверить остаток токенов и долларов.'));
       return false;
     }
+    cancelOpening();
     const turnRoute=queuedId ? outbox.items.find(item=>item.id===queuedId)?.routing : routing;
     if (!turnRoute && !quickAction && policy?.models && !policy.models.includes(agent.model)) {
       reportError(Error('Модель этого диалога больше не доступна. Выберите другую модель или смените агента.'));
@@ -1256,8 +1282,7 @@ function App({renderAccountMenu}) {
   async function archiveConversation(item, archived) {
     await api('/dialog-history/archive', put({session_id: item.id, agent: item.scope === 'agent' ? item.agent : null, archived}));
     if (item.id === session) setOpenedArchived(archived);
-    const recent = await api('/conversations');
-    setSessions(recent);
+    await recent.reload();
     notify(archived ? 'Диалог перемещён в архив' : 'Диалог возвращён из архива');
   }
   const toggleCurrentArchive = () => archiveConversation({id: session, scope: chatMode ? 'conversation' : 'agent', agent: agentName}, !openedArchived).catch(reportError);
@@ -1318,10 +1343,13 @@ function App({renderAccountMenu}) {
 
   if (openingDraft) return <div role="status" className="draft-loading">Открываем задание…</div>;
   return <div className="app-shell workspace-shell">
+    {openingSession && <div className="history-opening">
+      <HistoryProgress onCancel={cancelOpening}>Открываю диалог…</HistoryProgress>
+    </div>}
     <WorkspaceSidebar mode={menuMode} mobile={mobile} groups={sidebarGroups} onToggleGroup={toggleSidebarGroup}
       navigation={nav} page={page} busy={busy} onNavigate={selectPage} onResize={resizeMenu} onClose={() => setMenuMode('closed')}
       agents={chatAgents.map(item => ({name: item.name, label: item.display_name, icon: Bot}))} activeAgent={chatMode ? connected : agentName}
-      onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
+      onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} recent={recent} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
     {historyOpen && owner && !temporary && !busy && page === 'chat' &&
       <PrivateHistory api={api} owner={owner} vault={vault} currentId={privateThread.current?.id}
@@ -1388,7 +1416,7 @@ function App({renderAccountMenu}) {
           knowledgePicker={<><KnowledgeSelector collections={knowledgeCollections} selected={selectedKnowledge} onChange={changeKnowledge}
             onManage={() => navigate('knowledge')} busy={busy || knowledgeBusy}/><FolderSelector {...folderPicker}/></>}
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
-          sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
+          sessions={sessions} recent={recent} session={session} title={dialogTitle} accountMenu={accountMenu}
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
           archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)}
           onLegalPractice={!clientDraft && !privateMode && legalAgent && !courtRequest ? draft =>
@@ -1527,7 +1555,7 @@ function App({renderAccountMenu}) {
       onClose={() => setReuseDraft(null)} notify={notify}/>}
     {archiveOpen && <ChatArchive api={api} onClose={() => setArchiveOpen(false)} onOpen={openSession}
       onRestore={item => archiveConversation(item, false)}/>}
-    {historySearch && <DialogHistory api={api} sessions={sessions} model={plainModel} onOpen={openSession} onAttach={attachHistory}
+    {historySearch && <DialogHistory api={api} recent={recent} sessions={sessions} model={plainModel} onOpen={openSession} onAttach={attachHistory}
       onClose={() => setHistorySearch(false)} onKnowledge={() => {setHistorySearch(false); navigate('knowledge');}}/>}
     {toast && <div className="toast" role="status"><CheckCircle2 size={17}/>{toast}</div>}
   </div>;

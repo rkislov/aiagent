@@ -27,5 +27,6 @@
 @import "./users-table.css";
 @import "./admin-confirmation.css";
 @import "./private-history.css";
+@import "./history-progress.css";
 @import "./presentation-profile.css";
 @source "./**/*.{jsx,js}";

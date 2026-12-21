@@ -1,3 +1,4 @@
+import {HistoryProgress} from './HistoryProgress';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArchiveRestore, MessageSquare, Search, X} from 'lucide-react';
 
@@ -7,14 +8,16 @@ export default function ChatArchive({api, onClose, onOpen, onRestore}) {
   const [filter, setFilter] = useState('');
   const [restoring, setRestoring] = useState('');
   const [error, setError] = useState('');
+  const [attempt, retry] = useState(0);
+  useEffect(() => {dialog.current.showModal();}, []);
   useEffect(() => {
-    dialog.current.showModal();
+    setError('');
     const controller = new AbortController();
     api('/conversations?archived=true', {signal: controller.signal}).then(setRows).catch(failure => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
-  }, [api]);
+  }, [api, attempt]);
 
   async function restore(row) {
     setError('');
@@ -38,7 +41,8 @@ export default function ChatArchive({api, onClose, onOpen, onRestore}) {
         <label className="dialog-settings-search"><Search size={16}/><input autoFocus type="search" value={filter}
           aria-label="Поиск по архиву" placeholder="Поиск по названию" onChange={event => setFilter(event.target.value)}/></label>
         {error && <p role="alert" className="account-editor-error">{error}</p>}
-        {!rows && !error && <p role="status" className="muted">Загружаю архив…</p>}
+        {!rows && error && <button className="button secondary" type="button" onClick={() => retry(n => n + 1)}>Повторить</button>}
+        {!rows && !error && <HistoryProgress skeleton>Загружаю архив…</HistoryProgress>}
         {visible?.length === 0 && <p className="muted">{rows.length ? 'Диалоги по этому названию не найдены.' : 'В архиве пока нет диалогов.'}</p>}
         <ul className="archive-list">{visible?.map(row => <li key={`${row.scope}:${row.agent}:${row.id}`}>
           <button type="button" className="archive-open" onClick={() => {dialog.current.close(); onOpen(row);}}>
