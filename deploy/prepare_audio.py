@@ -1,11 +1,10 @@
 """Stage pinned browser-only speech recognition assets. No user audio is handled here."""
-import hashlib
 from pathlib import Path
 import shutil
 import tarfile
 import tempfile
 
-import httpx
+from deploy.model_download import download, valid
 
 DEST = Path(__file__).resolve().parents[1] / "superagent/web/static/speech-v1"
 PACKAGE = "https://registry.npmjs.org/@huggingface/transformers/-/transformers-3.8.1.tgz"
@@ -27,46 +26,38 @@ WEIGHTS = {
 }
 
 
-def valid(path, digest):
-    if not path.is_file():
-        return False
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
-
-
-def download(url, path, digest):
-    with httpx.stream('GET', url, follow_redirects=True, timeout=90) as response:
-        if response.status_code != 200:
-            raise RuntimeError(f'{path.name} HTTP {response.status_code}')
-        with path.open('wb') as out:
-            for chunk in response.iter_bytes():
-                out.write(chunk)
-    if not valid(path, digest):
-        raise RuntimeError(f'Ошибка контрольной суммы {path.name}')
-
-
 def prepare():
     files = {**DIST, **{'model/' + name: digest for name, digest in WEIGHTS.items()}}
     if all(valid(DEST / name, digest) for name, digest in files.items()):
         return
     print('Подготовка локальной транскрибации Whisper…')
+    # Keep partial files outside the public static tree, including across restarts.
+    cache = Path.home() / '.cache/aiagent/speech-v1'
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DEST.parent) as tmp:
         stage = Path(tmp)
-        bundle = stage / 'transformers.tgz'
-        download(PACKAGE, bundle, '207714c36765b87accfd9b7b0672c3505805af97140990e0d9f8ac6e3cd5471e')
-        with tarfile.open(bundle) as archive:
-            for name in DIST:
-                member = 'package/LICENSE' if name == 'LICENSE' else 'package/dist/' + name
-                with archive.extractfile(member) as src, (stage / name).open('wb') as out:
-                    shutil.copyfileobj(src, out)
-                if not valid(stage / name, DIST[name]):
-                    raise RuntimeError(f'Ошибка контрольной суммы {name}')
+        if not all(valid(DEST / name, digest) for name, digest in DIST.items()):
+            bundle = cache / 'transformers.tgz'
+            download(PACKAGE, bundle, '207714c36765b87accfd9b7b0672c3505805af97140990e0d9f8ac6e3cd5471e')
+            with tarfile.open(bundle) as archive:
+                for name in DIST:
+                    member = 'package/LICENSE' if name == 'LICENSE' else 'package/dist/' + name
+                    with archive.extractfile(member) as src, (stage / name).open('wb') as out:
+                        shutil.copyfileobj(src, out)
+                    if not valid(stage / name, DIST[name]):
+                        raise RuntimeError(f'Ошибка контрольной суммы {name}')
         (stage / 'model/onnx').mkdir(parents=True)
         for name, digest in WEIGHTS.items():
-            download(MODEL + name, stage / 'model' / name, digest)
+            dest = DEST / 'model' / name
+            if valid(dest, digest):
+                continue
+            cached = cache / Path(name).name
+            download(MODEL + name, cached, digest)
+            shutil.copyfile(cached, stage / 'model' / name)
         (DEST / 'model/onnx').mkdir(parents=True, exist_ok=True)
         for name in files:
-            (stage / name).replace(DEST / name)
+            if (stage / name).is_file():
+                (stage / name).replace(DEST / name)
 
 
 if __name__ == '__main__':

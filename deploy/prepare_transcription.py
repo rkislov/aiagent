@@ -1,13 +1,11 @@
 """Install the optional isolated CPU worker and verified multilingual model. Run at install time only."""
-import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import venv
 
-import httpx
+from deploy.model_download import download
 
 MODEL = 'https://huggingface.co/Systran/faster-whisper-base/resolve/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66/'
 CHECKSUMS = {
@@ -22,13 +20,6 @@ SMALL_CHECKSUMS = {
     'config.json': 'b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828',
     'model.bin': '3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671',
 }
-
-
-def verified(path, digest):
-    if not path.is_file():
-        return False
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest() == digest
 
 
 def prepare():
@@ -51,20 +42,8 @@ def prepare():
 def prepare_model(root, variant, url, checksums):
     model = root / variant
     model.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
-        for name, digest in checksums.items():
-            dest = model / name
-            if verified(dest, digest):
-                continue
-            path = Path(tmp) / name
-            with httpx.stream('GET', url + name, follow_redirects=True, timeout=120) as response:
-                response.raise_for_status()
-                with path.open('wb') as stream:
-                    for part in response.iter_bytes(1024 * 1024):
-                        stream.write(part)
-            if not verified(path, digest):
-                raise ValueError('Ошибка проверки Whisper ' + variant + ': ' + name)
-            path.replace(dest)
+    for name, digest in checksums.items():
+        download(url + name, model / name, digest)
 
 
 if __name__ == '__main__':
