@@ -2,7 +2,14 @@
 
 **Разверните aiagent на своём сервере и решайте, какие данные получит модель.** Проверяйте договоры, сравнивайте версии Word и готовьте презентации. Конфиденциальные задачи можно оставить на локальных моделях. Для работы с внешней моделью можно сначала заменить чувствительные данные метками, а затем восстановить их в ответе.
 
-[Интерактивный пример](https://rkislov.github.io/aiagent/) · [Скачать v0.6.0](https://github.com/rkislov/aiagent/releases/tag/v0.6.0) · [Установка](docs/installation.md) · [Руководство](docs/README.md) · [Скриншоты](https://rkislov.github.io/aiagent/#screens)
+[Интерактивный пример](https://rkislov.github.io/aiagent/) · [Скачать v0.7.0](https://github.com/rkislov/aiagent/releases/tag/v0.7.0) · [Установка](docs/installation.md) · [Руководство](docs/README.md) · [Скриншоты](https://rkislov.github.io/aiagent/#screens)
+
+## Новое в 0.7.0
+
+- **[Правки в Word](docs/web-privacy.md#word-с-отслеживанием-изменений).** Прикрепите один DOCX в режиме «Обезличивание» и нажмите «Правки в Word». Браузер создаст копию с изменениями, которые можно принять или отклонить в Word.
+- **[Мобильный доступ](docs/mobile.md).** Добавьте сайт на экран «Домой» на iPhone или iPad и войдите ключом доступа. Для организаций доступны проекты нативных клиентов Android и iOS с биометрической блокировкой.
+- **[Корпоративный вход](docs/corporate-directory.md).** Администратор настраивает Microsoft AD, Samba AD DC или FreeIPA и подключает Keycloak через веб-интерфейс.
+- После обрыва связи загрузка моделей распознавания речи и ресурсов браузера продолжается с места остановки, если сервер поддерживает докачку.
 
 ## Что увидит модель
 
@@ -28,7 +35,7 @@
 
 ## Своя модель обезличивания aiagent NER
 
-Встроенная модель на устройстве распознаёт имена, организации, адреса, номера документов и названия проектов. В версии **0.6.0** администратор может [дообучить её в браузере](docs/web-privacy.md#как-разметить-документы-и-дообучить-aiagent-ner).
+Встроенная модель на устройстве распознаёт имена, организации, адреса, номера документов и названия проектов. Администратор может [дообучить её в браузере](docs/web-privacy.md#как-разметить-документы-и-дообучить-aiagent-ner).
 
 - Откройте **Управление → Центр моделей → Обезличивание**. Исправьте подсказки, выделите пропуски и подтвердите разметку. Только проверенные обучающие фрагменты участвуют в дообучении.
 - Отложите отдельные документы для проверки. Сравните точные совпадения, пропуски и ложные срабатывания. При ухудшении контрольных показателей интерфейс заблокирует включение версии.
@@ -89,7 +96,7 @@
 
 ## Запуск
 
-[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.6.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.6.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.6.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.6.0/SHA256SUMS.txt)
+[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.7.0/SHA256SUMS.txt)
 
 **[Установка и настройка aiagent](docs/installation.md)** · [Сервер и HTTPS](docs/installation.md#server) · [Модели](docs/installation.md#models) · [Восстановление](docs/installation.md#backup)
 
