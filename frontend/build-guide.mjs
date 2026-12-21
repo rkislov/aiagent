@@ -32,6 +32,7 @@ const chapters = [
     ['drafts','Задание из приложения','chat-drafts.md'],
     ['outlook','Outlook','outlook-addin.md'],
     ['vscode','VS Code','../extensions/vscode/README.md'],
+    ['mobile','Android и iOS','mobile.md'],
     ['clients','Windows и Linux','../extensions/desktop-client/README.md'],
     ['mac','macOS','../extensions/macos-privacy/README.md'],
     ['mattermost','Mattermost','mattermost-bot.md']

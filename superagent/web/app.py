@@ -520,6 +520,10 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
     require_admin_role, require_admin = register_admin_confirmation(app, auth, owner.config.web_hosts)
 
 
+    if auth:
+        from superagent.web.identity import register_identity
+        register_identity(app, auth, require_admin, owner.config.web_hosts)
+
     from superagent.web.notifications import register_notifications
     register_notifications(app, service, mailer, require_admin, registry_lock)
 
@@ -535,7 +539,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         except ValueError:
             passkeys_available = False
         return {'setup':setup,'authenticated':bool(user),'user':user,'passkeys_available':passkeys_available,
-                'directory_enabled':auth.directory is not None and not setup}
+                'directory_enabled':auth.directory is not None and not setup,
+                'keycloak_enabled':auth.identity.keycloak is not None and not setup}
 
     @app.post('/api/auth/setup')
     def setup(draft: dict):
@@ -547,8 +552,25 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @app.post('/api/auth/verify')
     def verify(draft: dict, request: Request):
+        if draft.get('mobile') is True:
+            from superagent import passkeys
+            rp_id, origin = passkeys.relying_party(request, owner.config.web_hosts)
         token,codes=auth.verify(draft.get('challenge',''),draft.get('code',''))
-        response=JSONResponse({'ok':True, 'recovery_codes':codes})
+        payload = {'ok':True, 'recovery_codes':codes}
+        registration = None
+        if draft.get('mobile') is True:
+            # Only the just-completed password/SSO + second-factor flow can bootstrap a first key.
+            user = auth.user(token)
+            with auth.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                if user and not db.execute('SELECT 1 FROM passkeys WHERE user=? AND rp_id=?',
+                                           (user['id'],rp_id)).fetchone():
+                    registration, payload['registration'] = passkeys.registration_options(
+                        auth,db,user,token,'aiagent · мобильный ключ',rp_id,origin,'',mobile=True)
+        response=JSONResponse(payload)
+        if registration:
+            response.set_cookie(passkeys.COOKIE,registration,max_age=passkeys.CEREMONY_TTL,
+                                path='/api',httponly=True,samesite='strict',secure=request.url.scheme=='https')
         response.set_cookie('session',token,httponly=True,samesite='strict',secure=request.url.scheme=='https',max_age=43200)
         return response
 
@@ -2239,8 +2261,13 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         response.headers['Cache-Control'] = 'no-store'
         return response
 
+    @app.get("/sw.js")
+    def worker():
+        return FileResponse(static / "sw.js", media_type="text/javascript", headers={"Cache-Control":"no-cache"})
+
     app.mount("/static", StaticFiles(directory=static), name="static")
 
+    @app.get("/auth/keycloak/callback")
     @app.get("/")
     def index():
         return FileResponse(static / "index.html")

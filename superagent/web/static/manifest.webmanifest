@@ -1,0 +1,8 @@
+{
+  "name":"aiagent", "short_name":"aiagent", "lang":"ru", "id":"/", "scope":"/", "start_url":"/",
+  "display":"standalone", "background_color":"#10151f", "theme_color":"#10151f",
+  "icons":[
+    {"src":"/static/icon-192.png","type":"image/png","sizes":"192x192"},
+    {"src":"/static/icon-512.png","type":"image/png","sizes":"512x512"}
+  ]
+}

@@ -1,3 +1,4 @@
+import CorporateLogin from './CorporateLogin';
 import React, {useEffect, useRef, useState} from 'react';
 import {ArrowUpRight, ArrowUpDown, ChevronUp, ChevronDown, Fingerprint, Plus, Search, ShieldCheck, ShieldMinus, X} from 'lucide-react';
 import {browserSupportsWebAuthn, startAuthentication} from '@simplewebauthn/browser';
@@ -141,7 +142,7 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
   const chosen = users?.find(user => user.username === selection);
   const self = chosen?.id === currentUser?.id;
   const actions = chosen ? self ? ['revoke_sessions'] : [
-    chosen.disabled ? 'unblock' : 'block', ...(chosen.username.startsWith('ldap:') ? [] : [chosen.admin ? 'demote' : 'promote', 'reset_password']), ...(chosen.enrolled ? ['reset_2fa'] : []), 'revoke_sessions',
+    chosen.disabled ? 'unblock' : 'block', ...(/^(ldap|keycloak):/.test(chosen.username) ? [] : [chosen.admin ? 'demote' : 'promote', 'reset_password']), ...(chosen.enrolled ? ['reset_2fa'] : []), 'revoke_sessions',
   ] : [];
 
   return <section className="account-directory mx-auto" aria-labelledby="account-directory-title">
@@ -152,7 +153,9 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
     <nav className="button-row account-tabs" aria-label="Управление пользователями">
       <button className={'button ' + (tab === 'accounts' ? 'primary' : 'secondary')} aria-pressed={tab === 'accounts'} onClick={() => setTab('accounts')}>Учётные записи</button>
       <button className={'button ' + (tab === 'groups' ? 'primary' : 'secondary')} aria-pressed={tab === 'groups'} onClick={() => setTab('groups')}>Группы доступа</button>
+      <button className={'button ' + (tab === 'identity' ? 'primary' : 'secondary')} aria-pressed={tab === 'identity'} onClick={() => setTab('identity')}>Корпоративный вход</button>
     </nav>
+    {tab === 'identity' && <CorporateLogin api={api}/>}
     {tab === 'groups' && <UserGroups api={api} users={users} groups={groups} reload={loadGroups} notify={notify} onChanged={() => refresh?.().catch(reportError)}/>}
     <div hidden={tab !== 'accounts'}>
     <div className="account-directory-filters grid gap-2">
@@ -183,7 +186,7 @@ export default function Users({api, currentUser, notify, reportError, refresh}) 
         <tbody>{visible.map(user => <tr key={user.id}>
           <th scope="row"><button className="users-login" type="button" disabled={busy} aria-haspopup="dialog"
             onClick={() => select(user.username)}>{user.username}</button>{user.id === currentUser?.id && <span className="users-self">Вы</span>}
-            {user.username.startsWith('ldap:') && <small>Корпоративный вход</small>}</th>
+            {/^(ldap|keycloak):/.test(user.username) && <small>Корпоративный вход</small>}</th>
           <td>{user.admin ? 'Администратор' : 'Пользователь'}</td>
           <td>{groups ? user.groups || '—' : '…'}</td>
           <td><span className={'account-state ' + (user.disabled ? 'blocked' : 'active')}>{user.disabled ? 'Заблокирован' : 'Активен'}</span></td>

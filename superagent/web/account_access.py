@@ -178,6 +178,23 @@ def access_routes(auth, allowed_hosts, revoke_streams):
         passkeys.remove_key(auth, request.state.user['id'], rp_id, key_id, browser_session(request))
         return {'ok': True}
 
+    @router.post('/api/passkeys/unlock/options')
+    def unlock_options(request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_verified_action(auth, request.state.user['id'], browser_session(request),
+            rp_id, origin, challenge_cookie(request), 'mobile_unlock', 'unlock')
+        return options_response(request, token, options)
+
+    @router.post('/api/passkeys/unlock/verify')
+    def unlock_verify(draft: CredentialResponse, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        uid = request.state.user['id']
+        with passkeys.verified_action(auth, uid, browser_session(request), rp_id, origin,
+                                      challenge_cookie(request), draft.credential, 'mobile_unlock', 'unlock'):
+            response = JSONResponse({'user':uid})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
+        return response
+
     @router.post('/api/auth/passkey/options')
     def login_options(request: Request):
         rp_id, origin = passkeys.relying_party(request, allowed_hosts)

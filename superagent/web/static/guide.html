@@ -15,7 +15,7 @@
 <div class="layout">
 <aside id="side"><nav aria-label="Главы"><div class="group"><h2>Рабочее пространство</h2><a href="#start">С чего начать</a><a href="#chat">Чат и ответы</a><a href="#files">Документы и знания</a><a href="#projects">Проекты и редактор</a><a href="#private">Приватный режим</a><a href="#budget">Бюджет и токены</a></div>
 <div class="group"><h2>Агенты</h2><a href="#agents">Агенты и расписание</a><a href="#studio">Конструктор и Markdown</a><a href="#tools">Подбор инструментов MCP</a></div>
-<div class="group"><h2>Подключения</h2><a href="#connect">Сервисы и источники</a><a href="#office">Word и работа с файлами</a><a href="#drafts">Задание из приложения</a><a href="#outlook">Outlook</a><a href="#vscode">VS Code</a><a href="#clients">Windows и Linux</a><a href="#mac">macOS</a><a href="#mattermost">Mattermost</a></div>
+<div class="group"><h2>Подключения</h2><a href="#connect">Сервисы и источники</a><a href="#office">Word и работа с файлами</a><a href="#drafts">Задание из приложения</a><a href="#outlook">Outlook</a><a href="#vscode">VS Code</a><a href="#mobile">Android и iOS</a><a href="#clients">Windows и Linux</a><a href="#mac">macOS</a><a href="#mattermost">Mattermost</a></div>
 <div class="group"><h2>Администрирование</h2><a href="#admin">Доступ и диагностика</a><a href="#models">Центр моделей</a><a href="#install">Установка и обновление</a><a href="#directory">Корпоративный вход</a><a href="#api">API, MCP и CLI</a></div></nav></aside>
 <main id="main">
 <div id="matches" hidden><div class="results-header"><h1 id="summary" aria-live="polite">Поиск</h1><button id="clear" aria-label="Закрыть поиск"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div><div id="results"></div></div>
@@ -1479,10 +1479,30 @@ Outlook» и создайте отдельный токен для Outlook.</li>
 </ul>
 <p>Для набора правок VS Code показывает сравнение всех затронутых файлов в одной вкладке. После просмотра нажмите <strong>Выбрать файлы и применить правки</strong>, снимите галочки с файлов, которые хотите оставить как есть, и подтвердите список. Если выбранный файл изменился, снимите с него галочку или запросите новые правки.</p>
 <p>При запросе ревью или правок из редактора на сервер отправляются задача, код и метаданные выбранных файлов. Диалог сохраняется в aiagent, а код обрабатывает модель выбранного агента. Токен, сохранённый в предыдущей версии расширения, подходит для обновления.</p>
+    <a class="next" href="#mobile">Далее · Android и iOS <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
+  </article>
+<article data-chapter="mobile" data-title="Android и iOS">
+    <div class="kicker">Подключения <span>/</span> 15</div>
+    <h1 id="mobile" tabindex="-1">aiagent на телефоне</h1>
+<p>Для работы нужны HTTPS-сервер aiagent и доступ к сети организации. Биометрия защищает открытие клиента на устройстве. После разблокировки войдите в свою учётную запись на сервере. На общем устройстве доступ к приложению может получить любой человек, чья биометрия зарегистрирована в системе.</p>
+<h2 id="mobile--iphone-и-ipad-через-safari" tabindex="-1">iPhone и iPad через Safari</h2>
+<ol>
+<li>Откройте обновлённый сайт aiagent в Safari. Выберите <strong>Поделиться → На экран «Домой»</strong>, включите открытие как веб-приложения, если есть такой выбор, и нажмите <strong>Добавить</strong>.</li>
+<li>Откройте значок с домашнего экрана. Войдите в учётную запись. Если ключа доступа для этого сайта ещё нет, нажмите <strong>Создать ключ</strong> и подтвердите операцию. Сохраните резервные коды первого входа.</li>
+<li>При возвращении в приложение нажмите <strong>Разблокировать</strong>. Подтвердите проверку ключа доступа. Если создание первого ключа прервалось, выйдите и войдите повторно.</li>
+</ol>
+<p>В установленной PWA обязательна проверка пользователя через WebAuthn. iOS выбирает способ проверки и <a href="https://support.apple.com/en-euro/guide/iphone/iphf538ea8d0/27/ios/27" rel="noopener noreferrer" target="_blank">может принять код устройства</a>. Для строгого требования Face ID или Touch ID используйте нативный клиент. В обычной вкладке браузера сохраняется стандартный вход сайта. Блокировка PWA скрывает интерфейс и не отзывает серверный сеанс. На чужом устройстве всегда выходите из профиля.</p>
+<p>PWA не сохраняет ответы и документы в кэш сервис-воркера. Для продолжения работы после потери сети восстановите соединение и нажмите <strong>Повторить</strong>.</p>
+<h2 id="mobile--нативные-клиенты" tabindex="-1">Нативные клиенты</h2>
+<ul>
+<li><strong>Android 11 и новее.</strong> Установите APK из доверенного источника. Зарегистрируйте отпечаток или поддерживаемое распознавание лица класса 3. После проверки нажмите адрес сверху, если нужен другой HTTPS-сервер. При возврате из выбора файлов снова подтвердите биометрию. Обычные серверные файлы сохраняются через системный диалог. Для локальных выгрузок по ссылкам blob используйте браузер.</li>
+<li><strong>iOS и iPadOS 17 и новее.</strong> Установите подписанное организацией приложение. Разрешите Face ID или настройте Touch ID. При блокировке биометрии восстановите её в настройках устройства. В клиенте нет кнопки входа по коду устройства. Для экспорта файлов используйте Safari.</li>
+</ul>
+<p>Оба нативных клиента открывают веб-интерфейс платформы. Биометрия не заменяет пароль, корпоративный вход и второй фактор сервера. Не все провайдеры единого входа разрешают встроенный браузер. Для изменений адреса и сборки см. инструкции в каталогах проекта <code>extensions/android</code> и <code>extensions/ios</code>.</p>
     <a class="next" href="#clients">Далее · Windows и Linux <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="clients" data-title="Windows и Linux">
-    <div class="kicker">Подключения <span>/</span> 15</div>
+    <div class="kicker">Подключения <span>/</span> 16</div>
     <h1 id="clients" tabindex="-1">aiagent для Windows и Linux</h1>
 <p>В настольном чате можно выбрать местную <strong>Ollama</strong>, модель на сервере <strong>aiagent</strong> или <strong>внешний API</strong>. Настройки и история обычных диалогов хранятся на устройстве. Документы и таблица замен приватного процесса хранятся в памяти открытого приложения.</p>
 <h2 id="clients--запуск" tabindex="-1">Запуск</h2>
@@ -1508,7 +1528,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
     <a class="next" href="#mac">Далее · macOS <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="mac" data-title="macOS">
-    <div class="kicker">Подключения <span>/</span> 16</div>
+    <div class="kicker">Подключения <span>/</span> 17</div>
     <h1 id="mac" tabindex="-1">aiagent Privacy для macOS</h1>
 <p>Нативный чат aiagent с каталогом процессов для macOS 14 и новее. Слева доступны новый диалог, история и процессы. Панель можно свернуть из верхней строки окна. Текст обычного чата отправляется выбранной модели aiagent с контекстом диалога. История чатов хранится на этом Mac и доступна после перезапуска. В приватных процессах исходные документы, задание и таблица замен остаются на Mac. В aiagent отправляется проверенный текст с метками в отдельном запуске без истории, файлов и инструментов.</p>
 <p>Тему можно выбрать в верхней панели. В режиме «Авто» приложение следует оформлению macOS. Выбранный режим сохраняется после закрытия приложения.</p>
@@ -1529,7 +1549,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
     <a class="next" href="#mattermost">Далее · Mattermost <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="mattermost" data-title="Mattermost">
-    <div class="kicker">Подключения <span>/</span> 17</div>
+    <div class="kicker">Подключения <span>/</span> 18</div>
     <h1 id="mattermost" tabindex="-1">Mattermost: обычный чат, команды и отдельные пользователи</h1>
 <p>Для TMS доступны зарегистрированные <code>/ai help</code>, <code>/ai new</code>, <code>/ai chats [поиск]</code>,
 <code>/ai use ID</code>, <code>/ai web on|off|status</code>. Команды регистрируются самим ботом через
@@ -1565,7 +1585,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
     <a class="next" href="#admin">Далее · Доступ и диагностика <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="admin" data-title="Доступ и диагностика">
-    <div class="kicker">Администрирование <span>/</span> 18</div>
+    <div class="kicker">Администрирование <span>/</span> 19</div>
     <h1 id="admin" tabindex="-1">Администрирование и диагностика</h1>
 <p>Если сервис уже работает, начните с проверки прав своей учётной записи. Для развёртывания на новом сервере используйте <a href="#install" rel="noopener noreferrer">инструкцию по установке</a>. Названия ниже соответствуют русскому интерфейсу.</p>
 <h2 id="admin--вход-и-личная-учётная-запись" tabindex="-1">Вход и личная учётная запись</h2>
@@ -1634,7 +1654,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
     <a class="next" href="#models">Далее · Центр моделей <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="models" data-title="Центр моделей">
-    <div class="kicker">Администрирование <span>/</span> 19</div>
+    <div class="kicker">Администрирование <span>/</span> 20</div>
     <h1 id="models" tabindex="-1">Центр моделей</h1>
 <p>Откройте <strong>Управление → Центр моделей</strong> под учётной записью администратора. Здесь можно проверить подключение, задать требования к обработке текста и ограничить расходы. При обновлении правила и денежные лимиты остаются выключенными, пока администратор их не сохранит.</p>
 <h2 id="models--быстрый-старт" tabindex="-1">Быстрый старт</h2>
@@ -1665,7 +1685,7 @@ sudo chmod 4755 /opt/aiagent-0.2.0/chrome-sandbox
     <a class="next" href="#install">Далее · Установка и обновление <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="install" data-title="Установка и обновление">
-    <div class="kicker">Администрирование <span>/</span> 20</div>
+    <div class="kicker">Администрирование <span>/</span> 21</div>
     <h1 id="install" tabindex="-1">aiagent — установка и настройка</h1>
 <p>Для работы с готовым сервером достаточно браузера. Для собственного сервера распакуйте дистрибутив и запустите одну команду. Установщик использует готовый веб-интерфейс и локальную базу SQLite. Docker, Node.js и отдельная СУБД не требуются.</p>
 <div class="table-wrap" tabindex="0"><table><thead><tr><th>Что вам нужно</th><th>С чего начать</th></tr></thead><tbody><tr><td>Настроить приватные операции в чате</td><td><a href="#install--private" rel="noopener noreferrer">Обезличивание, анализ и восстановление в Word</a></td></tr><tr><td>Работать на сервере организации</td><td><a href="#install--login" rel="noopener noreferrer">Вход и профиль</a></td></tr><tr><td>Запустить aiagent на своём компьютере</td><td><a href="#install--local" rel="noopener noreferrer">Локальная установка</a></td></tr><tr><td>Поднять сервер для команды</td><td><a href="#install--server" rel="noopener noreferrer">Установка службы</a> и <a href="#install--https" rel="noopener noreferrer">HTTPS</a></td></tr><tr><td>Установить приложение или надстройку</td><td><a href="#install--clients" rel="noopener noreferrer">Клиенты</a></td></tr><tr><td>Настроить источники данных и помощников</td><td><a href="#install--models" rel="noopener noreferrer">Модели</a>, <a href="#install--users" rel="noopener noreferrer">пользователи</a>, <a href="#install--connections" rel="noopener noreferrer">подключения</a>, <a href="#install--documents" rel="noopener noreferrer">документы</a></td></tr><tr><td>Обслуживать сервер</td><td><a href="#install--verify" rel="noopener noreferrer">Проверка</a>, <a href="#install--backup" rel="noopener noreferrer">резервные копии и обновления</a>, <a href="#install--errors" rel="noopener noreferrer">диагностика</a></td></tr></tbody></table></div>
@@ -1738,6 +1758,7 @@ curl -fsS https://ai.example.org/api/auth/state
 <p>После создания администратора ожидаются <code>&quot;setup&quot;:false</code> и при запросе без cookie <code>&quot;authenticated&quot;:false</code>. Если показано <code>&quot;setup&quot;:true</code>, закройте внешний маршрут и проверьте каталог данных. При использовании FESS второй прокси устанавливать не требуется.</p>
 <p></p>
 <h2 id="install--4-первый-вход-и-профиль" tabindex="-1"><span id="install--login"></span>4. Первый вход и профиль</h2>
+<p>Для входа сотрудников администратор может настроить <a href="#directory" rel="noopener noreferrer">корпоративную авторизацию</a>. Для телефонов см. <a href="#mobile" rel="noopener noreferrer">установку мобильных клиентов</a>.</p>
 <ul>
 <li>На готовом сервере откройте адрес организации. Введите выданный логин и пароль. Для нового локального сервера задайте логин из 3–41 символа, начиная со строчной латинской буквы. Допускаются строчные латинские буквы, цифры и знак подчёркивания. Длина пароля — 12–256 символов.</li>
 <li>Отсканируйте QR-код приложением для одноразовых паролей. Введите свежий код и сохраните резервные коды отдельно от компьютера.</li>
@@ -1869,10 +1890,31 @@ journalctl --user -u aiagent -n 50 --no-pager
     <a class="next" href="#directory">Далее · Корпоративный вход <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="directory" data-title="Корпоративный вход">
-    <div class="kicker">Администрирование <span>/</span> 21</div>
+    <div class="kicker">Администрирование <span>/</span> 22</div>
     <h1 id="directory" tabindex="-1">Корпоративный вход в aiagent</h1>
 <p>Сервер поддерживает вход через один корпоративный каталог за развёртывание: Microsoft Active Directory, FreeIPA или Samba AD DC. Пароли проверяются через LDAPS с проверкой имени сервера и цепочки сертификатов. При первом входе создаётся отдельная учётная запись aiagent с собственным пространством и настройкой TOTP. Действующий локальный администратор нужен для управления платформой и входа при недоступности каталога.</p>
-<h2 id="directory--настройка-на-сервере" tabindex="-1">Настройка на сервере</h2>
+<h2 id="directory--настройка-через-веб-интерфейс" tabindex="-1">Настройка через веб-интерфейс</h2>
+<p>Откройте <strong>Управление → Пользователи → Корпоративный вход</strong> под локальным администратором. Можно включить один каталог LDAP и одновременно один realm Keycloak. Для проверки и сохранения потребуется подтверждение администратора. Оставьте свой сеанс открытым и проверяйте вход сотрудника в отдельном браузере.</p>
+<h3 id="directory--microsoft-ad-samba-ad-dc-или-freeipa" tabindex="-1">Microsoft AD, Samba AD DC или FreeIPA</h3>
+<ol>
+<li>На вкладке <strong>LDAP</strong> выберите каталог. Укажите адрес вида <code>ldaps://dc01.example.org:636</code>, базовый DN, DN служебной записи и пароль. Примеры DN приведены ниже.</li>
+<li>Если доступ нужен только участникам одной группы, заполните DN этой группы. Служебной записи нужны права чтения базы, группы и атрибутов пользователей.</li>
+<li>При внутреннем центре сертификации раскройте дополнительные параметры и вставьте цепочку сертификатов CA в PEM. Закрытый ключ не нужен. При переходе на другой каталог смените идентификатор. При переносе прежнего каталога сохраните его.</li>
+<li>Нажмите <strong>Проверить подключение</strong>. Сервер проверит TLS, вход служебной записи, доступ к базе и указанной группе. Включите <strong>Разрешить вход через LDAP</strong> и сохраните настройки. Сотрудник выбирает корпоративную учётную запись и вводит логин без префикса.</li>
+</ol>
+<p>Заданная на сервере переменная <code>AIAGENT_LDAP_CONFIG</code> имеет приоритет, даже если файл повреждён. Для перехода на управление через сайт сначала проверьте локальный вход, затем уберите переменную и перезапустите службу. Ранее сохранённые в веб-интерфейсе параметры снова вступят в силу.</p>
+<h3 id="directory--keycloak" tabindex="-1">Keycloak</h3>
+<ol>
+<li>Создайте в нужном realm клиент OpenID Connect с включёнными <strong>Client authentication</strong> и <strong>Standard flow</strong>. Используйте подпись ID-токена RS256 и PKCE S256.</li>
+<li>На вкладке <strong>Keycloak</strong> скопируйте <strong>Valid redirect URI</strong> в клиент. Для сайта организации это, например, <code>https://ai.example.org/auth/keycloak/callback</code>. Укажите точный адрес без масок. Обратный прокси должен передавать публичное имя и схему HTTPS и пропускать путь возврата в aiagent.</li>
+<li>Заполните адрес realm вида <code>https://sso.example.org/realms/company</code>, Client ID и Client secret. Для ограничения доступа добавьте в Keycloak mapper Group Membership, включите выдачу списка <code>groups</code> в ID-токене. Введите точное значение группы с учётом полного пути, например <code>/employees</code>.</li>
+<li>Проверьте подключение, включите вход и сохраните. Проверка читает метаданные realm и публичные ключи. Для проверки секрета и группы нажмите <strong>Войти через Keycloak</strong> в отдельном браузере. После возврата завершите двухфакторную проверку aiagent.</li>
+</ol>
+<p>У пользователя Keycloak отдельное рабочее пространство. Смена имени не меняет связь по идентификатору пользователя и realm. Ключ доступа может разблокировать действующий сеанс PWA. Новый корпоративный сеанс требует входа через Keycloak. Выход из aiagent завершает только сеанс платформы. Членство в группе проверяется при следующем входе через Keycloak. Чтобы прекратить доступ сразу, заблокируйте пользователя в aiagent.</p>
+<h3 id="directory--эксплуатация" tabindex="-1">Эксплуатация</h3>
+<p>Сохранение параметров завершает сеансы и отзывает клиентский доступ пользователей соответствующего подключения. Отключение входа оставляет конфигурацию в базе. При смене адреса, служебной записи или сертификатов введите секрет заново. Веб-форма не возвращает сохранённые секреты. Сервер шифрует параметры подключений в <code>data/auth.db</code>. Ключ хранится на этом же сервере в <code>data/identity.key</code> с правами <code>0600</code>. Сохраните резервную копию ключа отдельно от базы. При восстановлении верните оба файла до запуска службы. Без ключа корпоративные подключения из базы не активируются. Доступ к обоим файлам позволяет расшифровать настройки.</p>
+<p><a href="https://www.keycloak.org/securing-apps/oidc-layers" rel="noopener noreferrer" target="_blank">Как Keycloak обрабатывает запросы OpenID Connect</a></p>
+<h2 id="directory--настройка-ldap-через-файл" tabindex="-1">Настройка LDAP через файл</h2>
 <p>Создайте локального администратора через обычный вход. Выдайте сервисной учётной записи каталога права чтения записей пользователей, стабильного идентификатора, признаков блокировки и <code>memberOf</code>, если используется ограничение по группе. Поместите пароль сервисной записи в отдельный файл с правами <code>0600</code>. Укажите корневой сертификат и при необходимости промежуточные сертификаты корпоративного центра сертификации в PEM.</p>
 <p>Сохраните конфигурацию за пределами репозитория, например как <code>/etc/aiagent/ldap.yaml</code>.</p>
 <pre><code class="language-yaml">id: company-directory
@@ -1902,7 +1944,7 @@ access_group_dn: CN=aiagent-access,OU=Groups,DC=example,DC=org
     <a class="next" href="#api">Далее · API, MCP и CLI <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-right" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></a>
   </article>
 <article data-chapter="api" data-title="API, MCP и CLI">
-    <div class="kicker">Администрирование <span>/</span> 22</div>
+    <div class="kicker">Администрирование <span>/</span> 23</div>
     <h1 id="api" tabindex="-1">API, MCP и командная строка</h1>
 <p>Для внешней интеграции используйте клиентский API или MCP. Для локального обслуживания установки предусмотрена команда <code>aiagent</code>. Операции веб-интерфейса с сессионной cookie могут отличаться от клиентского API.</p>
 <h2 id="api--выберите-способ-интеграции" tabindex="-1">Выберите способ интеграции</h2>

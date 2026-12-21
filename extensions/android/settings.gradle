@@ -1,0 +1,11 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == 'com.android.application') useModule("com.android.tools.build:gradle:9.0.1")
+        }
+    }
+}
+rootProject.name = 'aiagent'
+include ':app'
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }

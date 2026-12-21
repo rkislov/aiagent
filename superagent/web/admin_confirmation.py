@@ -15,6 +15,8 @@ PURPOSE = 'admin_mutation'
 APPROVED = 'admin_mutation_approved'
 HEADER = 'X-Aiagent-Admin-Ticket'
 LABELS = {
+    '/api/admin/identity/{kind}': 'Изменение корпоративного входа',
+    '/api/admin/identity/{kind}/test': 'Проверка корпоративного подключения',
     '/api/model-center/ner/vault/remove': 'Удаление личного набора разметки',
     '/api/model-center/ner': 'Включение модели обезличивания для всех пользователей',
     '/api/model-center/ner/restore': 'Восстановление модели обезличивания',
@@ -66,7 +68,7 @@ def register_admin_confirmation(app, auth, hosts):
         with closing(auth.connect()) as db:
             registered = db.execute('SELECT rp_id FROM passkeys WHERE user=?', (actor,)).fetchall()
         # Previously session-only operations stay available to admins without keys.
-        if not registered and not ticket:
+        if not registered and not ticket and not request.url.path.startswith('/api/admin/identity/'):
             return
 
         session = request.cookies['session']

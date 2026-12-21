@@ -51,21 +51,25 @@ class Directory:
             LOG.error("Directory configuration rejected (%s)", type(exc).__name__)
             return None
 
-    def __init__(self, config):
+    def __init__(self, config, *, bind_password=None, ca_pem=None):
         from ldap3 import Server, Tls
         endpoint = urlsplit(config.url)
         if (endpoint.scheme != "ldaps" or not endpoint.hostname or endpoint.username is not None
                 or endpoint.password is not None or endpoint.path not in ("", "/")
                 or endpoint.query or endpoint.fragment):
             raise DirectoryError("Для корпоративного подключения нужен адрес LDAPS")
-        ca = Path(config.ca_file)
-        secret = Path(config.bind_password_file)
-        if not ca.is_absolute() or not ca.is_file() or not secret.is_absolute() or not secret.is_file():
-            raise DirectoryError("Не найдены CA или файл пароля каталога")
-        if secret.stat().st_mode & 0o077:
-            raise DirectoryError("Файл пароля каталога должен быть доступен только владельцу")
+        self._password = bind_password
         self.config = config
-        tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=str(ca))
+        if bind_password is None:
+            ca = Path(config.ca_file)
+            secret = Path(config.bind_password_file)
+            if not ca.is_absolute() or not ca.is_file() or not secret.is_absolute() or not secret.is_file():
+                raise DirectoryError("Не найдены CA или файл пароля каталога")
+            if secret.stat().st_mode & 0o077:
+                raise DirectoryError("Файл пароля каталога должен быть доступен только владельцу")
+            tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=str(ca))
+        else:
+            tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_data=ca_pem or None)
         self.server = Server(endpoint.hostname, port=endpoint.port or 636, use_ssl=True, tls=tls, connect_timeout=4)
 
     @contextmanager
@@ -86,6 +90,24 @@ class Directory:
         except (LDAPException, OSError):
             raise DirectoryError("Корпоративный каталог временно недоступен") from None
 
+    def service_password(self):
+        if self._password is not None:
+            return self._password
+        try:
+            return Path(self.config.bind_password_file).read_text().rstrip("\r\n")
+        except OSError:
+            raise DirectoryError("Корпоративный каталог временно недоступен") from None
+
+    def check(self):
+        from ldap3 import BASE
+        with self.connection(self.config.bind_dn, self.service_password()) as conn:
+            if conn is None:
+                raise DirectoryError("Каталог отклонил вход служебной учётной записи")
+            for dn, label in [(self.config.base_dn, "базовый DN"), (self.config.access_group_dn, "DN группы")]:
+                if dn and not conn.search(dn, "(objectClass=*)", search_scope=BASE,
+                                          attributes=["1.1"], time_limit=4):
+                    raise DirectoryError(f"Недоступен {label}. Проверьте путь и права чтения")
+
     def find(self, attribute, value):
         from ldap3.utils.conv import escape_filter_chars
         login, identifier, restrictions = self.config.account_fields
@@ -93,14 +115,10 @@ class Directory:
         if group:
             restrictions += "(memberOf=" + escape_filter_chars(group) + ")"
         query = f"(&{restrictions}({attribute}={value}))"
-        try:
-            password = Path(self.config.bind_password_file).read_text().rstrip("\r\n")
-        except OSError:
-            raise DirectoryError("Корпоративный каталог временно недоступен") from None
-        with self.connection(self.config.bind_dn, password) as conn:
+        with self.connection(self.config.bind_dn, self.service_password()) as conn:
             if conn is None:
                 raise DirectoryError("Корпоративный каталог временно недоступен")
-            conn.search(self.config.base_dn, query, attributes=[login, identifier, "accountExpires"],
+            conn.search(self.config.base_dn, query, attributes=[login, identifier] + ([] if self.config.type == "freeipa" else ["accountExpires"]),
                         size_limit=2, time_limit=4)
             if conn.result.get("result") == 4:
                 return None

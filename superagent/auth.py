@@ -83,6 +83,8 @@ class Auth:
             from . import client_tokens, passkeys
             client_tokens.create_tables(db)
             passkeys.create_tables(db)
+            from .identity import Identity
+            self.identity = Identity(self, db)
         self.db.chmod(0o600)
 
     def connect(self):
@@ -125,6 +127,11 @@ class Auth:
                 if not row or row[7]: raise ValueError()
             except Exception:
                 raise InvalidPassword('Неверный логин или пароль') from None
+        return self.login_challenge(row)
+
+    def login_challenge(self, row):
+        username = row[1]
+        now = time.time()
         token=secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -150,7 +157,15 @@ class Auth:
         identifier = directory.authenticate(login, password)
         if not identifier:
             raise ValueError('Неверный логин или пароль')
-        provider = directory.config.id
+        with self.lock:
+            if directory is not self.directory:
+                raise DirectoryError('Настройки каталога изменились. Повторите вход.')
+            row = self.corporate_account(username, directory.config.id, identifier)
+            with self._directory_lock:
+                self._directory_checks[(directory.config.id, identifier)] = (time.monotonic() + 30, True)
+            return row
+
+    def corporate_account(self, username, provider, identifier):
         try:
             with self.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -170,14 +185,15 @@ class Auth:
             raise ValueError('Корпоративный логин уже связан с другой учётной записью') from None
         if not row:
             raise ValueError('Неверный логин или пароль')
-        with self._directory_lock:
-            self._directory_checks[(provider, identifier)] = (time.monotonic() + 30, True)
         return row
 
     def directory_active(self, db, uid):
         account = db.execute('SELECT provider,identifier FROM directory_users WHERE user_id=?', (uid,)).fetchone()
         if not account:
             return True
+        if account[0].startswith('keycloak:'):
+            keycloak = self.identity.keycloak
+            return bool(keycloak and keycloak.provider == account[0])
         if not self.directory or self.directory.config.id != account[0]:
             return False
         now = time.monotonic()
@@ -186,10 +202,13 @@ class Auth:
         if now < expires:
             return allowed
         try:
-            allowed = self.directory.active(account[1])
+            directory = self.directory
+            allowed = bool(directory and directory.active(account[1]))
         except DirectoryError:
             allowed = False
         with self._directory_lock:
+            if directory is not self.directory:
+                return False
             self._directory_checks[account] = (time.monotonic() + (30 if allowed else 5), allowed)
         return allowed
 

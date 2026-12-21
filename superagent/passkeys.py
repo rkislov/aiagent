@@ -12,7 +12,7 @@ from webauthn import verify_authentication_response, verify_registration_respons
 from webauthn.helpers import options_to_json, parse_authentication_credential_json
 from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
-    AuthenticatorSelectionCriteria, PublicKeyCredentialDescriptor,
+    AuthenticatorAttachment, AuthenticatorSelectionCriteria, PublicKeyCredentialDescriptor,
     ResidentKeyRequirement, UserVerificationRequirement,
 )
 
@@ -66,16 +66,22 @@ def store_challenge(auth, db, purpose, origin, challenge, previous, uid=None, se
 
 def start_registration(auth, user, session, password, code, label, rp_id, origin, previous):
     with auth.verified_action(user['id'], session, password, code) as db:
-        existing = db.execute('SELECT credential FROM passkeys WHERE user=? AND rp_id=?', (user['id'], rp_id)).fetchall()
-        if len(existing) >= 20:
-            raise ValueError('Можно добавить до 20 ключей доступа на домен')
-        options = generate_registration_options(
-            rp_id=rp_id, rp_name='aiagent', user_name=user['username'], user_id=bytes.fromhex(user['id']),
-            authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.REQUIRED,
-                                                                   user_verification=UV),
-            exclude_credentials=[PublicKeyCredentialDescriptor(id=row[0]) for row in existing],
-        )
-        token = store_challenge(auth, db, 'register', origin, options.challenge, previous, user['id'], session, label)
+        return registration_options(auth, db, user, session, label, rp_id, origin, previous)
+
+
+def registration_options(auth, db, user, session, label, rp_id, origin, previous, *, mobile=False):
+    existing = db.execute('SELECT credential FROM passkeys WHERE user=? AND rp_id=?', (user['id'], rp_id)).fetchall()
+    if len(existing) >= 20:
+        raise ValueError('Можно добавить до 20 ключей доступа на домен')
+    options = generate_registration_options(
+        rp_id=rp_id, rp_name='aiagent', user_name=user['username'], user_id=bytes.fromhex(user['id']),
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            authenticator_attachment=AuthenticatorAttachment.PLATFORM if mobile else None,
+            resident_key=ResidentKeyRequirement.REQUIRED,
+            user_verification=UV),
+        exclude_credentials=[PublicKeyCredentialDescriptor(id=row[0]) for row in existing],
+    )
+    token = store_challenge(auth, db, 'register', origin, options.challenge, previous, user['id'], session, label)
     return token, json.loads(options_to_json(options))
 
 
@@ -178,6 +184,9 @@ def finish_authentication(auth, rp_id, origin, token, credential):
         with closing(auth.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             uid = verify_key(db, rp_id, origin, challenge, credential)
+            # A local key may unlock an existing SSO session, never replace Keycloak sign-in.
+            if db.execute("SELECT 1 FROM directory_users WHERE user_id=? AND provider LIKE 'keycloak:%'", (uid,)).fetchone():
+                raise ValueError()
             if not auth.directory_active(db, uid):
                 raise ValueError()
             session = secrets.token_urlsafe(32)

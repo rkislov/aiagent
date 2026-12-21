@@ -1,0 +1,33 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ objectVersion = 56;
+ objects = {
+  AC1000000000000000000001 = {
+   isa = PBXProject; mainGroup = AC1000000000000000000002; compatibilityVersion = "Xcode 14.0";
+   buildConfigurationList = AC1000000000000000000003; developmentRegion = ru; knownRegions = (ru, Base);
+   targets = (AC1000000000000000000004,);
+  };
+  AC1000000000000000000002 = {isa = PBXGroup; children = (AC1000000000000000000017, AC1000000000000000000005, AC1000000000000000000006, AC1000000000000000000007,); sourceTree = "<group>";};
+  AC1000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (AC1000000000000000000010, AC1000000000000000000011,); defaultConfigurationName = Release;};
+  AC1000000000000000000004 = {
+   isa = PBXNativeTarget; name = aiagent; productName = aiagent; productType = "com.apple.product-type.application";
+   productReference = AC1000000000000000000007; buildConfigurationList = AC1000000000000000000012;
+   buildPhases = (AC1000000000000000000008, AC1000000000000000000009,); dependencies = ();
+  };
+  AC1000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>";};
+  AC1000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>";};
+  AC1000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = aiagent.app; sourceTree = BUILT_PRODUCTS_DIR;};
+  AC1000000000000000000008 = {isa = PBXSourcesBuildPhase; files = (AC1000000000000000000013,);};
+  AC1000000000000000000009 = {isa = PBXResourcesBuildPhase; files = (AC1000000000000000000014,);};
+  AC1000000000000000000010 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone";};};
+  AC1000000000000000000011 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos;};};
+  AC1000000000000000000012 = {isa = XCConfigurationList; buildConfigurations = (AC1000000000000000000015, AC1000000000000000000016,); defaultConfigurationName = Release;};
+  AC1000000000000000000013 = {isa = PBXBuildFile; fileRef = AC1000000000000000000005;};
+  AC1000000000000000000014 = {isa = PBXBuildFile; fileRef = AC1000000000000000000006;};
+  AC1000000000000000000015 = {isa = XCBuildConfiguration; name = Debug; baseConfigurationReference = AC1000000000000000000017; buildSettings = {};};
+  AC1000000000000000000016 = {isa = XCBuildConfiguration; name = Release; baseConfigurationReference = AC1000000000000000000017; buildSettings = {};};
+  AC1000000000000000000017 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>";};
+ };
+ rootObject = AC1000000000000000000001;
+}
