@@ -1,6 +1,8 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {History, Loader2, LockKeyhole, LockKeyholeOpen, MessageSquare, Paperclip, Search, Trash2, X} from 'lucide-react';
-import {deleteVault, hasVault, unlockVault} from './private-history-store.js';
+import {Fingerprint, History, Loader2, LockKeyhole, LockKeyholeOpen, MessageSquare, Paperclip, Search, Trash2, X} from 'lucide-react';
+import {deleteVault, historyAccess, unlockVault, configureHistoryKey, unlockHistoryKey} from './private-history-store.js';
+
+import {historyKey} from './history-passkey.js';
 
 const date = new Intl.DateTimeFormat('ru-RU', {dateStyle:'medium', timeStyle:'short'});
 const fold = text => text.normalize('NFC').toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ').trim();
@@ -9,8 +11,8 @@ function title(row) {
   if (!question) return 'Приватный диалог';
   return question.length > 150 ? question.slice(0, 149) + '…' : question;
 }
-const details = 'Браузер зашифрует и сохранит вопросы, ответы, исходные файлы и готовые PPTX. При открытии чата исходные файлы прикрепятся снова. Их копии хранятся независимо от библиотеки и удаляются вместе с диалогом. Таблицы замен не сохраняются. История не передаётся модели автоматически.';
-const reminder = 'После обновления или закрытия вкладки фразу нужно ввести снова. Очистка данных сайта удалит историю.';
+const details = 'Браузер зашифрует и сохранит вопросы, ответы, исходные файлы, копии Word с правками и готовые PPTX. При открытии чата исходные файлы прикрепятся снова. Их копии хранятся независимо от библиотеки и удаляются вместе с диалогом. Таблицы замен не сохраняются. История не передаётся модели автоматически.';
+const reminder = 'После обновления вкладки историю понадобится разблокировать снова. Сохраните фразу на случай потери ключа. Очистка данных сайта удалит историю.';
 
 function Confirmation({request, busy, cancel, accept}) {
   const reset = request.kind === 'reset', one = request.kind === 'one';
@@ -29,22 +31,32 @@ function Confirmation({request, busy, cancel, accept}) {
   </section>;
 }
 
-function Access({create, hasCurrent, busy, submit, reset}) {
+function Access({create, hasCurrent, busy, submit, reset, linked, canUseKey, unlockKey}) {
+  const withKey = !create && linked && canUseKey;
   return <>
     <p className="private-history-lead">{hasCurrent
       ? 'Сохраним уже видимую приватную переписку с вложениями и следующие приватные диалоги в этой вкладке.'
       : 'Включите сохранение приватных диалогов в этой вкладке.'}</p>
-    <p>{details}</p>
+    {withKey ? <>
+      <button type="button" className="private-history-primary" autoFocus disabled={busy} onClick={unlockKey}>
+        <Fingerprint size={19}/>Разблокировать по Passkey
+      </button>
+      <p>Подтвердите доступ на устройстве или введите парольную фразу ниже.</p>
+    </> : <p>{details}</p>}
     <form className="private-history-form" autoComplete="off" onSubmit={submit}>
       <label>{create ? 'Создайте отдельную парольную фразу' : 'Парольная фраза истории'}
-        <input type="password" autoComplete={create ? 'new-password' : 'off'} required autoFocus
+        <input type="password" autoComplete={create ? 'new-password' : 'off'} required autoFocus={!withKey}
           placeholder={create ? 'Не менее 10 символов' : 'Введите фразу'} disabled={busy}/>
       </label>
       {create && <label>Повторите парольную фразу
         <input type="password" autoComplete="new-password" required disabled={busy}/>
       </label>}
+      {canUseKey && !linked && <label className="history-enable-key">
+        <input type="checkbox" name="enableKey" disabled={busy}/>Подключить Passkey для следующих открытий
+      </label>}
+      {canUseKey && !linked && <p>Понадобится ключ из раздела «Профиль → Ключи доступа» с поддержкой PRF.</p>}
       <p>{create && 'Восстановить фразу нельзя. '}{reminder}</p>
-      <button type="submit" className="private-history-primary" disabled={busy}>
+      <button type="submit" className={withKey?'private-history-secondary':'private-history-primary'} disabled={busy}>
         <LockKeyholeOpen size={16}/>{busy ? 'Открываем…' : create ? 'Включить историю' : 'Открыть историю'}
       </button>
     </form>
@@ -88,9 +100,13 @@ function Conversations({rows, query, setQuery, currentId, busy, openingId, open,
   </>;
 }
 
-function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDelete, onClose, hasCurrent}) {
+function HistoryDialog({api, owner, vault, currentId, onUnlock, onLock, onOpen, onDelete, onClose, hasCurrent}) {
   const dialog = useRef(null);
   const [exists, setExists] = useState(null);
+  const [linked, setLinked] = useState(false);
+  const [notice, setNotice] = useState('');
+  const canUseKey = owner!=='local' && window.isSecureContext && !!window.PublicKeyCredential;
+  const authenticate = (salt,id) => historyKey(api,owner,salt,id);
   const [rows, setRows] = useState(null);
   const [query, setQuery] = useState('');
   const [request, setRequest] = useState(null);
@@ -109,11 +125,11 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
     let active = true;
     setRows(null);
     setExists(null);
-    const read = vault ? vault.list() : hasVault(owner);
-    read.then(result => {
+    Promise.all([historyAccess(owner),vault?.list()]).then(([access,result]) => {
       if (!active) return;
       if (vault) setRows([...result].sort((a,b) => b.updated - a.updated));
-      else setExists(result);
+      setExists(access.exists);
+      setLinked(access.linked);
     }).catch(failure => {
       if (active) setError(failure.message || 'Не удалось прочитать историю в этом браузере.');
     });
@@ -123,6 +139,7 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
   async function run(task, openingId) {
     if (busy) return;
     setPending({openingId});
+    setNotice('');
     setError('');
     try { await task(); }
     catch (failure) {
@@ -146,11 +163,41 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
       setError('Парольные фразы не совпадают.');
       return repeat.select();
     }
+    const enable = event.currentTarget.elements.namedItem('enableKey')?.checked;
     event.currentTarget.reset();
     run(async () => {
       const unlocked = await unlockVault(owner, phrase, !exists);
       if (!dialog.current) return unlocked.lock?.();
-      await onUnlock(unlocked, !exists);
+      if (enable) {
+        try {
+          await configureHistoryKey(owner,phrase,authenticate);
+          setLinked(true);
+          setNotice('Passkey подключён для этого браузера.');
+        } catch (failure) {
+          setError('История открыта по фразе. Passkey не подключён. '+failure.message);
+        }
+      }
+      if (!dialog.current) return unlocked.lock();
+      await onUnlock(unlocked, !exists && !enable);
+    });
+  }
+
+  function unlockKey() {
+    run(async () => {
+      const unlocked = await unlockHistoryKey(owner,authenticate);
+      if (!dialog.current) return unlocked.lock();
+      await onUnlock(unlocked,false);
+    });
+  }
+
+  function manageKey(event) {
+    event.preventDefault();
+    const phrase = event.currentTarget.elements.namedItem('phrase').value;
+    event.currentTarget.reset();
+    run(async () => {
+      await configureHistoryKey(owner,phrase,linked ? null : authenticate);
+      setLinked(!linked);
+      setNotice(linked ? 'Passkey отключён для этой истории.' : 'Passkey подключён для этого браузера.');
     });
   }
 
@@ -164,6 +211,7 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
       if (request.kind === 'reset') {
         await deleteVault(owner);
         setExists(false);
+        setLinked(false);
       } else {
         const row = request.row;
         if (row) await vault.remove(row.id, row.version);
@@ -182,7 +230,7 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
     if (vault && rows) return <Conversations {...{rows, query, setQuery, currentId, busy}}
       openingId={pending?.openingId} open={row => run(() => onOpen(row), row.id)} remove={row => confirm({kind:'one', row})}/>;
     if (!vault && exists !== null) return <Access create={!exists} hasCurrent={hasCurrent}
-      busy={busy} submit={submit} reset={() => confirm({kind:'reset'})}/>;
+      busy={busy} linked={linked} canUseKey={canUseKey} unlockKey={unlockKey} submit={submit} reset={() => confirm({kind:'reset'})}/>;
     if (error) return <button className="private-history-secondary" type="button" onClick={() => {
       setError(''); refresh(value => value + 1);
     }}>Повторить</button>;
@@ -196,10 +244,21 @@ function HistoryDialog({owner, vault, currentId, onUnlock, onLock, onOpen, onDel
       <button type="button" className="private-history-icon" onClick={onClose} disabled={busy} aria-label="Закрыть историю"><X size={19}/></button>
     </header>
     {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {content()}
     {vault && !request && <footer>
       <p>{hasCurrent ? 'Блокировка выключит сохранение и очистит активный чат. Записи в истории останутся.'
         : 'Приватные диалоги сохраняются только в этой вкладке.'}</p>
+      {(canUseKey || linked) && <details key={String(linked)}>
+        <summary>{linked?'Passkey подключён · Управление':'Подключить Passkey'}</summary>
+        <form className="private-history-form" autoComplete="off" onSubmit={manageKey}>
+          <p>{linked?'Отключение сохранит историю и ключ входа в аккаунт. Для открытия истории понадобится фраза.':
+            'Используйте ключ из профиля с поддержкой PRF. Для подключения введите фразу истории и подтвердите действие на устройстве.'}</p>
+          <label>Парольная фраза истории<input type="password" name="phrase" autoComplete="off" required disabled={busy}/></label>
+          <button type="submit" className="private-history-secondary" disabled={busy}><Fingerprint size={17}/>
+            {linked?'Отключить Passkey для истории':'Подключить Passkey'}</button>
+        </form>
+      </details>}
       <details><summary>Как хранится история</summary><p>{details} {reminder}</p></details>
       <div className="private-history-actions">
         {!!rows?.length && <button type="button" className="private-history-clear" disabled={busy} onClick={() => confirm({kind:'all'})}>

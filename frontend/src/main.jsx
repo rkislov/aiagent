@@ -1324,7 +1324,7 @@ function App({renderAccountMenu}) {
       onSelectAgent={chooseAgent} onAddAgent={() => editAgent()} sessions={sessions} session={session} onOpenSession={openSession} onNewChat={newChat}
       onSearch={() => {setMobileMenu('closed'); setHistorySearch(true);}} onArchive={() => {setMobileMenu('closed'); setArchiveOpen(true);}}/>
     {historyOpen && owner && !temporary && !busy && page === 'chat' &&
-      <PrivateHistory owner={owner} vault={vault} currentId={privateThread.current?.id}
+      <PrivateHistory api={api} owner={owner} vault={vault} currentId={privateThread.current?.id}
         onUnlock={unlockHistory} onLock={lockHistory} onOpen={openPrivate} hasCurrent={hasPrivate}
         onDelete={id => {if (!id || id === privateThread.current?.id) clearPrivate();}}
         onClose={() => setHistoryOpen(false)}/>}

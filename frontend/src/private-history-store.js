@@ -1,4 +1,4 @@
-// Only the owner, random ids and revision numbers are IndexedDB keys/metadata.
+// The header also holds optional local WebAuthn wrapping metadata.
 // Questions, answers, dates, attachments and names stay inside authenticated ciphertext.
 const DATABASE = 'aiagent-private-history';
 const FILE_LIMIT = 200 * 1024 * 1024;
@@ -14,6 +14,7 @@ const errors = {
   exists: 'Приватная история уже создана. Войдите с существующей парольной фразой.',
   conflict: 'Диалог изменён или удалён в другой вкладке. Откройте актуальную версию.',
   stale: 'Приватная история заблокирована или сброшена. Откройте её заново.',
+  passkey: 'Не удалось расшифровать историю этим ключом. Используйте парольную фразу.',
   corrupt: 'Не удалось проверить целостность приватной истории.',
   invalid: 'Недопустимые данные приватной истории.',
   size: 'В приватной истории можно сохранить файлы размером до 200 МиБ каждый.',
@@ -91,13 +92,17 @@ const prefix = (...parts) => IDBKeyRange.bound(parts, [...parts, []]);
 const getHeader = owner => transaction(owner, 'readonly', header => header);
 const randomBytes = size => crypto.getRandomValues(new Uint8Array(size));
 
-export async function deriveKey(password, salt) {
+export function deriveKey(password, salt) {
+  return passwordKey(password, salt, false);
+}
+
+async function passwordKey(password, salt, extractable) {
   const bytes = encoder.encode(password);
   try {
     const material = await crypto.subtle.importKey('raw', bytes, 'PBKDF2', false, ['deriveKey']);
     return await crypto.subtle.deriveKey(
       {name:'PBKDF2', salt, iterations:600_000, hash:'SHA-256'}, material,
-      {name:'AES-GCM', length:256}, false, ['encrypt','decrypt'],
+      {name:'AES-GCM', length:256}, extractable, ['encrypt','decrypt'],
     );
   } finally {
     bytes.fill(0);
@@ -151,6 +156,65 @@ function checkSession(expected, current, key) {
 
 export async function hasVault(owner) {
   return Boolean(await getHeader(owner));
+}
+
+export async function historyAccess(owner) {
+  const header = await getHeader(owner);
+  return {exists:!!header, linked:!!header?.passkey};
+}
+
+function wrappingParams(header, binding) {
+  // Salt is stable across "clear conversations", but fresh after a full reset.
+  const additionalData = encoder.encode(JSON.stringify([
+    DATABASE, 'passkey-v1', header.owner, [...header.salt], binding.id, [...binding.salt],
+  ]));
+  return {name:'AES-GCM', iv:binding.iv, additionalData};
+}
+
+function checkBinding(header, current, key) {
+  checkSession(header, current, key);
+  if (header.passkey?.revision !== current.passkey?.revision) throw new VaultError('stale');
+}
+
+export async function configureHistoryKey(owner, phrase, authenticate) {
+  const header = await getHeader(owner);
+  if (!header) throw new VaultError('missing');
+  // Derive a disposable wrappable key only for enrolment. Sessions never
+  // receive an exportable key, and the password itself is never persisted.
+  const key = await passwordKey(phrase,header.salt,!!authenticate);
+  if (await unseal(key,header)!==DATABASE) throw new VaultError('password');
+  let binding;
+  if (authenticate) {
+    const salt = randomBytes(32);
+    const proof = await authenticate(salt);
+    binding = {id:proof.id, salt, iv:randomBytes(12), revision:crypto.randomUUID()};
+    binding.wrapped = await crypto.subtle.wrapKey('raw',key,proof.key,wrappingParams(header,binding));
+  }
+  await transaction(owner,'readwrite',(current,{vaults})=>{
+    checkBinding(header,current,key);
+    if (binding) current.passkey=binding;
+    else delete current.passkey;
+    vaults.put(current);
+  });
+}
+
+export async function unlockHistoryKey(owner, authenticate) {
+  const header = await getHeader(owner);
+  const binding = header?.passkey;
+  if (!binding?.id || !binding.revision || binding.salt?.byteLength!==32 ||
+      binding.iv?.byteLength!==12 || binding.wrapped?.byteLength!==48) throw new VaultError('passkey');
+  const proof = await authenticate(binding.salt,binding.id);
+  if (binding.id!==proof.id) throw new VaultError('passkey');
+  let key;
+  try {
+    key = await crypto.subtle.unwrapKey('raw',binding.wrapped,proof.key,wrappingParams(header,binding),
+      'AES-GCM',false,['encrypt','decrypt']);
+    if (await unseal(key,header)!==DATABASE) throw new VaultError('passkey');
+  } catch {
+    throw new VaultError('passkey');
+  }
+  checkBinding(header,await getHeader(owner),key);
+  return session(header,key);
 }
 
 export async function unlockVault(owner, password, create = false) {
@@ -397,6 +461,7 @@ function session(header, key) {
         checkSession(expected, current, key);
         dialogs.delete(prefix(owner));
         chunks.delete(prefix(owner));
+        if (current.passkey) fresh.passkey=current.passkey;
         vaults.put(fresh);
       });
       header = fresh;

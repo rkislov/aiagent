@@ -63,7 +63,7 @@ export default function AccountAccess({kind, close, username, passkeysAvailable,
     try {
       if (passkeys) {
         const optionsJSON = await request('passkeys/options', 'POST', {label: name, ...proof});
-        const credential = await startRegistration({optionsJSON});
+        const credential = await startRegistration({optionsJSON:{...optionsJSON,extensions:{...optionsJSON.extensions,prf:{}}}});
         await request('passkeys/verify', 'POST', {credential});
       } else {
         const draft = {label: name, can_run: !vscode && !outlook && canRun, word, vscode, outlook, days};

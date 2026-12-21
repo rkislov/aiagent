@@ -15,6 +15,7 @@ from superagent.gateway.models import StrictModel
 TOKEN_ISSUE = 'client_token_issue'
 PASSWORD_RESET = 'admin_password_reset'
 USER_ACTION = 'admin_user_action'
+HISTORY_ACCESS = 'private_history'
 
 
 class Proof(StrictModel):
@@ -33,6 +34,14 @@ class TokenDetails(StrictModel):
 
 
 class CredentialResponse(StrictModel):
+    credential: dict
+
+
+class HistoryAction(StrictModel):
+    action: Literal['enable', 'unlock']
+
+
+class HistoryProof(HistoryAction):
     credential: dict
 
 
@@ -177,6 +186,26 @@ def access_routes(auth, allowed_hosts, revoke_streams):
         rp_id, _ = passkeys.relying_party(request, allowed_hosts)
         passkeys.remove_key(auth, request.state.user['id'], rp_id, key_id, browser_session(request))
         return {'ok': True}
+
+    @router.post('/api/passkeys/history/options')
+    def history_options(draft: HistoryAction, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        token, options = passkeys.start_verified_action(
+            auth, request.state.user['id'], browser_session(request), rp_id, origin,
+            challenge_cookie(request), HISTORY_ACCESS, draft.action)
+        response = options_response(request, token, options)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+
+    @router.post('/api/passkeys/history/verify')
+    def history_verify(proof: HistoryProof, request: Request):
+        rp_id, origin = passkeys.relying_party(request, allowed_hosts)
+        uid = request.state.user['id']
+        with passkeys.verified_action(auth, uid, browser_session(request), rp_id, origin,
+                                      challenge_cookie(request), proof.credential, HISTORY_ACCESS, proof.action):
+            response = JSONResponse({'user': uid}, headers={'Cache-Control': 'no-store'})
+        response.delete_cookie(passkeys.COOKIE, path='/api')
+        return response
 
     @router.post('/api/passkeys/unlock/options')
     def unlock_options(request: Request):

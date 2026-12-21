@@ -40,7 +40,7 @@ export default function MobileGate({children,user,registration,onRegister,signed
     pending.current=true;setBusy(true);setError('');
     try {
       if(registration){
-        const credential=await startRegistration({optionsJSON:registration});
+        const credential=await startRegistration({optionsJSON:{...registration,extensions:{...registration.extensions,prf:{}}}});
         await post('passkeys/verify',{credential});
         onRegister();
       }else{

@@ -382,3 +382,77 @@ test('200 MiB source round-trips through bounded slices', {skip:!process.env.TES
   assert.equal(restored.size, 200 * 1024 * 1024);
   assert.equal(await restored.slice(-3).text(), 'end');
 });
+
+test('history Passkey wraps the existing key, preserves documents, checks account and never transmits PRF', async t=>{
+  const {configureHistoryKey, unlockHistoryKey, historyAccess} = await import('./private-history-store.js');
+  const {historyKey} = await import('./history-passkey.js');
+  const db=memoryDatabase(t);
+  const owner='user-one', id='Y3JlZGVudGlhbA';
+  const file=new File(['source content'],'file.docx');
+  const vault=await unlockVault(owner,password,true);
+  const row=await vault.save({...draft,files:[file]});
+  vault.lock();
+  const original=structuredClone(db.row(owner,row.id));
+  const options={allowCredentials:[{id},{id:'YW5vdGhlcg'}]};
+  let account='one', secret=32, verified=0;
+  async function api(path,{body}) {
+    const data=JSON.parse(body);
+    if (path.endsWith('/options')) return options;
+    assert.equal(path,'/passkeys/history/verify');
+    assert.deepEqual(Object.keys(data.credential).sort(),['id','rawId','response','type']);
+    assert(!/prf|results|extension|file.docx|source content/i.test(body));
+    assert(!body.includes(password));
+    verified++;
+    return {user:account};
+  }
+  async function authenticate(salt,credentialId) {
+    return historyKey(api,owner,salt,credentialId,async ({optionsJSON:o})=>{
+      assert.equal(o.userVerification,'required');
+      assert.equal(o.extensions.prf.eval.first.byteLength,32);
+      if(credentialId)assert.deepEqual(o.allowCredentials,[{id}]);
+      return {id,rawId:id,response:{signature:'sig'},type:'public-key',
+        clientExtensionResults:{prf:{results:{first:new Uint8Array(32).fill(secret)}}}};
+    });
+  }
+  await assert.rejects(configureHistoryKey(owner,'incorrect phrase',authenticate),{code:'password'});
+  assert.equal(verified,0);
+  await configureHistoryKey(owner,password,authenticate);
+  assert.deepEqual(await historyAccess(owner),{exists:true,linked:true});
+  assert.deepEqual(db.row(owner,row.id),original);
+  assert.equal(db.header(owner).passkey.wrapped.byteLength,48);
+  const opened=await unlockHistoryKey(owner,authenticate);
+  assert.deepEqual(await opened.list(),[row]);
+  assert.equal(await (await opened.loadFiles(row.id,row.version))[0].text(),'source content');
+  account='two';
+  await assert.rejects(unlockHistoryKey(owner,authenticate),/Учётная запись/);
+  account='one';secret=55;
+  await assert.rejects(unlockHistoryKey(owner,authenticate),{code:'passkey'});
+  secret=32;
+  await opened.clear();
+  assert.deepEqual(await (await unlockHistoryKey(owner,authenticate)).list(),[]);
+  await assert.rejects(unlockHistoryKey(owner,async (...args)=>{
+    const proof=await authenticate(...args);
+    await configureHistoryKey(owner,password,null);
+    return proof;
+  }),{code:'stale'});
+  await assert.rejects(unlockHistoryKey(owner,authenticate),{code:'passkey'});
+  assert.deepEqual(await (await unlockVault(owner,password)).list(),[]);
+});
+
+test('unsupported or cancelled Passkey does not replace the password or send extension data',async t=>{
+  const {configureHistoryKey,historyAccess} = await import('./private-history-store.js');
+  const {historyKey}=await import('./history-passkey.js');
+  memoryDatabase(t);
+  const owner='user-one';
+  (await unlockVault(owner,password,true)).lock();
+  const api=async path=>{
+    assert.equal(path,'/passkeys/history/options');
+    return {allowCredentials:[{id:'one'}]};
+  };
+  await assert.rejects(configureHistoryKey(owner,password,salt=>historyKey(api,owner,salt,null,async()=>({}))),/PRF/);
+  await assert.rejects(configureHistoryKey(owner,password,salt=>historyKey(api,owner,salt,null,async()=>{
+    throw new DOMException('cancelled','NotAllowedError');
+  })),/отменена/);
+  assert.deepEqual(await historyAccess(owner),{exists:true,linked:false});
+  assert.deepEqual(await (await unlockVault(owner,password)).list(),[]);
+});

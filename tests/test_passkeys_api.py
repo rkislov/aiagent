@@ -261,3 +261,31 @@ def test_external_api_is_scoped_and_mcp_uses_the_same_permissions(platform):
         client.cookies.set('session', session, domain='localhost.local')
         assert client.request('DELETE', '/api/access-tokens/' + issued.json()['id'], json={}).is_success
         assert client.get('/api/v1/models', headers=header).status_code == 401
+
+
+def test_private_history_key_is_bound_to_session_action_and_verification(platform):
+    auth = Auth(platform.root)
+    user, session, _ = enroll(auth, 'owner')
+    signer = ec.generate_private_key(ec.SECP256R1())
+    path = '/api/passkeys/history'
+    with TestClient(create_app(platform), base_url=ORIGIN) as client:
+        assert client.post(path+'/options', json={'action':'unlock'}).status_code == 401
+        client.cookies.set('session', session, domain='localhost.local')
+        options = client.post('/api/passkeys/options', json={**new_proof(auth, user), 'label':'History'})
+        assert client.post('/api/passkeys/verify', json={'credential':registration(signer,options.json())}).is_success
+
+        def proof(action, verified=True):
+            result = client.post(path+'/options', json={'action':action})
+            assert result.headers['cache-control'] == 'no-store'
+            opts = result.json()
+            assert opts['userVerification'] == 'required'
+            assert [c['id'] for c in opts['allowCredentials']] == [bytes_to_base64url(KEY)]
+            return {'action': action, 'credential':authentication(signer,opts,user['id'],verified=verified)}
+
+        assert client.post(path+'/verify', json=proof('unlock', False)).status_code == 403
+        assert client.post(path+'/verify', json={**proof('enable'), 'action':'unlock'}).status_code == 403
+        ready = proof('unlock')
+        result = client.post(path+'/verify', json=ready)
+        assert result.json() == {'user':user['id']}
+        assert result.headers['cache-control'] == 'no-store'
+        assert client.post(path+'/verify', json=ready).status_code == 403

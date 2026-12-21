@@ -87,3 +87,6 @@ dialog.private-history {
   .private-history button {min-height:44px}
   .private-history input[type] {font-size:16px}
 }
+.private-history details .private-history-form {margin-top:10px}
+.private-history-form label.history-enable-key {display:flex;align-items:center;gap:9px;padding:10px;border-radius:12px;background:var(--surface-raised);cursor:pointer}
+.private-history-form .history-enable-key input {width:17px;height:17px;flex:none;accent-color:#6352d8}
