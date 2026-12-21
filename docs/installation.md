@@ -22,7 +22,7 @@ sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-dev build-essential bubblewrap libseccomp2 ca-certificates
 ```
 
-**Шаг 1.** Скачайте [aiagent-setup.zip](https://github.com/rkislov/aiagent/releases/download/v0.5.0/aiagent-setup.zip) и распакуйте в домашний каталог. Внутри есть руководство START.html. В результате должен существовать файл `~/aiagent/install.sh`. Если каталог уже есть, сначала прочитайте [про обновление](#backup). Вместо скачивания архива можно получить исходники через Git.
+**Шаг 1.** Скачайте [aiagent-setup.zip](https://github.com/rkislov/aiagent/releases/download/v0.6.0/aiagent-setup.zip) и распакуйте в домашний каталог. Внутри есть руководство START.html. В результате должен существовать файл `~/aiagent/install.sh`. Если каталог уже есть, сначала прочитайте [про обновление](#backup). Вместо скачивания архива можно получить исходники через Git.
 
 ```bash
 git clone https://github.com/rkislov/aiagent.git "$HOME/aiagent"
@@ -47,7 +47,7 @@ cd "$HOME/aiagent" && .venv/bin/python -m superagent serve
 
 Рекомендуемый вариант — отдельная машина с Debian 12 или новее, systemd и обычной учётной записью для службы. Войдите под ней по SSH с интерактивным терминалом. Нужны sudo для установки системных пакетов и автозапуска, доступ к APT и Python-пакетам, свободный локальный порт 8081. Установщик не принимает пароль администратора аргументом.
 
-**Шаг 1.** Для установки нужны [архив сервера](https://github.com/rkislov/aiagent/releases/download/v0.5.0/aiagent-setup.tar.gz) и [контрольные суммы](https://github.com/rkislov/aiagent/releases/download/v0.5.0/SHA256SUMS.txt). Если на сервере есть curl, выполните этот блок в Bash. Он проверит контрольную сумму перед распаковкой и остановится, если каталог уже существует.
+**Шаг 1.** Для установки нужны [архив сервера](https://github.com/rkislov/aiagent/releases/download/v0.6.0/aiagent-setup.tar.gz) и [контрольные суммы](https://github.com/rkislov/aiagent/releases/download/v0.6.0/SHA256SUMS.txt). Если на сервере есть curl, выполните этот блок в Bash. Он проверит контрольную сумму перед распаковкой и остановится, если каталог уже существует.
 
 ```bash
 (
@@ -55,7 +55,7 @@ cd "$HOME/aiagent" && .venv/bin/python -m superagent serve
   test ! -e "$HOME/aiagent" || { echo "Каталог ~/aiagent уже существует. См. раздел 11."; exit 1; }
   work=$(mktemp -d)
   cd "$work"
-  base=https://github.com/rkislov/aiagent/releases/download/v0.5.0
+  base=https://github.com/rkislov/aiagent/releases/download/v0.6.0
   curl -fsSLO "$base/aiagent-setup.tar.gz"
   curl -fsSLO "$base/SHA256SUMS.txt"
   grep '  aiagent-setup.tar.gz$' SHA256SUMS.txt | sha256sum -c -
