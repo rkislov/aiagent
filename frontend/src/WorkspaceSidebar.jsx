@@ -22,10 +22,10 @@ export default function WorkspaceSidebar({
         <div className="sidebar-brand"><img className="sidebar-emblem" src="/static/favicon.svg?v=20261209-workspace" alt={expanded ? '' : 'aiagent'}/>{expanded && <strong>aiagent<span>.</span></strong>}</div>
         {expanded && <button type="button" className="sidebar-resize" aria-label="Сузить панель" title="Сузить панель" onClick={onResize}><PanelLeftClose size={18}/></button>}
       </div>
+      <button type="button" className="sidebar-new-chat" title="Новый диалог" aria-label="Новый диалог из боковой панели"
+        onClick={onNewChat} disabled={busy}><Plus size={18} aria-hidden="true"/>{expanded && <span>Новый диалог</span>}</button>
       <div className="workspace-sidebar-scroll">
-        <nav aria-label="Диалоги" className="workspace-nav sidebar-chat-actions">
-          <button type="button" className="sidebar-new-chat" title="Новый диалог" aria-label="Новый диалог из боковой панели"
-            onClick={onNewChat} disabled={busy}><Plus size={18}/>{expanded && <span>Новый диалог</span>}</button>
+        <nav aria-label="Диалоги" className="workspace-nav">
           <button type="button" title="Поиск по диалогам" aria-label="Поиск по диалогам" onClick={onSearch} disabled={busy}>
             <Search size={18}/>{expanded && <span>Поиск по диалогам</span>}</button>
           <button type="button" title="Архив диалогов" aria-label="Архив диалогов" onClick={onArchive} disabled={busy}>

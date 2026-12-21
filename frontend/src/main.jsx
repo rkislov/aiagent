@@ -1386,7 +1386,7 @@ function App({renderAccountMenu}) {
           menuOpen={menuOpen} onToggleMenu={toggleMenu} onNewChat={newChat} onOpenSession={openSession} onSearchHistory={() => setHistorySearch(true)}
           sessions={sessions} session={session} title={dialogTitle} accountMenu={accountMenu}
           settingsSection={settingsSection} onOpenSettings={setSettingsSection} onCloseSettings={() => setSettingsSection(null)}
-          archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)} newButtonVisible={menuMode !== 'expanded' || mobile}
+          archived={openedArchived} onToggleArchive={toggleCurrentArchive} onOpenArchive={() => setArchiveOpen(true)}
           onLegalPractice={!clientDraft && !privateMode && legalAgent && !courtRequest ? draft =>
             send('Подобрать судебную практику\n\n' + draft.query, {legalPractice:draft}) : null}/>
         {!clientDraft&&!privateMode&&!temporary&&<Continuations rows={continuations} sessions={sessions}

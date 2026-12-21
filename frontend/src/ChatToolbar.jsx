@@ -15,7 +15,7 @@ export default function ChatToolbar({
   onSources, onSettings, knowledgePicker, memoryEnabled, memoryBusy, onMemoryChange, onManageMemory,
   menuOpen, onToggleMenu, onNewChat, onOpenSession, onSearchHistory,
   sessions, session, title, accountMenu, onLegalPractice, settingsSection, onOpenSettings, onCloseSettings,
-  onOpenArchive, onToggleArchive, archived, newButtonVisible,
+  onOpenArchive, onToggleArchive, archived,
 }) {
   const [panel, setPanel] = useState(null);
   const toolbar = useRef(null);
@@ -72,9 +72,9 @@ export default function ChatToolbar({
         title={archived ? 'Вернуть диалог из архива' : 'Архивировать диалог'} onClick={onToggleArchive}>
         {archived ? <ArchiveRestore size={17}/> : <Archive size={17}/>}
       </button>}
-      {newButtonVisible && <button type="button" className="button primary chat-new-button" aria-label="Новый диалог"
-        title={privateMode && !historyEnabled ? "Начать заново. Приватная история выключена." : "Начать с чистого контекста"}
-        disabled={busy} onClick={() => {setPanel(null); onNewChat();}}><Plus size={17}/><span>Новый диалог</span></button>}
+      <button type="button" className="button primary chat-new-button" aria-label="Новый диалог"
+        title={privateMode && !historyEnabled ? "Новый диалог. Приватная история выключена." : "Новый диалог"}
+        disabled={busy} onClick={() => {setPanel(null); onNewChat();}}><Plus size={18} aria-hidden="true"/><span>Новый диалог</span></button>
     </div>
     {panel === 'history' && <section id="chat-history" className="chat-popover floating-tile" aria-label="Недавние диалоги">
       <h2>Недавние диалоги</h2>
