@@ -28,7 +28,7 @@ export async function packPrivate(messages, files) {
     if (typeof answer.speaker === 'string') output.speaker = answer.speaker;
     // Keep reviewed copies in the encrypted file store, not in the message JSON.
     if (answer.review?.file instanceof Blob) {
-      output.review={index:files.length,count:answer.review.count};
+      output.review={index:files.length,count:answer.review.count,ref:answer.review.ref};
       files.push(answer.review.file);
     }
     if (answer.deck?.file instanceof Blob) output.deck = await encodeDeck(answer.deck);
@@ -48,9 +48,10 @@ export function unpackPrivate(rows, files=[]) {
     message.unusedValues = [];
     if (typeof row.speaker === 'string') message.speaker = row.speaker;
     if (row.review) {
-      const {index,count}=row.review;
+      const {index,count,ref}=row.review;
+      if(ref !== undefined && (typeof ref !== 'string'||!/^[a-f0-9]{12}$/.test(ref)))invalid();
       if(!Number.isSafeInteger(index)||!Number.isSafeInteger(count)||count<1||!(files[index] instanceof Blob))invalid();
-      message.review={file:files[index],count};
+      message.review={file:files[index],count,ref};
     }
     if (row.deck) {
       const {count, data} = row.deck;

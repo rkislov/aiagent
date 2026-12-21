@@ -2,9 +2,10 @@ import React, {useEffect, useState} from 'react';
 import {Activity, ChevronDown, History, ShieldCheck, X} from 'lucide-react';
 import Progress, {Elapsed} from './Progress';
 import {SkillIcon, skillLabel} from './SkillActivity';
+import {wordEvent} from './audit-word';
 import {transcriptionEvent, transcriptionFilters} from './audit-transcription';
 
-const emptyFilters = {account: '', audio: '', agent: '', skill: '', status: '', date: ''};
+const emptyFilters = {account: '', type: '', agent: '', skill: '', status: '', date: ''};
 const pageSize = 30;
 const stages = {
   starting: 'Подготавливается', model: 'Ожидает ответ модели', preparing: 'Готовит действие',
@@ -48,15 +49,18 @@ export default function Audit({api, isAdmin, workspace, reportError}) {
   const [data, setData] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const all = isAdmin && scope !== 'mine';
-  const active = data?.active.filter(row => !filters.audio || (row.agent === 'transcription'
-    && (filters.audio === 'all' || row.skill === filters.audio))) || [];
+  const wordOnly = filters.type === 'private_word';
+  const active = data?.active.filter(row => !filters.type || (row.agent === 'transcription'
+    && (filters.type === 'all' || row.skill === filters.type))) || [];
 
   useEffect(() => {
     const controller = new AbortController();
     let timer;
     async function load() {
       try {
-        const query = new URLSearchParams({...transcriptionFilters(filters), scope: all ? 'all' : 'mine', offset, limit: pageSize});
+        const {type, ...common} = filters;
+        const params = wordOnly ? {...common,agent:'private_word',skill:''} : transcriptionFilters({...common,audio:type});
+        const query = new URLSearchParams({...params, scope: all ? 'all' : 'mine', offset, limit: pageSize});
         const overview = await api('/audit/overview?' + query, {signal: controller.signal, cache: 'no-store'});
         if (!controller.signal.aborted) setData(overview);
       } catch (error) {
@@ -89,7 +93,9 @@ export default function Audit({api, isAdmin, workspace, reportError}) {
 
   return <div className="workspace-page audit-page">
     <div className="page-heading">
-      <div><h1>Журнал действий</h1><p>{filters.audio
+      <div><h1>Журнал действий</h1><p>{wordOnly
+        ? 'События браузера. Номер связывает создание и скачивание одной копии. «Скачивание запущено» не подтверждает сохранение на диск.'
+        : filters.type
         ? 'Этапы и ошибки распознавания. Аудио, названия файлов и текст в журнал не попадают.'
         : all ? 'Запросы и действия всех пользователей. Нажмите на строку ответа модели, чтобы прочитать исходный запрос.' : 'Ответы моделей, вызовы навыков и ваши решения.'}</p></div>
       <button className="button secondary" aria-label="Обновить журнал" onClick={() => setRevision(n => n + 1)}><History size={15}/>Обновить</button>
@@ -119,13 +125,14 @@ export default function Audit({api, isAdmin, workspace, reportError}) {
         <option value="">Все пространства</option>
         {data?.accounts.map(name => <option key={name}>{name}</option>)}
       </select>}
-      <select aria-label="Тип действия" value={filters.audio} onChange={e => filter('audio', e.target.value)}>
+      <select aria-label="Тип действия" value={filters.type} onChange={e => filter('type', e.target.value)}>
         <option value="">Все типы</option>
+        <option value="private_word">Приватный Word</option>
         <option value="all">Транскрибация</option>
         <option value="audio_local">Аудио на устройстве</option>
         <option value="audio_server">Аудио на сервере</option>
       </select>
-      {!filters.audio && <>
+      {!filters.type && <>
         <input list="audit-agents" aria-label="Агент" placeholder="Агент" maxLength={120} value={filters.agent} onChange={e => filter('agent', e.target.value)}/>
         <datalist id="audit-agents">{workspace.agents.map(a => <option key={a.name} value={a.name}/>)}</datalist>
         <input list="audit-skills" aria-label="Навык" placeholder="Навык" maxLength={120} value={filters.skill} onChange={e => filter('skill', e.target.value)}/>
@@ -138,19 +145,20 @@ export default function Audit({api, isAdmin, workspace, reportError}) {
       <input type="date" aria-label="Дата" value={filters.date} onChange={e => filter('date', e.target.value)}/>
       <button className="icon-button" aria-label="Сбросить фильтры" onClick={() => {setFilters(emptyFilters); setOffset(0); setExpanded(null);}}><X size={16}/></button>
     </div>
-    <section className={'audit-table' + (filters.audio ? ' audit-audio' : '')} aria-label="Журнал событий" aria-busy={!data}>
+    <section className={'audit-table' + (filters.type ? ' audit-audio' : '')} aria-label="Журнал событий" aria-busy={!data}>
       <div className="audit-row audit-head"><span>ВРЕМЯ</span><span>ПОЛЬЗОВАТЕЛЬ</span><span className="audit-agent">АГЕНТ</span><span>СОБЫТИЕ / НАВЫК</span><span>СТАТУС</span><span className="audit-duration">ДЛИТЕЛЬНОСТЬ</span></div>
       {data?.events.map((row, index) => {
         const key = all ? row.account + '-' + row.guest + '-' + row.id : row.time + '-' + index;
         const audio = row.kind === 'transcription' ? transcriptionEvent(row) : null;
+        const word = row.kind === 'private_word' ? wordEvent(row) : null;
         const stage = audio && row.status === 'ok' && (row.transcription_stage ?? row.output?.stage) !== 'done';
-        const expandable = !audio && (!all || (row.kind === 'model' && row.skill == null));
+        const expandable = !word && !audio && (!all || (row.kind === 'model' && row.skill == null));
         const uploadError = row.kind === 'office_upload' && (row.upload_error ?? row.output?.error);
         const error = audio?.error || uploadError;
-        const content = <><span>{dateTime(row.time)}</span><span>{actor(row)}</span><span className="audit-agent">{audio ? 'Транскрибация' : row.agent || '—'}</span>
-          <span>{audio?.label || eventLabel(row)}{error && <span className="audit-upload-error">{error}</span>}</span>
-          <span><span className={'status-pill ' + (stage ? 'phase' : row.status)}>{stage ? 'Этап' : statuses[row.status] || row.status}</span></span>
-          <span className="audit-duration">{row.duration_ms == null || (audio && (!row.duration_ms || stage)) ? '—' : row.duration_ms + ' мс'}{expandable && <ChevronDown size={13}/>}</span></>;
+        const content = <><span>{dateTime(row.time)}</span><span>{actor(row)}</span><span className="audit-agent">{word ? 'Приватный Word' : audio ? 'Транскрибация' : row.agent || '—'}</span>
+          <span>{word?.label || audio?.label || eventLabel(row)}{word?.ref && <small className="muted">{word.ref}</small>}{error && <span className="audit-upload-error">{error}</span>}</span>
+          <span><span className={'status-pill ' + (stage || word?.phase ? 'phase' : row.status)}>{word?.phase || (stage ? 'Этап' : statuses[row.status] || row.status)}</span></span>
+          <span className="audit-duration">{word || row.duration_ms == null || (audio && (!row.duration_ms || stage)) ? '—' : row.duration_ms + ' мс'}{expandable && <ChevronDown size={13}/>}</span></>;
         return !expandable ? <div className="audit-row" key={key}>{content}</div> :
           <React.Fragment key={key}><button className="audit-row" aria-expanded={expanded === key} onClick={() => setExpanded(expanded === key ? null : key)}>{content}</button>
             {expanded === key && (all ? <RequestDetails api={api} row={row}/> : <pre className="audit-detail">{JSON.stringify(row, null, 2)}</pre>)}

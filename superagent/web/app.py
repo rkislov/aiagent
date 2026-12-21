@@ -671,6 +671,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     from superagent.web.file_library import register_file_library
     register_file_library(app, service)
+    from superagent.web.private_word import register_private_word
+    register_private_word(app, service)
     from superagent.web.transcription import register_transcription
     audio_uploads = register_transcription(app, auth, service)
     from superagent.web.file_versions import register_file_versions

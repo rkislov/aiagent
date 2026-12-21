@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 from .transcription import CODES, STAGES
+from .private_word import word_metadata
 
 
 def _metadata(path, account, guest, agent, skill, status, date, count):
@@ -49,11 +50,22 @@ def _metadata(path, account, guest, agent, skill, status, date, count):
                    CASE WHEN kind = 'transcription' AND json_valid(payload) THEN
                        CASE WHEN json_extract(payload, '$.output.code') IN (SELECT value FROM json_each(?))
                             THEN json_extract(payload, '$.output.code') END
-                   END AS transcription_code
+                   END AS transcription_code,
+                   CASE WHEN kind = 'private_word' AND json_valid(payload) THEN
+                       CASE WHEN json_type(payload, '$.output') = 'object'
+                            THEN json_extract(payload, '$.output') END
+                   END AS word_json
             FROM events
             ''' + where + ' ORDER BY time DESC, id DESC LIMIT ?',
             [json.dumps(sorted(STAGES)), json.dumps(sorted(CODES)), *parameters, count]).fetchall()
-    return [{**row, 'account': account, 'guest': guest} for row in rows]
+    events = []
+    for row in rows:
+        event = {**row, 'account': account, 'guest': guest}
+        raw = event.pop('word_json')
+        if raw:
+            event['word'] = word_metadata(raw)
+        events.append(event)
+    return events
 
 
 def overview(auth, actor, *, account=None, agent=None, skill=None, status=None, date=None, limit=30, offset=0):

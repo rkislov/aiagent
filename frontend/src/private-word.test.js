@@ -136,3 +136,42 @@ test('keeps existing revisions intact, separates adjacent text and handles expli
   const protectedFile=file(marked,{'word/settings.xml':strToU8('<w:settings xmlns:w="'+W+'"><w:documentProtection w:enforcement="1"/></w:settings>')});
   await assert.rejects(request(protectedFile,async()=>assert.fail()),/защита от редактирования/);
 });
+
+test('private review reports only counters and links the encrypted copy to the same event',async()=>{
+  const events=[];
+  const api=async(path,{body})=>{
+    events.push({path,body:JSON.parse(body)});
+  };
+  const source=file(p('secret ABC DEF'));
+  const result=await request(source,async()=>JSON.stringify({summary:'secret summary',edits:[
+    {p:1,before:'ABC',after:'NEW'},{p:1,before:'missing',after:'secret'},
+  ]}),{api});
+  await new Promise(resolve=>setImmediate(resolve));
+  const ref=result.review.ref;
+  assert.match(ref,/^[0-9a-f]{12}$/);
+  assert.deepEqual(events,[
+    {path:'/privacy/word-events',body:{ref,document:'review',stage:'started'}},
+    {path:'/privacy/word-events',body:{ref,document:'review',stage:'ready',applied:1,skipped:1}},
+  ]);
+  const files=[];
+  const packed=await packPrivate([{role:'user',private:true,privateQuestion:'Правки'}, {...result,role:'assistant',private:true}],files);
+  assert.equal(unpackPrivate(packed,files)[1].review.ref,ref);
+  delete packed[1].review.ref;
+  assert.equal(unpackPrivate(packed,files)[1].review.file,result.review.file);
+});
+
+test('missing, skipped, invalid and cancelled review results are distinct even if audit is offline',async()=>{
+  const source=file(p('abc'));
+  const events=[];
+  const api=async(path,{body})=>{events.push(JSON.parse(body));throw Error('offline');};
+  await request(source,async()=>JSON.stringify({summary:'',edits:[]}),{api});
+  await request(source,async()=>JSON.stringify({summary:'',edits:[{p:1,before:'X',after:'Y'}]}),{api});
+  await assert.rejects(request(source,async()=> 'secret',{api}),/не вернула/);
+  const run={controller:new AbortController()};
+  await assert.rejects(request(source,async()=>{run.controller.abort();return '';},{api,run}),{name:'AbortError'});
+  await new Promise(resolve=>setImmediate(resolve));
+  const terminal=events.filter(e=>e.stage!=='started');
+  assert.deepEqual(terminal.map(e=>e.stage),['no_edits','all_skipped','analysis_error','cancelled']);
+  assert.equal(terminal[1].skipped,1);
+  assert.doesNotMatch(JSON.stringify(events),/secret|abc abc|\.docx/);
+});

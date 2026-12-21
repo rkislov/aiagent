@@ -149,7 +149,7 @@ function Preview({file,message,files,api,onQuote,privateMode,busy,reportError,no
           data.text?<pre>{data.text}</pre>:<p className="muted">У страницы нет текстового слоя.</p>:
           <pre>{data.text||'В документе нет текста.'}</pre>}
     </div>
-    {message?.private&&<PrivateAnswer deck={message.deck} result={message.text} restoration={message.restoration} unusedValues={message.unusedValues} notify={notify} reportError={reportError}/>}
+    {message?.private&&<PrivateAnswer api={api} review={message.review} deck={message.deck} result={message.text} restoration={message.restoration} unusedValues={message.unusedValues} notify={notify} reportError={reportError}/>}
     {onQuote&&<footer>
       {tooLong?'Выделите до 5 000 символов.':message?.private&&!privateMode?'Для цитирования включите приватный режим.':
         file&&privateMode?'В приватном режиме прикрепите локальную копию файла.':

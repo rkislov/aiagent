@@ -180,7 +180,7 @@ export default function TemporaryChat({api,workspace,candidates,models,initialMo
         <div className="user-bubble">{turn.text}{turn.documents.length>0&&<small>{turn.documents.join(' · ')}</small>}</div>
         {turn.routing&&<RouteReceipt route={turn.routing}/>}
         <Markdown text={turn.answer} sourceUrls={privacy?new Set():undefined}/>
-        <PrivateReview review={turn.review}/>
+        <PrivateReview api={api} review={turn.review}/>
         <PrivateDeck deck={turn.deck}/>
         {turn.restoration&&<small className="muted">{turn.restoration}</small>}
       </div>)}

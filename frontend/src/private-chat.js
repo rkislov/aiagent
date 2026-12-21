@@ -7,6 +7,7 @@ import {restorePrivate} from './private-restore.js';
 import {presentationBrief} from './presentation-profiles.js';
 import {deckPlan, deckInstruction, deckAnswer, makePowerPoint, copyPowerPoint} from './private-powerpoint.js';
 import {openReview,proposeReview,buildReview,wantsReview} from './private-word.js';
+import {wordReporter} from './private-word-audit.js';
 import {selectSlide} from './private-slide.js';
 import {pdfText} from './private-pdf.js';
 import {readBinary} from './private-readers.js';
@@ -116,7 +117,18 @@ export function validatePrivateFiles(files) {
 }
 
 // Only the pinned private model gets originals. Never pass the draft to analysis.
-export async function privateChat({api, usePublishedNer=false, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
+export async function privateChat(options) {
+  const audit = {failure:'input_error'};
+  try {
+    return await processPrivateChat(audit, options);
+  } catch (error) {
+    const cancelled = options.run.controller.signal.aborted || error?.name === 'AbortError';
+    audit.word?.report(cancelled ? 'cancelled' : audit.failure);
+    throw error;
+  }
+}
+
+async function processPrivateChat(audit, {api, usePublishedNer=false, run, task, files, pinned, previousDeck, model, reasoning, routing, onRoute, localOnly=false, projectId, analyze, context='', protectedValues=[], onProtectedValues, parts, stage, connection, onConnectionChange, request = clientRequest(), poll = readPollingEvents}) {
   const {signal} = run.controller;
   if (pinned) {
     files = await pinned.open(signal);
@@ -132,6 +144,11 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
     const deck = await copyPowerPoint(edit, edit.updates, signal);
     return {text:'Перенёс оформление ' + (edit.headOnly?'заголовка':'текста') + ' на слайд ' + edit.index + '. Остальные слайды сохранены.',deck,unusedValues:[]};
   }
+  const reviewing=!edit && !deckPlan(task,[]) && files.some(file=>fileFormat(file)==='docx') && wantsReview(task);
+  if (reviewing) {
+    audit.word = wordReporter(api, 'review');
+    audit.word.report('started');
+  }
   if (!routing && (!model || model.startsWith('demo:'))) throw Error('Выберите рабочую модель для анализа в настройках диалога.');
   stage('1/3 · Проверяю приватное подключение');
   const project = projectId ? {project_id:projectId} : {};
@@ -144,7 +161,6 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
   const server = !!settings.connection;
   if (server && !connection) throw Error('Проверьте подключение для обезличивания перед отправкой.');
   if (!localOnly && !server && (!settings.localModel || !settings.localAddress)) throw Error('В подключениях не выбрана модель для приватных процессов.');
-  const reviewing=!edit && !deckPlan(task,[]) && files.some(file=>fileFormat(file)==='docx') && wantsReview(task);
   if(reviewing&&files.length!==1)throw Error('Для рецензирования оставьте прикреплённым один исходный DOCX.');
   const review=reviewing?await openReview(files[0],signal):null;
   const texts = edit ? [edit.text] : context.length ? ['Предыдущие сообщения\n', ...[context].flat()] : [];
@@ -228,16 +244,19 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
     run.id = null;
     return answer;
   }
+  audit.failure = 'analysis_error';
   const proposal=review ? await proposeReview(review,prepared,runModel,signal,stage) : null;
   const rawAnswer=proposal ? proposal.proof : await analyzeParts(prepared,runModel,signal,
     label=>stage('2/3 · '+(plan?'Презентация · ':'')+label+' · '+(routing?'Авто':model)));
   signal.throwIfAborted();
   const {text:answer, layouts} = plan ? deckAnswer(rawAnswer) : {text:rawAnswer};
   if (localOnly) stage('3/3 · Восстанавливаю данные в браузере');
+  audit.failure = 'restore_error';
   const result = localOnly ? {text:draft.restore(answer)}
     : await restorePrivate({draft, answer, settings, api, request, project, signal, stage});
   signal.throwIfAborted();
   if (review) {
+    audit.failure = 'build_error';
     stage('3/3 · Проверяю правки и собираю Word на устройстве');
     const {count,file,skipped}=await buildReview(review,proposal,draft,signal);
     const locations=[...new Set(skipped.filter(Boolean))];
@@ -247,7 +266,9 @@ export async function privateChat({api, usePublishedNer=false, run, task, files,
     const status=count?'В копии Word отмечено правок: '+count+'. Оригинал сохранён без изменений.':
       'Копия Word не создана. '+(skipped.length?'Не удалось безопасно применить замены.':'Модель не предложила замен.');
     result.text=[status,warning,draft.restore(proposal.summary)].filter(Boolean).join('\n\n');
-    if(file)result.review={file,count};
+    if(file)result.review={file,count,ref:audit.word.ref};
+    audit.word.report(file ? 'ready' : skipped.length ? 'all_skipped' : 'no_edits', count, skipped.length);
+    audit.word = null;
   } else if (edit) {
     stage('3/3 · Обновляю слайд ' + edit.index + ' на устройстве');
     result.deck = await copyPowerPoint(edit, edit.apply(answer,draft), signal);
