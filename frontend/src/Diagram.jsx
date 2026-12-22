@@ -1,6 +1,6 @@
 import React,{useId,useRef,useState} from 'react';
 import {Download,Minus,Plus,Scan,Trash2,Workflow} from 'lucide-react';
-import {drawio,height,layout,mermaid,nodeTypes,width} from './diagram-format.js';
+import {drawio,edgeLanes,height,layout,mermaid,nodeTypes,width} from './diagram-format.js';
 
 function saveFile(name,data){
   const link=document.createElement('a');
@@ -33,12 +33,12 @@ async function exportGraph(graph,svg,format){
   }finally{URL.revokeObjectURL(url);}
 }
 
-function Connector({a,b,label,marker,selected,select}){
+function Connector({a,b,label,marker,selected,select,lane,number}){
   const dx=b.x-a.x,dy=b.y-a.y,vertical=Math.abs(dy)*width>=Math.abs(dx)*height;
-  const x1=a.x+width/2+(vertical?0:Math.sign(dx)*width/2);
-  const y1=a.y+height/2+(vertical?Math.sign(dy)*height/2:0);
-  const x2=b.x+width/2-(vertical?0:Math.sign(dx)*width/2);
-  const y2=b.y+height/2-(vertical?Math.sign(dy)*height/2:0);
+  const x1=a.x+width/2+(vertical?lane*width:Math.sign(dx)*width/2);
+  const y1=a.y+height/2+(vertical?Math.sign(dy)*height/2:lane*height);
+  const x2=b.x+width/2+(vertical?lane*width:-Math.sign(dx)*width/2);
+  const y2=b.y+height/2+(vertical?-Math.sign(dy)*height/2:lane*height);
   const x=(x1+x2)/2,y=(y1+y2)/2;
   const path='M'+x1+' '+y1+' C'+(vertical?[x1,y,x2,y]:[x,y1,x,y2]).join(' ')+' '+x2+' '+y2;
   return <g onClick={select} className="dg-link">
@@ -46,7 +46,10 @@ function Connector({a,b,label,marker,selected,select}){
     <path d={path} fill="none" stroke="#71819c" strokeWidth="1.8" markerEnd={'url(#'+marker+')'}/>
     <path d={path} stroke="transparent" strokeWidth="16" fill="none"/>
     {selected&&<path data-selection="" d={path} stroke="#6b50ef" strokeWidth="3" fill="none"/>}
-    {label&&<text x={x} y={y+4} fontSize="12" fill="#394460" textAnchor="middle" stroke="white" strokeWidth="5"
+    {number?<g>
+      <circle cx={x} cy={y} r="10" fill={selected?'#5944c9':'#374a69'} stroke="white" strokeWidth="1.5"/>
+      <text x={x} y={y+3.5} fontSize="10" fontWeight="bold" fill="white" textAnchor="middle">{number}</text>
+    </g>:label&&<text x={x} y={y+4} fontSize="12" fill="#394460" textAnchor="middle" stroke="white" strokeWidth="5"
       paintOrder="stroke" strokeLinejoin="round">{label.length>22?[label.slice(0,20),label.slice(20)].map((s,i)=><tspan key={i} x={x} y={y-3+14*i}>{s}</tspan>):label}</text>}
   </g>;
 }
@@ -72,8 +75,12 @@ export default function Diagram({graph,onChange}){
   const current=layout(graph);
   const nodes=current.nodes.map(n=>offset?.id===n.id?{...n,...offset}:n);
   const map=new Map(nodes.map(n=>[n.id,n]));
-  const w=Math.max(...current.nodes.map(n=>n.x))+width+22;
-  const h=Math.max(...current.nodes.map(n=>n.y))+height+22;
+  const lanes=edgeLanes(graph.edges);
+  const numbered=graph.edges.length>10||lanes.some(Boolean);
+  const w=Math.max(numbered?380:0,Math.max(...current.nodes.map(n=>n.x))+width+22);
+  const bottom=Math.max(...current.nodes.map(n=>n.y))+height+22;
+  const cols=w>=730?2:1;
+  const h=bottom+(numbered?Math.ceil(graph.edges.length/cols)*26+26:0);
   const node=map.get(selection),edge=typeof selection==='number'?graph.edges[selection]:null;
   function change(next){onChange(JSON.stringify(next,null,2));}
   function update(patch){
@@ -130,7 +137,7 @@ export default function Diagram({graph,onChange}){
         onPointerMove={move} onPointerUp={finish} onPointerCancel={()=>{drag.current=null;setOffset(null);}}
         onClick={e=>{if(e.target===svg.current)select(null);}}>
         <defs><marker id={marker} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path fill="#71819c" d="M0 0 L10 5 L0 10 Z"/></marker></defs>
-        {graph.edges.map((e,i)=><Connector key={i} marker={marker} a={map.get(e.from)} b={map.get(e.to)} label={e.label}
+        {graph.edges.map((e,i)=><Connector key={i} marker={marker} lane={lanes[i]} number={numbered?i+1:null} a={map.get(e.from)} b={map.get(e.to)} label={e.label}
           selected={selection===i} select={()=>select(i)}/>)}
         {nodes.map(n=>{
           const [type,color]=nodeTypes[n.type];
@@ -142,6 +149,20 @@ export default function Diagram({graph,onChange}){
             <Caption text={n.label}/>
           </g>;
         })}
+        {numbered&&<g transform={'translate(0 '+bottom+')'}>
+          <rect x="8" width={w-16} height={h-bottom-8} fill="#f3f6fb" rx="14"/>
+          {graph.edges.map((e,i)=>{
+            const title=map.get(e.from).label+' → '+map.get(e.to).label;
+            const label=e.label||title;
+            return <g className="dg-link" key={i} onClick={()=>select(i)}
+              transform={'translate('+(30+i%cols*(w-20)/cols)+' '+(22+Math.floor(i/cols)*26)+')'}>
+              <title>{title}</title>
+              <circle r="10" fill={selection===i?'#5944c9':'#374a69'}/>
+              <text y="3.5" fontSize="10" fontWeight="bold" fill="white" textAnchor="middle">{i+1}</text>
+              <text x="16" y="4" fontSize="12" fill="#24324a">{label.length>40?label.slice(0,39)+'…':label}</text>
+            </g>;
+          })}
+        </g>}
       </svg>
     </div>
     <div className="dg-bar">

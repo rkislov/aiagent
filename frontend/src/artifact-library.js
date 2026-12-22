@@ -45,6 +45,9 @@ export function artifactIndex(messages, saved) {
     if(!byMessage.has(id))byMessage.set(id,[]);
     byMessage.get(id).push(item);
   }
+  // Show diagrams before incidental Markdown tables, preserving persisted source indices.
+  for(const rows of byMessage.values())
+    rows.sort((a,b)=>Number(b.kind==='diagram')-Number(a.kind==='diagram'));
   return {items,byMessage,compact};
 }
 

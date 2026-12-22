@@ -55,6 +55,21 @@ export function layout(graph,reset=false){
     return {...n,x:22+((span-layer.length)/2+layer.indexOf(n.id))*252,y:18+row*148};
   })};
 }
+// Keep parallel and return paths distinct, including on exported SVGs.
+export function edgeLanes(edges){
+  const groups=new Map(), lanes=[];
+  edges.forEach(({from,to},i)=>{
+    const pair=[from,to].sort().join(':');
+    if(!groups.has(pair))groups.set(pair,[]);
+    groups.get(pair).push(i);
+  });
+  for(const group of groups.values()){
+    const step=Math.min(.29,.76/Math.max(1,group.length-1));
+    group.forEach((i,j)=>{lanes[i]=(j-(group.length-1)/2)*step;});
+  }
+  return lanes;
+}
+
 function escapeXML(v){
   return v.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 }

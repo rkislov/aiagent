@@ -156,7 +156,9 @@ def test_diagram_versions_keep_coordinates_and_source(platform):
     _, mid = seed(platform)
     source = '{"nodes":[{"id":"a","label":"API","x":22,"y":18}],"edges":[]}'
     with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
-        created = client.post(PATH, json=draft(mid, kind='diagram', content=source))
+        assert client.post(PATH, json=draft(mid, kind='diagram', block_index=64, content=source)).status_code == 422
+        created = client.post(PATH, json=draft(mid, kind='diagram', block_index=22, content=source))
+        assert created.json()['block_index'] == 22
         assert created.status_code == 201, created.text
         item = PATH + '/' + created.json()['id']
         moved = source.replace('"x":22', '"x":84')

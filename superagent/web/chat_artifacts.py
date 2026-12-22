@@ -36,7 +36,7 @@ class Revision(StrictModel):
 class Create(Revision):
     message_id: PositiveId
     kind: ArtifactKind
-    block_index: int | None = Field(default=None, strict=True, ge=0, le=11)
+    block_index: int | None = Field(default=None, strict=True, ge=0, le=63)
 
 
 class Edit(Revision):

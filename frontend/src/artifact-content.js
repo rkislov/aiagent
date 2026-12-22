@@ -53,7 +53,7 @@ export function detectArtifacts(text) {
   if (!text || typeof text !== 'string' || text.length > ARTIFACT_MAX * 4) return [];
   const lines = text.split(/\r?\n/);
   const items = [];
-  for (let i=0; i<lines.length && items.length<12; i++) {
+  for (let i=0; i<lines.length && items.length<64; i++) {
     const start = fence(lines[i]);
     let content,kind,title;
     if (start) {

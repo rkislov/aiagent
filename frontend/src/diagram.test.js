@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DOMParser} from '@xmldom/xmldom';
-import {parseDiagram,layout,drawio,mermaid} from './diagram-format.js';
+import {parseDiagram,edgeLanes,layout,drawio,mermaid} from './diagram-format.js';
 import {detectArtifacts} from './artifact-content.js';
 import {artifactIndex} from './artifact-library.js';
 
@@ -50,4 +50,23 @@ test('export labels remain text, including XML and Mermaid syntax',()=>{
   assert.equal(xml.getElementsByTagName('mxCell')[2].getAttribute('value'),graph.nodes[0].label);
   assert.equal(xml.getElementsByTagName('mxCell')[4].getAttribute('source'),'n-a');
   assert.doesNotMatch(mermaid(graph),/<img|%%/);
+});
+
+test('both diagrams remain visible in table-heavy reports and saved versions keep their indices',()=>{
+  const text=[fenced('diagram'),...Array(20).fill('X | Y\n---|---\n1|2'),fenced('diagram')].join('\n\n');
+  const message={role:'assistant',messageId:12,text};
+  const items=artifactIndex([message],[]).byMessage.get(12);
+  assert.deepEqual(items.slice(0,2).map(row=>row.block_index),[0,21]);
+  const saved={id:'copy',kind:'diagram',message_id:12,block_index:21};
+  const next=artifactIndex([message],[saved]).byMessage.get(12);
+  assert.deepEqual(next.slice(0,2).map(row=>row.key),['copy','12-0']);
+  assert.equal(next.length,22);
+  assert.equal(detectArtifacts(Array(100).fill(fenced('diagram')).join('\n')).length,64);
+});
+
+test('return arrows and retries use their own lanes',()=>{
+  const lanes=edgeLanes([link,{from:'b',to:'a'},link,{from:'a',to:'c'}]);
+  assert.equal(new Set(lanes.slice(0,3)).size,3);
+  assert.equal(lanes[3],0);
+  assert.ok(lanes.every(x=>Math.abs(x)<.5));
 });
