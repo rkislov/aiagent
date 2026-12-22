@@ -208,8 +208,12 @@ async function processPrivateChat(audit, {api, usePublishedNer=false, run, task,
   const ner = usePublishedNer ? nerWeights(release) : undefined;
   const name = 'aiagent NER' + (release?.weights ? ' v'+release.revision : '');
   const redactor = localOnly ? name : name + ' + ' + (settings.model || settings.localModel || 'браузер');
+  const scheme = !review && !edit && !plan && /(?:нарисуй|построй|покажи|создай|сделай|составь|подготовь).{0,55}(?:схему|схемы)/iu.test(task)
+    ? 'Для интерактивной схемы верни блок кода с меткой ```diagram и закрывающей строкой ```. Формат JSON '
+      + '{"title":"Схема","nodes":[{"id":"a","label":"Клиент"},{"id":"b","label":"Сервис"}],"edges":[{"from":"a","to":"b","label":"Запрос"}]}. '
+      + 'До 40 узлов и 80 связей, короткие подписи, id вида n1. Сохраняй метки обезличивания.\n' : '';
   const prepared = await prepareParts({
-    request,settings,ner,task,fields:texts,review:!!review,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? deckInstruction(plan),
+    request,settings,ner,task,fields:texts,review:!!review,links,protectedValues,localOnly,detect,signal,output:edit?.instruction ?? (scheme || deckInstruction(plan)),
     progress:label => stage('1/3 · Обезличивание · ' + redactor + ' · ' + label),
   });
   const {draft}=prepared;

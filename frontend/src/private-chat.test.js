@@ -382,3 +382,14 @@ test('subsequent temporary turns keep the previously detected data and Word link
     analyze:async text=>{masked=text;return 'Ответ';}});
   assert.doesNotMatch(masked,/Сапфир|private\.example/);
 });
+
+test('private diagram request uses masked content without server artifacts', async () => {
+  const {args,calls}=setup();
+  args.task='Построй схему доставки письма на ivan@example.org';
+  args.files=[new File(['Кому ivan@example.org'], 'secret.txt')];
+  const result=await privateChat(args);
+  assert.deepEqual(calls.map(c=>c.path),['/privacy/runs']);
+  assert.match(calls[0].message,/```diagram/);
+  assert.doesNotMatch(calls[0].message,/ivan@|secret/);
+  assert.match(result.text,/ivan@example.org/);
+});

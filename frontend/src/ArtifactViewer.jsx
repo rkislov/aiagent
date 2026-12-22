@@ -2,6 +2,8 @@ import React, {useMemo, useState} from 'react';
 import {ArrowDown, ArrowUp, ArrowUpDown, ChartColumn, ChartLine, ChartPie, ChevronLeft,
   ChevronRight, Download, Search, ShieldCheck, Table2} from 'lucide-react';
 import Markdown from './Markdown';
+import Diagram from './Diagram';
+import {parseDiagram} from './diagram-format.js';
 import {ARTIFACT_MAX, numeric, parseChart, parseTable, safeCSV, slidePages, tableRows} from './artifact-content';
 
 const shapes = [['bar','Столбцы',ChartColumn],['line','Линия',ChartLine],['pie','Круг',ChartPie]];
@@ -183,10 +185,11 @@ function staticHTML(source) {
   return clean(template.content.childNodes,0);
 }
 
-function preview(kind,content,onShape) {
+function preview(kind,content,onShape,onDiagram) {
   if (!content.trim()) return <small>Здесь появится результат.</small>;
   if (content.length>ARTIFACT_MAX) throw Error('Текст слишком большой для просмотра.');
   switch(kind) {
+    case 'diagram': return <Diagram graph={parseDiagram(content)} onChange={onDiagram}/>;
     case 'table': return <Table {...parseTable(content)}/>;
     case 'chart': {
       const chart=parseChart(content);
@@ -202,12 +205,12 @@ function preview(kind,content,onShape) {
   }
 }
 
-export function ArtifactViewer({kind,content,onShape}) {
+export function ArtifactViewer({kind,content,onShape,onDiagram}) {
   const view=useMemo(()=>{
-    try {return preview(kind,content,onShape);}
+    try {return preview(kind,content,onShape,onDiagram);}
     catch(error) {return <p role="alert">{error.message}</p>;}
-  },[kind,content,onShape]);
-  return <div key={content} className="artifact-viewer">{view}</div>;
+  },[kind,content,onShape,onDiagram]);
+  return <div key={kind==='diagram'?kind:content} className="artifact-viewer">{view}</div>;
 }
 
 export default ArtifactViewer;

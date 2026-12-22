@@ -1,11 +1,13 @@
+import {parseDiagram} from './diagram-format.js';
+
 export const ARTIFACT_NAMES = Object.freeze({
-  markdown:'Документ', table:'Таблица', chart:'Диаграмма', html:'HTML', code:'Код', presentation:'Презентация',
+  markdown:'Документ', table:'Таблица', chart:'Диаграмма', diagram:'Схема', html:'HTML', code:'Код', presentation:'Презентация',
 });
 export const ARTIFACT_MAX = 100000;
 
 const kinds = new Map([
   ['md','markdown'],['markdown','markdown'],['table','table'],['csv','table'],['tsv','table'],
-  ['html','html'],['chart','chart'],['presentation','presentation'],['slides','presentation'],
+  ['html','html'],['chart','chart'],['diagram','diagram'],['presentation','presentation'],['slides','presentation'],
 ]);
 
 function fence(line) {
@@ -59,11 +61,17 @@ export function detectArtifacts(text) {
       while (i<lines.length && !closes(lines[i],start[1])) i++;
       if (i===lines.length) break; // An unfinished streaming response is not a result yet.
       const lang = start[2].trim().split(/\s+/,1)[0].toLowerCase();
-      if (!lang) continue;
       kind = kinds.get(lang) || 'code';
       content = lines.slice(first,i).join('\n');
       if (kind==='code' && lang!=='code') title = 'Код · '+lang;
-      if (lang==='json' || kind==='chart') {
+      if(kind==='diagram'||lang==='json'||!lang){
+        try {
+          title=parseDiagram(content).title;
+          kind='diagram';
+        } catch { /* Invalid diagrams can still be corrected in the source editor. */ }
+      }
+      if(!lang&&kind!=='diagram')continue;
+      if ((lang==='json' && kind!=='diagram') || kind==='chart') {
         try {
           const chart = parseChart(content);
           kind = 'chart';

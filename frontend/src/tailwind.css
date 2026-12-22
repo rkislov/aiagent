@@ -18,6 +18,7 @@
 @import "./word-editor.css";
 @import "./branch-tree.css";
 @import "./artifact-viewer.css";
+@import "./diagram.css";
 @import "./artifact-panel.css";
 @import "./auto-model-settings.css";
 @import "./auto-routing.css";

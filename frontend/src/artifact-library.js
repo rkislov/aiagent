@@ -55,7 +55,7 @@ export function artifactTask(request,content) {
 
 export function sourceFileName(title,kind) {
   // HTML and program text always download as inert source.
-  const ext = ({markdown:'md',presentation:'md',chart:'json'})[kind]||'txt';
+  const ext = ({markdown:'md',presentation:'md',chart:'json',diagram:'json'})[kind]||'txt';
   const base = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
   return (base||'artifact')+'.'+ext;
 }

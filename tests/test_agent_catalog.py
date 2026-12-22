@@ -30,7 +30,7 @@ def test_catalog_creates_private_copies_and_reuses_sample_files(platform):
         login(alice, 'alice', 'alice-long-password')
         login(bob, 'bobby', 'bobby-long-password')
         catalog = alice.get('/api/agent-templates').json()
-        assert len(catalog) == 19
+        assert len(catalog) == 21
         model = {'model': 'ollama:qwen3:8b'}
         for template in catalog:
             response = alice.post('/api/agent-templates/' + template['id'] + '/install', json=model)
@@ -59,9 +59,9 @@ def test_catalog_creates_private_copies_and_reuses_sample_files(platform):
 def test_engineering_catalog_loads_matching_skills_and_trial_materials(platform):
     assert set(ENGINEERING_GUIDES) == {
         'software_tester', 'software_developer', 'devops_engineer', 'devsecops_engineer',
-        'technical_writer', 'standards_controller',
+        'technical_writer', 'standards_controller', 'system_architect', 'system_analyst',
     }
-    assert len({name for group in ENGINEERING_GUIDES.values() for name in group}) == 20
+    assert len({name for group in ENGINEERING_GUIDES.values() for name in group}) == 37
     with TestClient(create_app(platform, authentication=False), base_url='https://localhost') as web:
         catalog = {item['id']: item for item in web.get('/api/agent-templates').json()}
         for key, guides in ENGINEERING_GUIDES.items():

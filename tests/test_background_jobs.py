@@ -228,7 +228,8 @@ def test_boot_starts_only_pending_job_and_cleans_payload(platform,monkeypatch):
         assert db.execute('select request from chat_jobs').fetchone()[0] is None
 
 
-def test_artifact_format_and_revision_use_distinct_prompts(platform,monkeypatch):
+@pytest.mark.parametrize('kind, fence', [('presentation', 'slides'), ('diagram', 'diagram')])
+def test_artifact_format_and_revision_use_distinct_prompts(platform,monkeypatch,kind,fence):
     calls=[]
     class Model:
         def chat(self,messages,tools):
@@ -237,12 +238,12 @@ def test_artifact_format_and_revision_use_distinct_prompts(platform,monkeypatch)
     monkeypatch.setattr('superagent.core.agent_loop.make_provider',lambda *_:Model())
     with web(platform) as client:
         for index in range(2):
-            run=launch(client,artifact_kind='presentation',editor_rewrite=bool(index))
+            run=launch(client,artifact_kind=kind,editor_rewrite=bool(index))
             reply=result(client,run)['events'][-1]
-            assert reply['type']=='done' and reply['artifact_kind']=='presentation'
+            assert reply['type']=='done' and reply['artifact_kind']==kind
             saved=client.get('/api/conversations/'+reply['session_id']).json()[-1]
-            assert saved['_artifact_kind']=='presentation'
-        assert '```slides' in calls[0][0]
+            assert saved['_artifact_kind']==kind
+        assert '```'+fence in calls[0][0]
         assert 'полный новый исходник' in calls[1][0] and calls[1][1]==[]
         assert 'одним абзацем' not in calls[1][0]
         for extra in ({'word_report':True},{'conversation':False},{'transport':'stream'},{'artifact_kind':'script'}):

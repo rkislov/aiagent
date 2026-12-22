@@ -150,3 +150,18 @@ def test_artifacts_belong_to_authenticated_workspace(platform, monkeypatch):
         assert client.get(PATH).json() == []
         assert client.get(PATH + '/' + key).status_code == 404
         assert client.request('DELETE', PATH + '/' + key + '?base_version=1', json={}).status_code == 404
+
+
+def test_diagram_versions_keep_coordinates_and_source(platform):
+    _, mid = seed(platform)
+    source = '{"nodes":[{"id":"a","label":"API","x":22,"y":18}],"edges":[]}'
+    with TestClient(create_app(platform, authentication=False), base_url='http://localhost') as client:
+        created = client.post(PATH, json=draft(mid, kind='diagram', content=source))
+        assert created.status_code == 201, created.text
+        item = PATH + '/' + created.json()['id']
+        moved = source.replace('"x":22', '"x":84')
+        updated = client.put(item, json=dict(title='Схема', content=moved, base_version=1))
+        assert updated.json()['version'] == 2
+        assert client.get(item).json()['content'] == moved
+        assert client.get(item + '?version=1').json()['content'] == source
+        assert client.get(PATH).json()[0]['kind'] == 'diagram'

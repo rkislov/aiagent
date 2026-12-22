@@ -1,9 +1,19 @@
 """Output contracts for the web chat's inert, editable results."""
 from typing import Literal
 
-ArtifactKind = Literal['markdown', 'table', 'chart', 'html', 'code', 'presentation']
+ArtifactKind = Literal['markdown', 'table', 'chart', 'diagram', 'html', 'code', 'presentation']
+
+DIAGRAM_FORMAT = (
+    'Схема в виде JSON. Пример '
+    '{"title":"Поток данных","nodes":[{"id":"ui","label":"Браузер","type":"client"},'
+    '{"id":"api","label":"API","type":"service"}],"edges":[{"from":"ui","to":"api","label":"HTTPS"}]}. '
+    'От 1 до 40 узлов, до 80 направленных связей. ID уникальны, латиница, цифры, дефис или подчёркивание. '
+    'Типы узлов client, service, store, artifact, external, person, decision. Подпись узла до 60 символов, связи до 40. '
+    'Связи только между разными существующими узлами. Координаты x и y необязательны, сохраняй их при правках.'
+)
 
 _FORMATS = {
+    'diagram': ('diagram', DIAGRAM_FORMAT),
     'markdown': ('markdown', 'Документ Markdown с заголовком.'),
     'table': ('table', 'Таблица Markdown с заголовками и строкой разделителей. '
               'В числовых столбцах оставь только числа, единицы измерения вынеси в заголовок.'),

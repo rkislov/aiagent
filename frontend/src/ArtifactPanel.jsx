@@ -178,7 +178,7 @@ export default function ArtifactPanel({api,library,initial,open,onClose,editorGu
           onChange={e=>setBody(e.target.value)} />
         <small>{visibleText.length.toLocaleString('ru')} / 100 000{!title.trim()?' · Введите название':''}</small>
       </div>:<div className="art-content" key={base.version+'-'+!!proposal}>
-        <ArtifactViewer kind={kind} content={visibleText} onShape={kind==='chart'&&!disabled?changeShape:undefined}/>
+        <ArtifactViewer onDiagram={kind==='diagram'&&!disabled?setBody:undefined} kind={kind} content={visibleText} onShape={kind==='chart'&&!disabled?changeShape:undefined}/>
       </div>}
       {proposal?<footer className="art-proposal">
         <span>Предложение агента</span>

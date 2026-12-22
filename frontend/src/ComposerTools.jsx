@@ -43,7 +43,7 @@ export default function ComposerTools({disabled, privateMode, allowTeam, web, we
         </button>
         {chooseFormat && <button type="button" role="menuitem" tabIndex={-1} aria-label="Создать артефакт"
           onClick={()=>setFormats(true)}>
-          <Layers size={17}/><span>Создать артефакт<small>Таблица, диаграмма, слайды…</small></span><ChevronRight size={15}/>
+          <Layers size={17}/><span>Создать артефакт<small>Схема, таблица, слайды…</small></span><ChevronRight size={15}/>
         </button>}
         {!privateMode && <>
           <div role="separator"/>
