@@ -12,7 +12,7 @@
 <meta property="og:image" content="https://rkislov.github.io/aiagent/img/annotations.png">
 <link rel="icon" href="favicon.svg">
 <link rel="stylesheet" href="style.css?v=architecture1">
-<script defer src="app.js"></script>
+<script defer src="app.js?v=ner1"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -38,7 +38,7 @@
 <div class="cta"><a class="button purple" href="#install">Установить aiagent <svg><use href="#arrow"/></svg></a><a class="button ghost" href="#screens">Посмотреть интерфейс</a></div>
 </div>
 <div class="demo">
-<div class="demoHeader"><svg><use href="#shield"/></svg> Пример обезличивания <span>aiagent NER</span></div>
+<div class="demoHeader"><svg><use href="#shield"/></svg> Пример обезличивания <span>NER в браузере</span></div>
 <div class="paper">
 <div class="file"><svg><use href="#file"/></svg><span id="filename">Договор поставки.docx</span><span id="step">01 / 03</span></div>
 <div id="example" aria-live="polite">
@@ -47,19 +47,19 @@
 <p>Представитель заказчика <mark class="blue">Вера Лесина</mark> принимает товар по адресу <mark class="mint">ул. Лесная, д. 5</mark>.</p>
 </div>
 </div>
-<div id="stages" class="tabs" role="group" aria-label="Этапы обработки"><button aria-pressed="true">Оригинал</button><button aria-pressed="false">Что видит ИИ</button><button aria-pressed="false">Ответ</button></div>
-<div id="hint">Выберите «Что видит ИИ», чтобы увидеть замены</div>
+<div id="stages" class="tabs" role="group" aria-label="Этапы обработки"><button aria-pressed="true">Оригинал</button><button aria-pressed="false">Для анализа</button><button aria-pressed="false">Ответ</button></div>
+<div id="hint">aiagent NER ищет имена и реквизиты в браузере</div>
 </div>
 </section></div>
 <section class="wrap section" id="privacy">
 <div class="label">01 &nbsp; / &nbsp; Приватность</div>
 <h2>Кому доступен исходный текст?</h2>
-<p class="lead">В приватном чате есть два режима. До отправки выберите подходящий для своего документа или задайте обязательную политику для команды.</p>
+<p class="lead">aiagent NER работает в браузере. Перед анализом браузер заменяет найденные имена, адреса и реквизиты метками. Выберите, кому разрешена разметка оригинала.</p>
 <div class="pair">
 <article><svg><use href="#lock"/></svg><h3>Обезличивание</h3><p>Доверенная модель получает оригинал. Браузер объединяет её разметку с подсказками aiagent NER и правилами для телефонов, почты и реквизитов.</p>
 <p>Модель анализа получает текст с метками. После анализа доверенная модель помогает вернуть значения, а браузер проверяет подстановку.</p>
 <strong>Автоматическая разметка может пропустить данные. Серверный провайдер разметки видит исходный текст.</strong></article>
-<article><svg><use href="#server"/></svg><h3>Только локально</h3><p>Браузер применяет правила и aiagent NER. Задание получает доверенная локальная модель, подключённая к вашему серверу aiagent.</p>
+<article><svg><use href="#server"/></svg><h3>Только локально</h3><p>Разметка и восстановление проходят в браузере. Доверенная локальная модель анализа получает текст с метками вместо найденных значений.</p>
 <p>Если доступной локальной модели нет, запрос останавливается. Автоматический выбор и резервная модель подчиняются политике приватности.</p>
 <strong>Для внутреннего контура проверьте, где размещены сервер, модели и их подключения.</strong></article>
 </div>
@@ -88,14 +88,14 @@
 <div class="arch-band"><section class="wrap section" id="architecture">
 <div class="label">04 &nbsp; / &nbsp; Архитектура</div>
 <h2>Как работает aiagent</h2>
-<p class="lead">Проследите путь запроса от браузера до модели. Выберите одну из восьми схем и нажмите на стрелку, чтобы увидеть, где в коде происходит этот шаг.</p>
+<p class="lead">Проследите путь запроса от браузера до модели. Выберите одну из девяти схем и нажмите на стрелку, чтобы увидеть, где в коде происходит этот шаг.</p>
 <iframe id="diagrams" src="architecture/?gallery" loading="lazy" title="Интерактивные схемы архитектуры aiagent" height="760"></iframe>
 <div class="cta">
 <a class="button purple" href="architecture/">Техническая документация <svg><use href="#arrow"/></svg></a>
 <a class="button ghost" href="architecture/#api">Каталог API</a>
 <a class="button ghost" href="architecture/aiagent-technical-fa23159.zip" download>Скачать архив</a>
 </div>
-<small>Выпуск 0.8.0 · 22 декабря 2026 года. Восьмая схема показывает предложения по развитию.</small>
+<small>Выпуск 0.8.0 · 22 декабря 2026 года. Последняя схема показывает предложения по развитию.</small>
 </section></div>
 <section class="wrap" id="install">
 <div class="install"><div class="label">05 &nbsp; / &nbsp; Начать работу</div><h2>Запустите aiagent на своём сервере</h2>
