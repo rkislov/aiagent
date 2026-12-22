@@ -67,3 +67,5 @@ pre{color:#111;background:#fff}
 .gallery .dg .dg-stage{max-height:540px}
 .gallery .chapter{display:inline-block;margin:12px 4px 0;font-weight:600;font-size:15px}
 @media(max-width:850px){.gallery .dg-stage>svg{min-width:0}.gallery .tools>select{width:100%;font-size:14px}}
+.ner-note{margin:0 0 12px;padding:12px 16px;border-radius:12px;background:#edf8f5;color:#16483e;font-size:14px}
+.ner-note small{display:block;color:#365e56;margin-top:3px}

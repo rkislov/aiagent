@@ -25,13 +25,18 @@ function Editor({name, chooser}) {
       <button onClick={()=>save(name,graph)}>Скачать JSON</button>
       <button onClick={()=>{setGraph(graphs[name]);reset(version+1)}}>Сбросить</button>
     </div>
+    {name.startsWith('private')&&<div className="ner-note">
+      <strong>aiagent NER работает в браузере.</strong> Модель анализа получает текст с метками вместо найденных данных.
+      {name==='private_trusted'?' Доверенная модель разметки получает исходный текст.':' Браузер сам возвращает исходные значения в ответ.'}
+      <small>Проверьте разметку. Автоматический поиск может пропустить данные.</small>
+    </div>}
     <Diagram key={version} graph={graph} onChange={s=>setGraph(JSON.parse(s))}/>
     <p className="tip">Выберите стрелку для пояснения. Узлы можно перемещать. Скачайте JSON, чтобы сохранить правки.</p>
   </section>
 }
 
 function Gallery() {
-  const [name,choose] = useState('runtime')
+  const [name,choose] = useState('private')
   const chapter = chapters.find(p=>p.parts.includes(name))
   useEffect(()=>{
     if (window.parent === window) return

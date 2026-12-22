@@ -1,79 +1,79 @@
 {
-  "title": "04 · Обезличивание и восстановление",
+  "title": "04а · Только локально — NER в браузере",
   "nodes": [
     {
       "id": "n0",
+      "label": "Документ и вопрос",
       "type": "client",
-      "label": "Документ в браузере",
       "x": 24,
       "y": 22
     },
     {
       "id": "n1",
-      "type": "service",
-      "label": "Разметка и замены",
-      "x": 340,
+      "label": "aiagent NER и правила в браузере",
+      "type": "client",
+      "x": 374,
       "y": 22
     },
     {
       "id": "n2",
-      "type": "service",
-      "label": "API приватных задач",
-      "x": 656,
+      "label": "Браузер заменяет найденные данные метками",
+      "type": "client",
+      "x": 724,
       "y": 22
     },
     {
       "id": "n3",
-      "type": "external",
-      "label": "Модель анализа",
-      "x": 656,
-      "y": 190
+      "label": "Локальная модель анализа",
+      "type": "service",
+      "x": 724,
+      "y": 187
     },
     {
       "id": "n4",
-      "type": "service",
-      "label": "Проверка и подстановка",
-      "x": 340,
-      "y": 190
+      "label": "Браузер возвращает значения по меткам",
+      "type": "client",
+      "x": 374,
+      "y": 187
     },
     {
       "id": "n5",
+      "label": "Ответ с исходными значениями",
       "type": "artifact",
-      "label": "Результат в браузере",
       "x": 24,
-      "y": 190
+      "y": 187
     }
   ],
   "edges": [
     {
       "from": "n0",
       "to": "n1",
-      "label": "Текст и задача",
-      "evidence": "frontend/src/private-chat.js:215 · await prepareParts("
+      "label": "Исходный текст",
+      "evidence": "extensions/desktop-client/src/privacy.mjs:112 · detectPrivateEntities(field, ner)"
     },
     {
       "from": "n1",
       "to": "n2",
-      "label": "Метки",
-      "evidence": "frontend/src/private-chat.js:231 · api('/privacy/runs'"
+      "label": "Найденные данные",
+      "evidence": "frontend/src/private-chunks.js:175 · ensureHidden(part.value,lookup)"
     },
     {
       "from": "n2",
       "to": "n3",
-      "label": "Без инструментов",
-      "evidence": "superagent/core/agent_loop.py:117 · model_events(provider, messages, [],"
+      "label": "Текст с метками",
+      "evidence": "frontend/src/private-chat.js:231 · localOnly?{local_only:true}"
     },
     {
       "from": "n3",
       "to": "n4",
-      "label": "Ответ",
-      "evidence": "frontend/src/private-chat.js:260 · await restorePrivate("
+      "label": "Ответ с метками",
+      "evidence": "frontend/src/private-chat.js:259 · const result = localOnly ? {text:draft.restore(answer)}"
     },
     {
       "from": "n4",
       "to": "n5",
-      "label": "Сверка",
-      "evidence": "frontend/src/private-restore.js:75 · restored?.text !== draft.restore("
+      "label": "Подстановка",
+      "evidence": "frontend/src/private-chat.js:257 · if (localOnly) stage("
     }
   ]
 }

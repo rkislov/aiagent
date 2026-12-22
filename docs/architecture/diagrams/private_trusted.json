@@ -1,0 +1,124 @@
+{
+  "title": "04б · Обезличивание — NER и доверенная модель",
+  "nodes": [
+    {
+      "id": "n0",
+      "label": "Документ и вопрос",
+      "type": "client",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "label": "aiagent NER и правила в браузере",
+      "type": "client",
+      "x": 374,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "label": "Браузер объединяет разметку и ставит метки",
+      "type": "client",
+      "x": 374,
+      "y": 187
+    },
+    {
+      "id": "n3",
+      "label": "Доверенная модель разметки",
+      "type": "external",
+      "x": 24,
+      "y": 187
+    },
+    {
+      "id": "n4",
+      "label": "Модель анализа",
+      "type": "external",
+      "x": 724,
+      "y": 49
+    },
+    {
+      "id": "n5",
+      "label": "Та же доверенная модель возвращает значения",
+      "type": "external",
+      "x": 724,
+      "y": 352
+    },
+    {
+      "id": "n6",
+      "label": "Браузер проверяет подстановку",
+      "type": "client",
+      "x": 374,
+      "y": 352
+    },
+    {
+      "id": "n7",
+      "label": "Ответ с исходными значениями",
+      "type": "artifact",
+      "x": 24,
+      "y": 352
+    },
+    {
+      "id": "n8",
+      "label": "Браузер готовит блоки для возврата значений",
+      "type": "client",
+      "x": 724,
+      "y": 187
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Исходный текст",
+      "evidence": "extensions/desktop-client/src/privacy.mjs:112 · detectPrivateEntities(field, ner)"
+    },
+    {
+      "from": "n0",
+      "to": "n3",
+      "label": "Исходный текст",
+      "evidence": "frontend/src/private-chat.js:200 · api('/privacy/redact'"
+    },
+    {
+      "from": "n3",
+      "to": "n2",
+      "label": "Разметка",
+      "evidence": "frontend/src/private-chat.js:204 · return data.entities"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Найденные данные",
+      "evidence": "frontend/src/private-chunks.js:175 · ensureHidden(part.value,lookup)"
+    },
+    {
+      "from": "n2",
+      "to": "n4",
+      "label": "Текст с метками",
+      "evidence": "frontend/src/private-chat.js:231 · api('/privacy/runs'"
+    },
+    {
+      "from": "n4",
+      "to": "n8",
+      "label": "Ответ с метками",
+      "evidence": "frontend/src/private-restore.js:6 · restorationBlocks(answer, entries)"
+    },
+    {
+      "from": "n8",
+      "to": "n5",
+      "label": "Блок и его замены",
+      "evidence": "frontend/src/private-restore.js:64 · ...block}"
+    },
+    {
+      "from": "n5",
+      "to": "n6",
+      "label": "Подстановка",
+      "evidence": "frontend/src/private-restore.js:75 · restored?.text !== draft.restore("
+    },
+    {
+      "from": "n6",
+      "to": "n7",
+      "label": "Сверка",
+      "evidence": "frontend/src/private-restore.js:86 · text !== draft.restore(answer)"
+    }
+  ]
+}
