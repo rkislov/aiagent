@@ -11,7 +11,7 @@
 <meta property="og:description" content="Посмотрите, какие данные получает модель, как восстановить ответ и настроить обработку внутри организации.">
 <meta property="og:image" content="https://rkislov.github.io/aiagent/img/annotations.png">
 <link rel="icon" href="favicon.svg">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=architecture1">
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -26,7 +26,7 @@
 </defs></svg>
 <header><div class="wrap bar">
 <a class="brand" href="#top"><img src="favicon.svg" width="36" height="36" alt="">aiagent</a>
-<button id="menu" aria-controls="nav" aria-expanded="false">Разделы ⌄</button><nav id="nav" aria-label="По сайту"><a href="#privacy">Приватность</a><a href="#screens">Интерфейс</a><a href="#features">Возможности</a><a href="https://ai.kislovs.ru/static/guide.html">Справка <svg><use href="#out"/></svg></a></nav>
+<button id="menu" aria-controls="nav" aria-expanded="false">Разделы ⌄</button><nav id="nav" aria-label="По сайту"><a href="#privacy">Приватность</a><a href="#screens">Интерфейс</a><a href="#features">Возможности</a><a href="#architecture">Схемы</a><a href="https://ai.kislovs.ru/static/guide.html">Справка <svg><use href="#out"/></svg></a></nav>
 <a class="button dark" href="https://github.com/rkislov/aiagent">GitHub <svg><use href="#out"/></svg></a>
 </div></header>
 <main id="top">
@@ -85,8 +85,20 @@
 <div id="catalog"></div>
 <noscript><a href="https://ai.kislovs.ru/static/guide.html">Открыть полный каталог в справке</a></noscript>
 </section>
+<div class="arch-band"><section class="wrap section" id="architecture">
+<div class="label">04 &nbsp; / &nbsp; Архитектура</div>
+<h2>Как работает aiagent</h2>
+<p class="lead">Проследите путь запроса от браузера до модели. Выберите одну из восьми схем и нажмите на стрелку, чтобы увидеть, где в коде происходит этот шаг.</p>
+<iframe id="diagrams" src="architecture/?gallery" loading="lazy" title="Интерактивные схемы архитектуры aiagent" height="760"></iframe>
+<div class="cta">
+<a class="button purple" href="architecture/">Техническая документация <svg><use href="#arrow"/></svg></a>
+<a class="button ghost" href="architecture/#api">Каталог API</a>
+<a class="button ghost" href="architecture/aiagent-technical-fa23159.zip" download>Скачать архив</a>
+</div>
+<small>Выпуск 0.8.0 · 22 декабря 2026 года. Восьмая схема показывает предложения по развитию.</small>
+</section></div>
 <section class="wrap" id="install">
-<div class="install"><div class="label">04 &nbsp; / &nbsp; Начать работу</div><h2>Запустите aiagent на своём сервере</h2>
+<div class="install"><div class="label">05 &nbsp; / &nbsp; Начать работу</div><h2>Запустите aiagent на своём сервере</h2>
 <p>Скачайте архив релиза, распакуйте и запустите установщик в каталоге проекта. Для macOS или Linux нужны Bash и Python 3.11+. Перед работой с документами настройте доверенные модели.</p>
 <div class="cta"><a class="button white" href="https://github.com/rkislov/aiagent/releases/latest">Скачать релиз <svg><use href="#out"/></svg></a><a class="button outline" href="https://ai.kislovs.ru/static/guide.html#install">Инструкция по установке</a></div>
 <small>Новые функции действующего сервера могут появиться в следующем релизе.</small></div>
@@ -94,4 +106,13 @@
 </main>
 <footer class="wrap"><a class="brand" href="#top"><img src="favicon.svg" width="30" height="30" alt="">aiagent</a><span>Роман Кислов · Apache 2.0</span><a href="https://github.com/rkislov/aiagent/issues">Сообщить об ошибке ↗</a></footer>
 <dialog id="zoom"><button aria-label="Закрыть" autofocus>×</button><img alt=""></dialog>
+<script>
+const diagramsFrame = document.getElementById('diagrams');
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || event.source !== diagramsFrame.contentWindow ||
+      event.data?.type !== 'diagram-height') return;
+  const height = event.data.height;
+  if (Number.isInteger(height) && height > 0 && height < 1800) diagramsFrame.height = height + 2;
+});
+</script>
 </body></html>

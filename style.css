@@ -25,3 +25,10 @@ figure{min-width:0}#enlarge{display:block;position:relative;width:100%;aspect-ra
 #menu{display:none}
 @media(max-width:860px){#menu{display:block;font-weight:550;font-size:14px;padding:4px}#menu[aria-expanded=true]+nav{display:grid;position:absolute;top:64px;left:0;right:0;background:#fff;padding:22px 5%;box-shadow:0 12px 25px #21125618}}
 @media(max-width:365px){.dark{padding:9px;font-size:13px}.bar{gap:4px}.brand{font-size:19px}}
+
+.arch-band{background:var(--light);margin-bottom:76px}
+#diagrams{display:block;width:100%;max-width:1020px;border:0;margin:20px auto 0}
+#architecture small{display:block;color:var(--muted);margin-top:20px}
+#architecture .cta{margin-top:22px}
+@media(max-width:950px) and (min-width:861px){nav{gap:14px;font-size:14px}}
+@media(max-width:620px){.arch-band{margin-bottom:44px}}
