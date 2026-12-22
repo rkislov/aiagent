@@ -1,0 +1,79 @@
+{
+  "title": "04 · Обезличивание и восстановление",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "client",
+      "label": "Документ в браузере",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "service",
+      "label": "Разметка и замены",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "service",
+      "label": "API приватных задач",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "external",
+      "label": "Модель анализа",
+      "x": 656,
+      "y": 190
+    },
+    {
+      "id": "n4",
+      "type": "service",
+      "label": "Проверка и подстановка",
+      "x": 340,
+      "y": 190
+    },
+    {
+      "id": "n5",
+      "type": "artifact",
+      "label": "Результат в браузере",
+      "x": 24,
+      "y": 190
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Текст и задача",
+      "evidence": "frontend/src/private-chat.js:215 · await prepareParts("
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Метки",
+      "evidence": "frontend/src/private-chat.js:231 · api('/privacy/runs'"
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "Без инструментов",
+      "evidence": "superagent/core/agent_loop.py:117 · model_events(provider, messages, [],"
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": "Ответ",
+      "evidence": "frontend/src/private-chat.js:260 · await restorePrivate("
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": "Сверка",
+      "evidence": "frontend/src/private-restore.js:75 · restored?.text !== draft.restore("
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "title": "02 · Выбор рабочего пространства",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "client",
+      "label": "Браузер",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "service",
+      "label": "Обработка запроса",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "service",
+      "label": "Auth",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "service",
+      "label": "Platform пользователя",
+      "x": 340,
+      "y": 206
+    },
+    {
+      "id": "n4",
+      "type": "store",
+      "label": "Реестр агентов",
+      "x": 24,
+      "y": 390
+    },
+    {
+      "id": "n5",
+      "type": "service",
+      "label": "AgentRunner",
+      "x": 656,
+      "y": 390
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Запрос",
+      "evidence": "superagent/web/app.py:426 · def local_only("
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Сеанс",
+      "evidence": "superagent/auth.py:345 · def require_session("
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "ID пользователя",
+      "evidence": "superagent/auth.py:295 · def service(self, user)"
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": "Загрузка",
+      "evidence": "superagent/service.py:22 · self.registry = Registry("
+    },
+    {
+      "from": "n3",
+      "to": "n5",
+      "label": "Создание",
+      "evidence": "superagent/service.py:25 · self.runner = AgentRunner("
+    }
+  ]
+}

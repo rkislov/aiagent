@@ -1,0 +1,85 @@
+{
+  "title": "03 · Делегирование в обычном чате",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "service",
+      "label": "Координатор",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "service",
+      "label": "План поручений",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "person",
+      "label": "Пользователь",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "service",
+      "label": "Группа помощников",
+      "x": 656,
+      "y": 190
+    },
+    {
+      "id": "n4",
+      "type": "external",
+      "label": "Выбранные модели",
+      "x": 340,
+      "y": 190
+    },
+    {
+      "id": "n5",
+      "type": "artifact",
+      "label": "Отчёты помощников",
+      "x": 24,
+      "y": 190
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Поручения",
+      "evidence": "superagent/core/agent_loop.py:751 · skill_name == 'delegate_tasks'"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Согласование",
+      "evidence": "superagent/core/subagents.py:119 · 'preview': {'assignments'"
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "Разрешение",
+      "evidence": "superagent/core/subagents.py:121 · self.approved = bool("
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": "Только задание",
+      "evidence": "superagent/core/subagents.py:211 · result = provider.chat("
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": "Результат",
+      "evidence": "superagent/core/subagents.py:218 · answer[:REPORT_CHARS]"
+    },
+    {
+      "from": "n5",
+      "to": "n0",
+      "label": "Сводка",
+      "evidence": "superagent/core/agent_loop.py:756 · delegation.execute("
+    }
+  ]
+}

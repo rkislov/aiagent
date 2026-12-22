@@ -1,0 +1,69 @@
+*{box-sizing:border-box}
+:root{--surface:white;--text:#192941;--muted:#51657e;--accent:#4b46c5;--border:#d9e2f0;--input:#f8faff;color:var(--text);font:16px/1.65 system-ui,sans-serif}
+body{margin:0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+aside{background:#121d34;position:fixed;inset:0 auto 0 0;width:292px;padding:24px 16px;overflow:auto;color:white}
+header,.tools,footer,.stats,.kicker{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin:0 10px 24px;justify-content:space-between}
+header span{font-size:26px;font-weight:780;letter-spacing:-1px}
+header i{color:#8e83ff}
+header code{color:#cad6fa;background:#223355}
+header button{display:none}
+nav input{width:100%;margin-bottom:16px;background:#1f304e;color:white;border-color:#374567}
+nav input::placeholder{color:#b6c1db}
+nav a{display:flex;color:#dbe5f5;font-size:14px;line-height:1.35;padding:10px;border-radius:9px}
+nav span{color:#92a6ce;font:12px/20px monospace;margin-right:12px}
+nav a:hover,nav a[aria-current]{background:#2c3b64;text-decoration:none;color:white}
+nav a[aria-current]{box-shadow:inset 3px 0 #9c93ff}
+main{margin-left:292px;padding:42px clamp(22px,5vw,110px);max-width:1280px;overflow-wrap:anywhere}
+.kicker{font-size:12px;text-transform:uppercase;letter-spacing:1.6px;color:var(--accent);font-weight:680;justify-content:space-between}
+.kicker span,small,.tip{font-size:13px;color:var(--muted)}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.043em;margin:16px 0 24px;line-height:1.1}
+h3{font-size:23px;line-height:1.32;margin:34px 0 12px;letter-spacing:-.02em}
+.stats a{font-size:14px;padding:5px 12px;background:#f0efff;border-radius:20px;font-weight:560}
+.editor{border:1px solid var(--border);border-radius:20px;padding:16px;margin:26px 0;box-shadow:0 8px 26px #16254a09}
+.editor .tip{margin:6px 0 0}
+.tools{margin-bottom:13px;font-size:14px}
+.tools strong{margin-right:auto}
+button,input,select{border-radius:9px;font:inherit;font-size:14px;padding:8px 12px;background:white;color:var(--text);border:1px solid var(--border);min-width:0}
+button,summary,select{cursor:pointer}
+button:hover,details:hover{background:#f5f7fc}
+.tools input{flex:1 1 260px}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.5}
+th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid var(--border)}
+th{background:#eef3fb}
+code,pre,summary{font:13px/1.6 ui-monospace,Menlo,monospace}
+code{background:#eff3f9;padding:2px 4px;border-radius:4px}
+pre{white-space:pre-wrap;background:#16253e;color:#eef6ff;padding:18px;border-radius:14px}
+pre code{background:none;padding:0}
+li{margin:8px 0}
+details{padding:10px;border-bottom:1px solid var(--border)}
+summary b{display:inline-block;width:64px;color:#4943b0}
+summary .GET{color:#007361}
+summary .DELETE{color:#ac2745}
+footer{justify-content:space-between;margin-top:48px;border-top:1px solid var(--border);padding-top:18px;font-size:14px}
+@media(max-width:850px){
+aside{position:sticky;top:0;width:100%;z-index:5;max-height:90dvh;padding:10px}
+header{margin:0 4px}header span{font-size:22px}header button{display:block}
+nav{display:none;margin-top:12px}.open nav{display:block}
+main{margin:0;padding:24px 14px}
+th,td{font-size:12px;padding:6px}td code{font-size:11px}
+.editor{padding:10px}.dg-stage>svg{min-width:560px}
+}
+@media print{
+aside,footer,.catalog,.tools,.dg-bar,.stats,.tip,.dg small{display:none!important}
+main{margin:0;padding:0;font-size:11pt}
+article[hidden]{display:block!important}
+article+article{break-before:page}
+tr,.editor,pre{break-inside:avoid}
+.dg .dg-stage{overflow:visible;max-height:none}
+.dg-stage>svg{width:100%!important;min-width:0}
+pre{color:#111;background:#fff}
+}
+.gallery{padding:10px 0;background:#f6f5fb}
+.gallery .editor{background:white;margin:0;box-shadow:none}
+.gallery .tools>select{margin-right:auto;max-width:100%;font-size:16px;font-weight:650;color:#4438b8;border-color:#cbc6f9}
+.gallery .dg .dg-stage{max-height:540px}
+.gallery .chapter{display:inline-block;margin:12px 4px 0;font-weight:600;font-size:15px}
+@media(max-width:850px){.gallery .dg-stage>svg{min-width:0}.gallery .tools>select{width:100%;font-size:14px}}

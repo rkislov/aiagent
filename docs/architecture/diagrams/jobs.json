@@ -1,0 +1,79 @@
+{
+  "title": "05 · Восстановление после перезапуска",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "service",
+      "label": "Запуск приложения",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "store",
+      "label": "Незавершённые задания",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "decision",
+      "label": "Допустим повтор?",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "service",
+      "label": "Возобновление чата",
+      "x": 656,
+      "y": 390
+    },
+    {
+      "id": "n4",
+      "type": "store",
+      "label": "Сверка истории",
+      "x": 340,
+      "y": 206
+    },
+    {
+      "id": "n5",
+      "type": "artifact",
+      "label": "Остановка задания",
+      "x": 24,
+      "y": 390
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Поиск",
+      "evidence": "superagent/web/app.py:387 · await background.recover("
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Захват",
+      "evidence": "superagent/core/chat_jobs.py:85 · lease=?,attempts=attempts+1"
+    },
+    {
+      "from": "n2",
+      "to": "n4",
+      "label": "Проверка",
+      "evidence": "superagent/web/background.py:74 · job.restart, tenant.runner"
+    },
+    {
+      "from": "n4",
+      "to": "n3",
+      "label": "Совпало",
+      "evidence": "superagent/web/background.py:76 · await launch(draft, request)"
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": "Расхождение",
+      "evidence": "superagent/core/chat_jobs.py:152 · История диалога изменилась"
+    }
+  ]
+}

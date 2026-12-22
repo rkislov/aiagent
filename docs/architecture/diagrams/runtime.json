@@ -1,0 +1,79 @@
+{
+  "title": "01 · Компоненты веб-приложения",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "client",
+      "label": "Веб-клиент",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "service",
+      "label": "FastAPI",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "service",
+      "label": "Агент и его контекст",
+      "x": 340,
+      "y": 206
+    },
+    {
+      "id": "n3",
+      "type": "external",
+      "label": "Провайдер модели",
+      "x": 656,
+      "y": 206
+    },
+    {
+      "id": "n4",
+      "type": "store",
+      "label": "История диалога",
+      "x": 340,
+      "y": 390
+    },
+    {
+      "id": "n5",
+      "type": "service",
+      "label": "Инструменты",
+      "x": 24,
+      "y": 206
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "POST /api/chat",
+      "evidence": "superagent/web/app.py:1803 · @app.post(\"/api/chat\")"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Запуск",
+      "evidence": "superagent/web/app.py:2121 · service.runner.run_conversation("
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "Сообщения",
+      "evidence": "superagent/core/agent_loop.py:640 · for event in model_events(model,"
+    },
+    {
+      "from": "n2",
+      "to": "n4",
+      "label": "Запись",
+      "evidence": "superagent/core/agent_loop.py:488 · return memory.append(session_id, saved)"
+    },
+    {
+      "from": "n2",
+      "to": "n5",
+      "label": "Вызов",
+      "evidence": "superagent/core/agent_loop.py:1053 · self.builtins.run(skill_name"
+    }
+  ]
+}

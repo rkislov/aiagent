@@ -2,9 +2,19 @@
 
 **Разверните aiagent на своём сервере и решайте, какие данные получит модель.** Проверяйте договоры, сравнивайте версии Word и готовьте презентации. Конфиденциальные задачи можно оставить на локальных моделях. Для работы с внешней моделью можно сначала заменить чувствительные данные метками, а затем восстановить их в ответе.
 
-[Интерактивный пример](https://rkislov.github.io/aiagent/) · [Скачать v0.7.0](https://github.com/rkislov/aiagent/releases/tag/v0.7.0) · [Установка](docs/installation.md) · [Руководство](docs/README.md) · [Скриншоты](https://rkislov.github.io/aiagent/#screens)
+[Интерактивный пример](https://rkislov.github.io/aiagent/) · [Скачать v0.8.0](https://github.com/rkislov/aiagent/releases/tag/v0.8.0) · [Установка](docs/installation.md) · [Руководство](docs/README.md) · [Скриншоты](https://rkislov.github.io/aiagent/#screens)
 
-## Новое в 0.7.0
+[Техническая документация](docs/architecture/README.md) · [Интерактивные схемы](https://rkislov.github.io/aiagent/#architecture) · [Каталог API](https://rkislov.github.io/aiagent/architecture/#api)
+
+## Новое в 0.8.0
+
+- **[Системный аналитик и архитектор](docs/examples/aiagent-architecture.md)** помогают разобрать требования, зависимости и план изменений. В чате можно редактировать схемы, просматривать основания связей и экспортировать результат в SVG, PNG, Draw.io или Mermaid.
+- **[Интерактивный справочник](https://rkislov.github.io/aiagent/architecture/)** включает восемь схем, описание приватного режима, каталог API, карту импортов и план развития архитектуры.
+- **Приватный Word и история.** Обработка сохраняет границы абзацев. Для диагностики доступны статус формирования, число внесённых и пропущенных правок и события сохранения файла без его текста. На совместимых устройствах зашифрованную историю можно разблокировать ключом доступа с поддержкой PRF.
+- **Эксплуатация.** Настраиваются срок хранения и общий лимит объёма журналов аудита. При открытии истории виден ход загрузки. Кнопка нового диалога остаётся доступной при прокрутке.
+- **[Пример автоматизации утренней сводки](docs/examples/sre-postmortem.md)** доступен также [в формате Word](docs/examples/sre-postmortem.docx).
+
+## Основные возможности
 
 - **[Правки в Word](docs/web-privacy.md#word-с-отслеживанием-изменений).** Прикрепите один DOCX в режиме «Обезличивание» и нажмите «Правки в Word». Браузер создаст копию с изменениями, которые можно принять или отклонить в Word.
 - **[Мобильный доступ](docs/mobile.md).** Добавьте сайт на экран «Домой» на iPhone или iPad и войдите ключом доступа. Для организаций доступны проекты нативных клиентов Android и iOS с биометрической блокировкой.
@@ -97,7 +107,7 @@
 
 ## Запуск
 
-[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.7.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.7.0/SHA256SUMS.txt)
+[Сервер Linux (tar.gz)](https://github.com/rkislov/aiagent/releases/download/v0.8.0/aiagent-setup.tar.gz) · [Установщик (ZIP)](https://github.com/rkislov/aiagent/releases/download/v0.8.0/aiagent-setup.zip) · [Руководство (HTML)](https://github.com/rkislov/aiagent/releases/download/v0.8.0/aiagent-guide.html) · [SHA-256](https://github.com/rkislov/aiagent/releases/download/v0.8.0/SHA256SUMS.txt)
 
 **[Установка и настройка aiagent](docs/installation.md)** · [Сервер и HTTPS](docs/installation.md#server) · [Модели](docs/installation.md#models) · [Восстановление](docs/installation.md#backup)
 

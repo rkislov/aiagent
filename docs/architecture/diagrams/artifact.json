@@ -1,0 +1,85 @@
+{
+  "title": "07 · Версия схемы в чате",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "artifact",
+      "label": "Ответ модели",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "client",
+      "label": "Панель артефакта",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "service",
+      "label": "Серверный API",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "decision",
+      "label": "Базовая версия верна?",
+      "x": 656,
+      "y": 206
+    },
+    {
+      "id": "n4",
+      "type": "store",
+      "label": "Новая версия",
+      "x": 340,
+      "y": 206
+    },
+    {
+      "id": "n5",
+      "type": "artifact",
+      "label": "Конфликт HTTP 409",
+      "x": 656,
+      "y": 390
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Разбор",
+      "evidence": "frontend/src/artifact-library.js:15 · detectArtifacts(message.text)"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Сохранить",
+      "evidence": "frontend/src/ArtifactPanel.jsx:86 · method:base.id?'PUT':'POST'"
+    },
+    {
+      "from": "n2",
+      "to": "n4",
+      "label": "Создание",
+      "evidence": "superagent/web/chat_artifacts.py:125 · _save(db, key, 1, created, draft)"
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "Правка",
+      "evidence": "superagent/web/chat_artifacts.py:136 · _check_version(db, session_id, key, draft.base_version)"
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": "Изменено",
+      "evidence": "superagent/web/chat_artifacts.py:141 · _save(db, key, draft.base_version + 1"
+    },
+    {
+      "from": "n3",
+      "to": "n5",
+      "label": "Устарело",
+      "evidence": "superagent/web/chat_artifacts.py:95 · HTTPException(409,"
+    }
+  ]
+}

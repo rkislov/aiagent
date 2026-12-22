@@ -1,0 +1,79 @@
+{
+  "title": "06 · От документа до ответа",
+  "nodes": [
+    {
+      "id": "n0",
+      "type": "artifact",
+      "label": "Файл в библиотеке",
+      "x": 24,
+      "y": 22
+    },
+    {
+      "id": "n1",
+      "type": "store",
+      "label": "Состав папки",
+      "x": 340,
+      "y": 22
+    },
+    {
+      "id": "n2",
+      "type": "service",
+      "label": "Очередь индексации",
+      "x": 656,
+      "y": 22
+    },
+    {
+      "id": "n3",
+      "type": "external",
+      "label": "Модель эмбеддингов",
+      "x": 656,
+      "y": 190
+    },
+    {
+      "id": "n4",
+      "type": "store",
+      "label": "Фрагменты и векторы",
+      "x": 340,
+      "y": 190
+    },
+    {
+      "id": "n5",
+      "type": "service",
+      "label": "Контекст вопроса",
+      "x": 24,
+      "y": 190
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1",
+      "label": "Привязка",
+      "evidence": "superagent/integrations/smart_folders.py:71 · INSERT OR IGNORE INTO smart_folder_files"
+    },
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": "Задание",
+      "evidence": "superagent/integrations/smart_folders.py:74 · folder_index.enqueue("
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": "До 24 окон",
+      "evidence": "superagent/integrations/folder_index.py:170 · vectors.extend(embed("
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": "Запись",
+      "evidence": "superagent/integrations/folder_index.py:182 · INSERT INTO folder_vectors"
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": "Отбор",
+      "evidence": "superagent/core/folder_questions.py:38 · folder_index.search("
+    }
+  ]
+}
