@@ -434,6 +434,9 @@ class Config(StrictModel):
     context_turns: int = Field(default=20, ge=1, le=500)
     audit_max_bytes: int = Field(default=5_000_000, ge=1024)
     audit_backups: int = Field(default=3, ge=1, le=100)
+    audit_retention_days: int = Field(default=30, ge=1, le=3650)
+    audit_db_max_bytes: int = Field(default=64 * 1024**2, ge=1024**2)
+    audit_total_max_bytes: int = Field(default=256 * 1024**2, ge=1024**2)
 
 
 def load_config(root: Path) -> Config:

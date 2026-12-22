@@ -359,6 +359,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
 
     @asynccontextmanager
     async def lifespan(app):
+        from superagent.audit.retention import AuditMaintenance
         mailer.start()
         scheduler = Scheduler(owner, auth, mailer.enqueue)
         scheduler.start()
@@ -372,6 +373,8 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
         channel_manager=ChannelSupervisor(owner,auth)
         app.state.channel_manager=channel_manager
         channel_manager.start()
+        audit_maintenance = AuditMaintenance(owner)
+        audit_maintenance.start()
         try:
             async with AsyncExitStack() as stack:
                 state = {}
@@ -398,6 +401,7 @@ def create_app(platform: Platform | None = None, root: Path | None = None, *, au
             limit = time.monotonic() + 3
             for r in jobs:
                 await asyncio.to_thread(r['done'].wait, max(0, limit - time.monotonic()))
+            audit_maintenance.close()
             channel_manager.close()
             scheduler.close()
             folder_reviews.close()

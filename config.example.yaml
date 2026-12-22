@@ -35,3 +35,6 @@ confirmation_timeout: 300
 context_turns: 20
 audit_max_bytes: 5000000
 audit_backups: 3
+audit_retention_days: 30
+audit_db_max_bytes: 67108864
+audit_total_max_bytes: 268435456
