@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>aiagent — приватная работа с документами и ИИ</title>
-<meta name="description" content="Обезличивание документов на русском языке, локальные модели и ИИ-агенты на вашем сервере. Hugging Face, Ollama и подключение GPU за NAT одной командой на Linux, Windows и macOS.">
+<title>aiagent — безопасность ИИ и приватная работа с документами</title>
+<meta name="description" content="AI Gateway контролирует запросы, ответы и действия инструментов. Обезличивание документов в браузере, локальные модели, политики доступа и экспорт событий CEF в SIEM.">
 <meta name="theme-color" content="#faf9ff">
 <meta name="referrer" content="no-referrer">
-<meta property="og:title" content="aiagent · Приватная работа с документами">
-<meta property="og:description" content="Обезличивайте документы в браузере и запускайте локальные модели. Подключайте компьютеры с GPU одной командой даже за NAT. Выбирайте видеокарты и следите за их загрузкой.">
-<meta property="og:image" content="https://rkislov.github.io/aiagent/img/annotations.png">
+<meta property="og:title" content="aiagent · Безопасность ИИ и защита данных">
+<meta property="og:description" content="AI Gateway контролирует запросы, ответы и действия инструментов. Обезличивание документов в браузере, локальные модели, политики доступа и экспорт событий CEF в SIEM.">
+<meta property="og:image" content="https://rkislov.github.io/aiagent/img/gateway.png">
 <link rel="icon" href="favicon.svg">
-<link rel="stylesheet" href="style.css?v=architecture1">
-<script defer src="app.js?v=gpu-node1"></script>
+<link rel="stylesheet" href="style.css?v=security2">
+<script defer src="app.js?v=security2"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -26,7 +26,7 @@
 </defs></svg>
 <header><div class="wrap bar">
 <a class="brand" href="#top"><img src="favicon.svg" width="36" height="36" alt="">aiagent</a>
-<button id="menu" aria-controls="nav" aria-expanded="false">Разделы ⌄</button><nav id="nav" aria-label="По сайту"><a href="#privacy">Приватность</a><a href="#screens">Интерфейс</a><a href="#features">Возможности</a><a href="#architecture">Схемы</a><a href="https://ai.kislovs.ru/static/guide.html">Справка <svg><use href="#out"/></svg></a></nav>
+<button id="menu" aria-controls="nav" aria-expanded="false">Разделы ⌄</button><nav id="nav" aria-label="По сайту"><a href="#security">Безопасность</a><a href="#privacy">Приватность</a><a href="#screens">Интерфейс</a><a href="#features">Возможности</a><a href="#architecture">Схемы</a><a href="https://ai.kislovs.ru/static/guide.html">Справка <svg><use href="#out"/></svg></a></nav>
 <a class="button dark" href="https://github.com/rkislov/aiagent">GitHub <svg><use href="#out"/></svg></a>
 </div></header>
 <main id="top">
@@ -34,8 +34,8 @@
 <div class="pitch">
 <div class="tag"><span></span> Открытый код · Apache 2.0</div>
 <h1><em>Приватный ИИ</em> для работы с документами</h1>
-<p>Скройте имена и реквизиты до анализа, а в готовом ответе верните исходные значения. Или оставьте всю обработку на локальных моделях.</p>
-<div class="cta"><a class="button purple" href="#install">Установить aiagent <svg><use href="#arrow"/></svg></a><a class="button ghost" href="#screens">Посмотреть интерфейс</a></div>
+<p>Скройте имена и реквизиты перед анализом. Настройте в AI Gateway, каким моделям доверять данные и что разрешать агентам.</p>
+<div class="cta"><a class="button purple" href="#install">Установить aiagent <svg><use href="#arrow"/></svg></a><a class="button ghost" href="#security">Как работает защита</a></div>
 </div>
 <div class="demo">
 <div class="demoHeader"><svg><use href="#shield"/></svg> Пример обезличивания <span>NER в браузере</span></div>
@@ -49,6 +49,31 @@
 </div>
 <div id="stages" class="tabs" role="group" aria-label="Этапы обработки"><button aria-pressed="true">Оригинал</button><button aria-pressed="false">Для анализа</button><button aria-pressed="false">Ответ</button></div>
 <div id="hint">aiagent NER ищет имена и реквизиты в браузере</div>
+</div>
+</section></div>
+<div class="guard"><section class="wrap section" id="security" aria-labelledby="security-title">
+<div class="guard-main">
+<div>
+<div class="label"><svg aria-hidden="true"><use href="#shield"/></svg> AI Gateway</div>
+<h2 id="security-title">Какие данные можно передать модели?</h2>
+<p>Администратор выбирает, что скрыть, когда использовать только доверенную или локальную модель и какие действия остановить. Правила можно проверить на примере до включения.</p>
+<a class="guard-link" href="#screens" id="policies">Посмотреть конструктор политик <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+</div>
+<div class="policy-demo">
+<div class="demo-cap">Пример адаптивной политики</div>
+<div id="policy-switch" role="group" aria-label="Примеры решений AI Gateway"><button aria-pressed="true">Запрос</button><button aria-pressed="false">Ответ</button><button aria-pressed="false">Инструмент</button></div>
+<div id="policy-preview" aria-live="polite" aria-atomic="true">
+<p id="policy-input">В запросе указан адрес vera@example.org.</p>
+<div id="policy-decision">Скрыть адрес</div>
+<p id="policy-result">Модель получит временную метку вместо адреса. Правила ответа определят, можно ли вернуть адрес пользователю.</p>
+</div>
+</div>
+</div>
+<div class="guard-foot">
+<div><h3>События в SIEM</h3><p>В Cerber или другую SIEM можно передавать события в формате CEF. В них есть действие, категория и число совпадений. Тексты, найденные значения, имена файлов и аргументы инструментов в CEF не входят.</p>
+<a class="guard-link" href="https://ai.kislovs.ru/static/guide.html#models--подключение-приёмника">Настроить экспорт CEF <svg aria-hidden="true"><use href="#out"/></svg></a></div>
+<div><h3>Границы проверки</h3><p>Шлюз проверяет текст запросов, ответов и аргументов поддерживаемых инструментов. Изображения и двоичные вложения он не распознаёт. Доверенная модель обезличивания может видеть оригинал.</p>
+<a class="guard-link" href="#privacy">Сравнить режимы приватности <svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
 </div>
 </section></div>
 <section class="wrap section" id="privacy">
@@ -73,7 +98,7 @@
 <p class="lead">У сервера aiagent нет видеокарты? Подключите компьютер с Linux, Windows или macOS одной командой из центра моделей. Даже за NAT достаточно исходящего HTTPS-соединения. Выберите модель и видеокарту, запустите модель и следите за расходом памяти в браузере.</p>
 <div class="gallery">
 <div id="shots" role="group" aria-label="Скриншоты"></div>
-<figure><button id="enlarge" aria-label="Увеличить скриншот"><img id="shot" src="img/annotations.png" alt="Разметка и проверка качества модели"><svg><use href="#expand"/></svg></button><figcaption id="caption" aria-live="polite">Разметка и проверка качества модели</figcaption></figure>
+<figure><button id="enlarge" aria-label="Увеличить скриншот"><img id="shot" src="img/gateway.png" alt="AI Gateway · Конструктор политик защиты данных"><svg><use href="#expand"/></svg></button><figcaption id="caption" aria-live="polite">AI Gateway · Конструктор политик защиты данных</figcaption></figure>
 </div>
 <small>Скриншоты с демонстрационными данными. Состав функций зависит от версии и настроек сервера.</small>
 </section></div>
