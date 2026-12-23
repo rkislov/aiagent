@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>aiagent — приватная работа с документами и ИИ</title>
-<meta name="description" content="Обезличивание документов на русском языке, локальные модели и ИИ-агенты на вашем сервере. aiagent NER, Word, PDF и запуск моделей из Hugging Face и Ollama.">
+<meta name="description" content="Обезличивание документов на русском языке, локальные модели и ИИ-агенты на вашем сервере. Hugging Face, Ollama, профили CPU и GPU, мониторинг видеопамяти и нагрузки.">
 <meta name="theme-color" content="#faf9ff">
 <meta name="referrer" content="no-referrer">
 <meta property="og:title" content="aiagent · Приватная работа с документами">
-<meta property="og:description" content="Обезличивайте документы в браузере, запускайте модели из Hugging Face и Ollama на своём сервере и управляйте доступом команды.">
+<meta property="og:description" content="Обезличивайте документы в браузере и запускайте локальные модели. Создавайте профили CPU и GPU, выбирайте видеокарты и следите за их загрузкой.">
 <meta property="og:image" content="https://rkislov.github.io/aiagent/img/annotations.png">
 <link rel="icon" href="favicon.svg">
 <link rel="stylesheet" href="style.css?v=architecture1">
-<script defer src="app.js?v=localgpu1"></script>
+<script defer src="app.js?v=profiles2"></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -70,7 +70,7 @@
 </section>
 <div class="showcase"><section class="wrap section" id="screens">
 <div class="label">02 &nbsp; / &nbsp; Интерфейс</div><h2>Посмотрите, как устроен aiagent</h2>
-<p class="lead">В центре моделей администратор может загрузить модель из Hugging Face или Ollama, выбрать профиль CPU или GPU и подключить модель к чату. Доверие для приватных операций настраивается отдельно.</p>
+<p class="lead">В центре моделей можно скачать модель из Hugging Face или Ollama и подключить её к чату. Администратор создаёт профили прямо в браузере, выбирает CPU, одну или несколько видеокарт и видит загрузку GPU и свободную память. Доверие для приватных операций настраивается отдельно.</p>
 <div class="gallery">
 <div id="shots" role="group" aria-label="Скриншоты"></div>
 <figure><button id="enlarge" aria-label="Увеличить скриншот"><img id="shot" src="img/annotations.png" alt="Разметка и проверка качества модели"><svg><use href="#expand"/></svg></button><figcaption id="caption" aria-live="polite">Разметка и проверка качества модели</figcaption></figure>
